@@ -9,14 +9,19 @@ import { createPromotionValidatorV2 } from './validateV2.service.js'
 import { createPromotionWorkerV2 } from './workerV2.service.js'
 import { createPromotionCompletionV2 } from './completionV2.service.js'
 import { promotionSlotsV2,nextPromotionSlotV2 } from './scheduleV2.service.js'
+import { createPromotionBoundedSourceV2 } from './boundedSourceV2.service.js'
+import { createPromotionPriorityQueueV2 } from './priorityQueueV2.service.js'
+import { createPromotionSlotExecutorV2 } from './slotExecutorV2.service.js'
+import { createPromotionReliabilityV2 } from './reliabilityV2.service.js'
 
-export function createPromotionIntegrationV2({db,queue,source,candidates,token,onError=()=>{},safeCoverUrl=null}){
+export function createPromotionIntegrationV2({db,queue,source,candidates,token,onError=()=>{},safeCoverUrl=null,reliabilityEnabled=false,recovery=null,slotAlert=null}){
   if(safeCoverUrl){
     const u=new URL(safeCoverUrl)
     if(u.protocol!=='https:'||u.username||u.password)throw new TypeError('Invalid safe cover URL')
     safeCoverUrl=u.href
   }
-  const dataSource=createPromotionSourceV2(db)
+  const dataSource=reliabilityEnabled?createPromotionBoundedSourceV2(db,{onError}):createPromotionSourceV2(db)
+  const priority=reliabilityEnabled?createPromotionPriorityQueueV2({db,queue,recovery}):null
   const optionalQueue=createPromotionQueueV2(db)
   const updateQueue=createPromotionUpdateQueueV2(db)
   const statusSource=createPromotionStatusSourceV2(db)
@@ -39,7 +44,8 @@ export function createPromotionIntegrationV2({db,queue,source,candidates,token,o
     }
     return baseValidator.validate(job,...args)
   }}
-  const worker=createPromotionWorkerV2({queue,optionalQueue,updateQueue,validator,token,onError})
+  const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError})
   const editWorker=createPromotionEditWorkerV2({queue:updateQueue,token,onError})
-  return {supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
+  const reliability=reliabilityEnabled?createPromotionReliabilityV2({db,onError,execute:createPromotionSlotExecutorV2({db,source:dataSource,storySource:source,queue:optionalQueue,messageBuilder,onError})}):null
+  return {reliability,recovery:priority?.recovery,slotAlert,supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
 }
