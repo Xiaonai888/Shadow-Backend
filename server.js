@@ -151,6 +151,12 @@ import { startTelegramPromotionScheduler } from './src/services/telegramPromotio
 import adminTelegramPromotionRoutes from './src/routes/adminTelegramPromotion.routes.js'
 import adminSocialPromotionRoutes from './src/routes/adminSocialPromotion.routes.js'
 import adminSocialOAuthRoutes from './src/routes/adminSocialOAuth.routes.js'
+import adminSocialConnectionLanguageRoutes from './src/routes/adminSocialConnectionLanguage.routes.js'
+import adminSocialOAuthLinkRoutes from './src/routes/adminSocialOAuthLink.routes.js'
+import publicSocialOAuthLinkRoutes from './src/routes/publicSocialOAuthLink.routes.js'
+import adminTikTokConnectionsRoutes from './src/routes/adminTikTokConnections.routes.js'
+import adminTelegramPromotionDestinationsRoutes from './src/routes/adminTelegramPromotionDestinations.routes.js'
+import adminTelegramPromotionPrimaryRoutes from './src/routes/adminTelegramPromotionPrimary.routes.js'
 import { startThreadsTokenMaintenance } from './src/services/socialMedia/threadsTokenRuntime.service.js'
 import { startSocialPromotionScheduler } from './src/services/socialMedia/runtime.service.js'
 import adminTelegramEventsRoutes from './src/routes/adminTelegramEvents.routes.js'
@@ -1152,9 +1158,15 @@ app.use('/api/reader/support-chat', readerSupportPinsRoutes)
 app.use('/api/admin/search-insights', adminSearchInsightsRoutes)
 app.use('/api/admin/boost', adminBoostInsightsRoutes)
 app.use('/api/admin/author-ads', adminAuthorAdsRoutes)
+app.use('/api/admin/telegram-promotion/destinations', adminTelegramPromotionDestinationsRoutes)
+app.use('/api/admin/telegram-promotion/primary', adminTelegramPromotionPrimaryRoutes)
 app.use('/api/admin/telegram-promotion', adminTelegramPromotionRoutes)
 app.use('/api/admin/social-promotion', adminSocialPromotionRoutes)
 app.use('/api/admin/social-oauth', adminSocialOAuthRoutes)
+app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRoutes)
+app.use('/api/admin/social-oauth-link', adminSocialOAuthLinkRoutes)
+app.use('/api/social-oauth/link', publicSocialOAuthLinkRoutes)
+app.use('/api/admin/social-tiktok-connections', adminTikTokConnectionsRoutes)
 app.use('/api/admin/telegram-events', adminTelegramEventsRoutes)
 app.use('/api/music', musicRoutes)
 app.use('/api/story-translation', storyTranslationSpamGuard, storyTranslationRoutes)
