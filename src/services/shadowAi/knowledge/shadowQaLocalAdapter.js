@@ -22,7 +22,7 @@ export function createShadowQaLocalAdapter({understandReader}={}){
   return function localAnswer(input){
     const {scope,question}=normalizeShadowQaQuestion(input)
     if(scope!=='preorder')return unknown()
-    const parsed=understandReader(inputFor(question),dictionary,null)
+    const parsed=understandReader(inputFor(question),dictionary)
     if(!parsed||typeof parsed!=='object'||!['question','booking','unclear','unrelated'].includes(parsed.intent))throw unavailable()
     if(parsed.intent==='question'){
       if(!topics.has(parsed.question)||Object.entries(parsed).some(([key,value])=>key!=='intent'&&key!=='question'&&value!==null))throw unavailable()
