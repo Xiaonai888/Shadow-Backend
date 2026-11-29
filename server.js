@@ -158,6 +158,7 @@ import adminTikTokConnectionsRoutes from './src/routes/adminTikTokConnections.ro
 import adminTelegramPromotionDestinationsRoutes from './src/routes/adminTelegramPromotionDestinations.routes.js'
 import adminTelegramPromotionPrimaryRoutes from './src/routes/adminTelegramPromotionPrimary.routes.js'
 import { startThreadsTokenMaintenance } from './src/services/socialMedia/threadsTokenRuntime.service.js'
+import { startTikTokTokenMaintenance } from './src/services/socialMedia/tiktokTokenRuntime.service.js'
 import { startSocialPromotionScheduler } from './src/services/socialMedia/runtime.service.js'
 import adminTelegramEventsRoutes from './src/routes/adminTelegramEvents.routes.js'
 import { startTelegramEventScheduler } from './src/services/telegramEvent/integration.service.js'
@@ -1263,6 +1264,7 @@ app.listen(PORT, () => {
   startTelegramPromotionScheduler()
   startSocialPromotionScheduler()
   startThreadsTokenMaintenance()
+  startTikTokTokenMaintenance()
   startTelegramEventScheduler()
   startSmartAdMaintenanceScheduler()
   startBinanceUsdtAlertWorker()
