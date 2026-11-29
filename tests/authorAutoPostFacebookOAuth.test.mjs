@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createAuthorAutoPostFacebookOAuth,authorFacebookEnvironment,createAuthorFacebookIdentity} from '../src/services/socialMedia/authorAutoPostFacebookOAuth.service.js'
+import {createAuthorAutoPostConnections,authorConnectionContext} from '../src/services/socialMedia/authorAutoPostConnections.service.js'
+const context={userId:'11111111-1111-4111-8111-111111111111',authorId:'22222222-2222-4222-8222-222222222222',sessionBinding:'session-1'}
+const sid='33333333-3333-4333-8333-333333333333'
+const ciphertext='v1.abc.def.ghi'
+const page={pageId:'123',displayName:'Page A',pageToken:'token-private',tasks:['CREATE_CONTENT']}
+function flow(overrides={}){
+ let captured={}
+ const service=createAuthorAutoPostFacebookOAuth({stateStore:{issue:async c=>(captured.state=c,'state'),consume:async c=>{captured.consumed=c}},facebook:{authorizationUrl:s=>'https://example.test/'+s,exchangeCode:async()=>({token:'initial',expiresIn:100}),extendUserToken:async()=>({token:'extended',expiresIn:100}),accountPage:async()=>({pages:[page],after:null})},grantedPermissions:async()=>({facebook:true}),identifyAccount:async()=> '456',connections:{stage:async(c,a,p)=>{captured.stage={c,a,p};return {pages:p.map(x=>({externalId:x.external_id,displayName:x.display_name}))}}},encryptToken:(t,c)=>(captured.encryption={t,c},ciphertext),...overrides})
+ return {service,captured}
+}
+test('state namespace isolates author and binds session',async()=>{const {service,captured}=flow();await service.start(context);assert.equal(captured.state.actorId,'author:'+context.authorId);assert.equal(captured.state.sessionBinding,authorConnectionContext(context).sessionHash)})
+test('discovery encrypts page token using author scope',async()=>{const {service,captured}=flow();const r=await service.complete(context,{state:'s',code:'c'});assert.equal(captured.stage.a,'456');assert.equal(captured.stage.p[0].token_ciphertext,ciphertext);assert.equal(captured.encryption.c.ownerId,context.authorId);assert.ok(!JSON.stringify(r).includes('token-private'))})
+test('permission denial prevents discovery',async()=>{const {service}=flow({grantedPermissions:async()=>({facebook:false})});await assert.rejects(service.complete(context,{state:'s',code:'c'}),{code:'AUTHOR_AUTO_POST_FACEBOOK_PERMISSION_REQUIRED'})})
+test('rejects plaintext encryption',async()=>{const {service}=flow({encryptToken:t=>t});await assert.rejects(service.complete(context,{state:'s',code:'c'}),{code:'AUTHOR_AUTO_POST_FACEBOOK_VAULT_FAILED'})})
+test('invalid code rejected before OAuth',async()=>{const {service}=flow();await assert.rejects(service.complete(context,{code:'bad code'}),{code:'AUTHOR_AUTO_POST_FACEBOOK_CODE_INVALID'})})
+test('author redirect must differ from admin',()=>{assert.throws(()=>authorFacebookEnvironment({SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI:'x',SOCIAL_META_OAUTH_REDIRECT_URI:'x',SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID:'1'}));assert.equal(authorFacebookEnvironment({SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI:'y',SOCIAL_META_OAUTH_REDIRECT_URI:'x',SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID:'1'}).SOCIAL_META_OAUTH_REDIRECT_URI,'y')})
+test('identity endpoint uses bearer and not raw token in URL',async()=>{const identify=createAuthorFacebookIdentity({env:{SOCIAL_META_GRAPH_VERSION:'v25.0',SOCIAL_META_APP_SECRET:'secret'},fetchImpl:async(u,o)=>{assert.equal(o.headers.Authorization,'Bearer private-token');assert.ok(!u.href.includes('private-token'));return {ok:true,json:async()=>({id:'456'})}}});assert.equal(await identify('private-token'),'456')})
+test('stage exposes only safe page fields',async()=>{const store=createAuthorAutoPostConnections({db:{rpc:async(n,a)=>{assert.equal(a.p_author,context.authorId);assert.equal(a.p_candidates[0].token_ciphertext,ciphertext);return {data:{state:'ok',selection_id:sid,expires_at:new Date().toISOString(),pages:[{external_id:'123',display_name:'Page A',token_ciphertext:ciphertext}]}}}}});const r=await store.stage(context,'456',[{external_id:'123',display_name:'Page A',token_ciphertext:ciphertext}]);assert.deepEqual(r.pages,[{externalId:'123',displayName:'Page A'}])})
+test('rejects duplicate or six pages before DB',async()=>{const store=createAuthorAutoPostConnections({db:{rpc:async()=>assert.fail()}});for(const pageIds of [['1','1'],['1','2','3','4','5','6']])await assert.rejects(store.select(context,{selectionId:sid,pageIds}))})
+test('free plan cap from DB propagated',async()=>{const store=createAuthorAutoPostConnections({db:{rpc:async()=>({data:{state:'connection_limit'}})}});await assert.rejects(store.select(context,{selectionId:sid,pageIds:['1','2']}),{code:'AUTHOR_AUTO_POST_CONNECTION_LIMIT',status:409})})
+test('session hash changes between sessions',()=>{assert.notEqual(authorConnectionContext(context).sessionHash,authorConnectionContext({...context,sessionBinding:'session-2'}).sessionHash)})
