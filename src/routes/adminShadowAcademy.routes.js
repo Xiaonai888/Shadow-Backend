@@ -18,7 +18,7 @@ const integer=(v,fallback=null)=>{if(v===undefined)return fallback;if(typeof v!=
 const page=req=>({after:optional(req.query.after),limit:integer(req.query.limit,10)})
 const body=(req,keys)=>{const v=req.body;if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))throw invalidAcademyReview();return v}
 export function createAdminShadowAcademyRouter({runtime,management}={}){
- if(!runtime||!management)throw new TypeError('Academy runtime and management required')
+ if(!runtime?.adaptive||!management)throw new TypeError('Academy runtime and management required')
  const router=express.Router(),edge=guard(30,req=>ipKeyGenerator(req.ip)),reads=guard(15,req=>String(req.admin.admin_id)),writes=guard(5,req=>String(req.admin.admin_id))
  const auth=requireAdminPermission('system_control.manage')
  const get=(path,fn)=>router.get(path,edge,auth,owner,reads,handle(fn))
@@ -28,6 +28,10 @@ export function createAdminShadowAcademyRouter({runtime,management}={}){
  router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');res.vary('Authorization');next()})
  get('/overview',()=>management.overview())
  get('/curriculum',()=>management.curriculum())
+ get('/personality',()=>runtime.adaptive.readPersonality())
+ put('/personality',req=>runtime.adaptive.savePersonality(String(req.admin.admin_id),body(req,['expectedRevision','settings'])))
+ get('/assessments',async()=>({rows:await runtime.adaptive.listAssessments()}))
+ post('/assessments',req=>runtime.adaptive.recordAssessment(String(req.admin.admin_id),body(req,['skill','checks','expectedRevision'])))
  get('/queue',req=>management.listQueue({...page(req),status:optional(req.query.status)}))
  get('/learning/history',req=>management.learningHistory({before:optional(req.query.before),limit:integer(req.query.limit,10)}))
  get('/knowledge',req=>k.list(page(req)))
