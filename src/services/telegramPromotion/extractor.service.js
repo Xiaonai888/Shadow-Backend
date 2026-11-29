@@ -2,23 +2,76 @@ import { PROMOTION_POLICY } from './policy.service.js'
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const entities = Object.freeze({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', hellip: '…', mdash: '—', ndash: '–' })
-export function promotionPlainText(value) {
-  let source = String(value ?? '')
-  if (source.length > 1000000) throw new RangeError('Promotion source exceeds safe input size')
-  let previous
-  let passes = 0
-  do {
-    previous = source
-    source = source.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-    source = source.replace(/<(script|style|template)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
-    if (source === previous) {
-      source = source.replace(/<br\b[^<>]*>|<\/(?:p|div|li|h[1-6]|blockquote|tr)\s*>/gi, '\n')
-      source = source.replace(/<[^<>]*>/g, '')
+const lineTags = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'tr'])
+function extractMarkupText(source) {
+  const parts = []
+  const tagStart = /<(\/?)([a-z][a-z0-9:-]*)(?=[\s/>])/iy
+  const rawEnd = /<\/(script|style)\s*>/gi
+  let cursor = 0
+  let templateDepth = 0
+  while (cursor < source.length) {
+    const start = source.indexOf('<', cursor)
+    if (start === -1) {
+      if (!templateDepth) parts.push(source.slice(cursor))
+      break
     }
-    passes++
-    if (passes >= 16 && source !== previous) return ''
-  } while (source !== previous)
-  return source.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, key) => {
+    if (!templateDepth && start > cursor) parts.push(source.slice(cursor, start))
+    if (source.startsWith('<!--', start)) {
+      const end = source.indexOf('-->', start + 4)
+      if (end === -1) break
+      cursor = end + 3
+      continue
+    }
+    tagStart.lastIndex = start
+    const tag = tagStart.exec(source)
+    const declaration = source.startsWith('<!', start) || source.startsWith('<?', start)
+    if (!tag && !declaration) {
+      if (!templateDepth) parts.push('＜')
+      cursor = start + 1
+      continue
+    }
+    let end = tag ? tagStart.lastIndex : start + 2
+    let quote = ''
+    for (; end < source.length; end++) {
+      const char = source[end]
+      if (quote) {
+        if (char === quote) quote = ''
+      } else if (char === '"' || char === "'") {
+        quote = char
+      } else if (char === '>' || char === '<') {
+        break
+      }
+    }
+    if (end === source.length) break
+    if (source[end] === '<') {
+      cursor = end
+      continue
+    }
+    cursor = end + 1
+    if (!tag) continue
+    const closing = tag[1] === '/'
+    const name = tag[2].toLowerCase()
+    if (!closing && (name === 'script' || name === 'style')) {
+      rawEnd.lastIndex = cursor
+      let match
+      do { match = rawEnd.exec(source) } while (match && match[1].toLowerCase() !== name)
+      if (!match) break
+      cursor = rawEnd.lastIndex
+      continue
+    }
+    if (name === 'template') {
+      if (!closing) templateDepth++
+      else if (templateDepth) templateDepth--
+      continue
+    }
+    if (!templateDepth && ((!closing && name === 'br') || (closing && lineTags.has(name)))) parts.push('\n')
+  }
+  return parts.join('')
+}
+export function promotionPlainText(value) {
+  const source = String(value ?? '')
+  if (source.length > 1000000) throw new RangeError('Promotion source exceeds safe input size')
+  return extractMarkupText(source).replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, key) => {
       const lower = key.toLowerCase()
       if (Object.hasOwn(entities, lower)) return entities[lower]
       if (!lower.startsWith('#')) return match
