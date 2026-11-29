@@ -17,8 +17,8 @@ const optional=v=>{if(v===undefined)return null;if(typeof v!=='string'||!v||v.le
 const integer=(v,fallback=null)=>{if(v===undefined)return fallback;if(typeof v!=='string'||!/^\d{1,10}$/u.test(v)||!Number.isSafeInteger(Number(v)))throw invalidAcademyReview();return Number(v)}
 const page=req=>({after:optional(req.query.after),limit:integer(req.query.limit,10)})
 const body=(req,keys)=>{const v=req.body;if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!keys.includes(k)))throw invalidAcademyReview();return v}
-export function createAdminShadowAcademyRouter({runtime,management}={}){
- if(!runtime?.adaptive||!management)throw new TypeError('Academy runtime and management required')
+export function createAdminShadowAcademyRouter({runtime,management,health}={}){
+ if(!runtime?.adaptive||!management||typeof health?.read!=='function')throw new TypeError('Academy runtime and management required')
  const router=express.Router(),edge=guard(30,req=>ipKeyGenerator(req.ip)),reads=guard(15,req=>String(req.admin.admin_id)),writes=guard(5,req=>String(req.admin.admin_id))
  const auth=requireAdminPermission('system_control.manage')
  const get=(path,fn)=>router.get(path,edge,auth,owner,reads,handle(fn))
@@ -27,6 +27,7 @@ export function createAdminShadowAcademyRouter({runtime,management}={}){
  const k=runtime.knowledgeStore
  router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');res.vary('Authorization');next()})
  get('/overview',()=>management.overview())
+ get('/health',req=>health.read({days:integer(req.query.days,7)}))
  get('/curriculum',()=>management.curriculum())
  get('/personality',()=>runtime.adaptive.readPersonality())
  put('/personality',req=>runtime.adaptive.savePersonality(String(req.admin.admin_id),body(req,['expectedRevision','settings'])))
