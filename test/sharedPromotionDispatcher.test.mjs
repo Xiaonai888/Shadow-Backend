@@ -1,0 +1,10 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createSharedPromotionDispatcher} from '../src/services/socialMedia/sharedPromotionDispatcher.service.js'
+const stage=(added=1,more=false)=>({state:'staged',added,more})
+test('disabled is default and performs no queries',async()=>{let n=0;const d=createSharedPromotionDispatcher({store:{stage:async()=>{n++;return stage()}}});assert.equal((await d.run()).state,'disabled');assert.equal(n,0)})
+test('one tick is bounded at three batches and 150 targets',async()=>{let n=0;const d=createSharedPromotionDispatcher({enabled:()=>true,store:{stage:async()=>{n++;return stage(50,true)}}});assert.deepEqual(await d.run(),{state:'ok',batches:3,added:150,more:true});assert.equal(n,3)})
+test('stops at idle including an empty completed batch',async()=>{const rows=[stage(0),stage(2),{state:'idle'}];const d=createSharedPromotionDispatcher({enabled:()=>true,store:{stage:async()=>rows.shift()}});assert.deepEqual(await d.run(),{state:'ok',batches:2,added:2,more:false})})
+test('stops when kill switch turns off during tick',async()=>{let enabled=true;const d=createSharedPromotionDispatcher({enabled:()=>enabled,store:{stage:async()=>{enabled=false;return stage(2,true)}}});assert.deepEqual(await d.run(),{state:'ok',batches:1,added:2,more:true})})
+test('overlapping calls do not start another loop',async()=>{let release;const d=createSharedPromotionDispatcher({enabled:()=>true,store:{stage:()=>new Promise(r=>{release=r})}});const a=d.run();assert.equal((await d.run()).state,'busy');release({state:'idle'});assert.equal((await a).state,'ok')})
+test('error is isolated, sanitized and allows next tick',async()=>{let n=0;const events=[];const d=createSharedPromotionDispatcher({enabled:()=>true,onError:e=>events.push(e),store:{stage:async()=>{if(n++===0)return stage(2);if(n===2)throw Error('secret');return {state:'idle'}}}});assert.deepEqual(await d.run(),{state:'failed',batches:1,added:2});assert.deepEqual(events,[{code:'SHARED_DISPATCH_STAGE_FAILED'}]);assert.equal((await d.run()).state,'ok')})
