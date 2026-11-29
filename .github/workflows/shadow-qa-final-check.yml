@@ -1,0 +1,49 @@
+name: Shadow AI Knowledge Final Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify production Word libraries
+        run: node --input-type=module -e "await import('yauzl'); await import('saxes')"
+      - name: Verify actual Local Brain contract
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { createShadowLocalPreOrderBridge } from './src/services/shadowAi/local/shadowLocalPreOrderBridge.js'
+          import { createShadowQaLocalAdapter } from './src/services/shadowAi/knowledge/shadowQaLocalAdapter.js'
+          import { readShadowQaProtectedCases } from './src/services/shadowAi/knowledge/shadowQaProtectedCases.js'
+          import { normalizeShadowQaEvaluation, gradeShadowQaAnswer } from './src/services/shadowAi/knowledge/shadowQaEvaluation.js'
+          const bridge = createShadowLocalPreOrderBridge()
+          const answer = createShadowQaLocalAdapter({understandReader:bridge.interpretReader})
+          const cases = normalizeShadowQaEvaluation(readShadowQaProtectedCases())
+          for (const row of cases) {
+            const result = answer({scope:row.scope,language:row.language,question:row.question})
+            assert.equal(gradeShadowQaAnswer(row,result).status,'correct',row.id)
+          }
+          console.log(`Production Local Brain: ${cases.length}/${cases.length} protected cases passed`)
+          NODE
+      - name: Knowledge and Reader regression tests
+        shell: bash
+        run: |
+          node --test src/services/shadowAi/knowledge/*.test.mjs src/tests/shadowQa*.test.mjs src/services/shadowAi/academy/shadowAcademyReader.test.mjs | tee "$RUNNER_TEMP/shadow-qa-test.log"
+          grep -Eq '^# skipped 0$' "$RUNNER_TEMP/shadow-qa-test.log"
+      - name: Verify backend syntax
+        run: |
+          node --check server.js
+          node --check src/routes/adminShadowQa.routes.js
+          node --check src/routes/shadowAcademyReader.routes.js
