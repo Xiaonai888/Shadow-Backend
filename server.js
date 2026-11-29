@@ -177,6 +177,7 @@ import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
 import adminShadowAiRoutes from './src/routes/adminShadowAi.routes.js'
 import adminShadowLocalAiRoutes from './src/routes/adminShadowLocalAi.routes.js'
 import adminShadowGeminiRoutes from './src/routes/adminShadowGemini.routes.js'
+import adminShadowQaRoutes from './src/routes/adminShadowQa.routes.js'
 import { shadowGeminiLearningInstance } from './src/services/shadowAi/gemini/shadowGeminiLearningInstance.service.js'
 import { createAdminShadowAcademyRouter } from './src/routes/adminShadowAcademy.routes.js'
 import { shadowAcademyInstance } from './src/services/shadowAi/academy/shadowAcademyInstance.service.js'
@@ -1174,6 +1175,7 @@ app.use('/api/shadow-ai/preorder', shadowAiPreOrderRoutes)
 app.use('/api/admin/shadow-ai', adminShadowAiRoutes)
 app.use('/api/admin/shadow-ai/local', adminShadowLocalAiRoutes)
 app.use('/api/admin/shadow-ai/gemini', adminShadowGeminiRoutes)
+app.use('/api/admin/shadow-ai/qa', adminShadowQaRoutes)
 app.use('/api/admin/shadow-ai/academy', createAdminShadowAcademyRouter(shadowAcademyInstance))
 app.use('/api/story-episode-push', storyEpisodePushWakeRoutes)
 app.use('/api/media-direct', mediaUploadRouteSpamGuard, mediaDirectRoutes)
