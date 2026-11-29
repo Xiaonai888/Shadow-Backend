@@ -15,13 +15,13 @@ returns jsonb language plpgsql security invoker set search_path='' as $$
 declare x record; c public.social_media_connections%rowtype; l public.author_auto_post_refresh_leases%rowtype; r public.author_auto_post_tiktok_refresh%rowtype; key uuid;
 begin
  for x in select sc.id,a.id as author_id from public.social_media_connections sc join public.author_pages a on a.id::text=sc.owner_id join public.author_auto_post_memberships m on m.author_id=a.id left join public.author_auto_post_refresh_leases q on q.connection_id=sc.id
- where sc.owner_type='author' and sc.status='connected' and sc.platform in ('threads','tiktok') and sc.token_expires_at is not null and sc.token_expires_at<=now()+case when sc.platform='threads' then interval '5 days' else interval '20 minutes' end
+ where sc.owner_type='author' and sc.status='connected' and sc.platform in ('threads','tiktok') and sc.token_expires_at is not null and sc.token_expires_at<=now()+(case when sc.platform='threads' then interval '5 days' else interval '20 minutes' end)
  and a.status='active' and m.premium_expires_at>now() and exists(select 1 from public.author_auto_post_system s where s.id=true and s.enabled and sc.platform=any(s.enabled_platforms))
  and not exists(select 1 from public.author_auto_post_settings s where s.author_id=a.id and s.suspended_at is not null and (s.suspended_until is null or s.suspended_until>now()))
  and (q.connection_id is null or q.connection_revision<>sc.updated_at or q.lease_until<=now())
  order by sc.token_expires_at,sc.id limit 10 loop
   if not pg_try_advisory_xact_lock(hashtextextended('author_auto_post:'||x.author_id::text,0)) then continue; end if;
-  select * into c from public.social_media_connections where id=x.id and owner_type='author' and status='connected' and platform in ('threads','tiktok') and token_expires_at<=clock_timestamp()+case when platform='threads' then interval '5 days' else interval '20 minutes' end for update;
+  select * into c from public.social_media_connections where id=x.id and owner_type='author' and status='connected' and platform in ('threads','tiktok') and token_expires_at<=clock_timestamp()+(case when platform='threads' then interval '5 days' else interval '20 minutes' end) for update;
   if not found then continue; end if;
   if exists(select 1 from public.author_auto_post_groups where author_id=x.author_id and status='publishing') then continue; end if;
   select * into l from public.author_auto_post_refresh_leases where connection_id=c.id for update;
@@ -65,7 +65,7 @@ begin
   if p_cipher is not null or p_expires is not null or p_refresh_cipher is not null or p_refresh_expires is not null then return jsonb_build_object('state','invalid'); end if;
   update public.social_media_connections set status='reauth_required',updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') where id=c.id;
  else
-  if p_cipher is null or char_length(p_cipher)>100000 or p_cipher !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' or p_expires is null or p_expires<=clock_timestamp()+case when c.platform='threads' then interval '5 days' else interval '20 minutes' end then return jsonb_build_object('state','invalid'); end if;
+  if p_cipher is null or char_length(p_cipher)>100000 or p_cipher !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' or p_expires is null or p_expires<=clock_timestamp()+(case when c.platform='threads' then interval '5 days' else interval '20 minutes' end) then return jsonb_build_object('state','invalid'); end if;
   if c.platform='tiktok' then
    if p_refresh_cipher is null or char_length(p_refresh_cipher)>100000 or p_refresh_cipher !~ '^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' or p_refresh_expires is null or p_refresh_expires<=clock_timestamp() then return jsonb_build_object('state','invalid'); end if;
    update public.author_auto_post_tiktok_refresh set refresh_ciphertext=p_refresh_cipher,refresh_expires_at=p_refresh_expires,updated_at=clock_timestamp() where connection_id=c.id;
