@@ -675,7 +675,7 @@ router.use('/database-io', databaseIoRoutes)
 router.use('/telegram-promotion', systemControlGuard, viewSystemControl, telegramPromotionMonitorRoutes)
 router.use('/publish-recovery', systemControlGuard, viewSystemControl, storyPublishRecoveryMonitorRoutes)
 router.use('/publish-messages', systemControlGuard, viewSystemControl, storyPublishAdminMessagesRoutes)
-router.use('/publish-diagnostics', systemControlGuard, viewSystemControl, storyPublishDiagnosticsReportRoutes)
+router.use('/publish-diagnostics', storyPublishDiagnosticsReportRoutes)
 
 router.get('/optimization-advisor', systemControlGuard, viewSystemControl, (req, res) => {
   return res.status(200).json({
