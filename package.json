@@ -21,7 +21,9 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "2.5.0",
     "sharp": "^0.35.5",
-    "telegram": "^2.26.22"
+    "telegram": "^2.26.22",
+    "yauzl": "3.4.0",
+    "saxes": "6.0.0"
   },
   "overrides": {
     "body-parser": "1.20.9",
