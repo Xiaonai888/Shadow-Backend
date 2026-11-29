@@ -44,7 +44,7 @@ export function createPromotionValidatorV2({db,legacy,source=null,messageBuilder
         const loaded=await source.load(item.story_id,item.episode_id)
         if(!loaded?.story||!loaded?.episode)return fail('restricted_preview_missing')
         const freshMessage=await messageBuilder.build({...loaded,language:job.language,postType:'update',links:settings.links,authorName:await source.authorName(loaded.story.author_id)})
-        if(!freshMessage||freshMessage.photo!==safeCoverUrl||freshMessage.caption!==job.payload.v2_base_caption||!sameEntities(freshMessage.caption_entities,job.payload.caption_entities))return fail('restricted_preview_changed')
+        if(!freshMessage||freshMessage.photo!==safeCoverUrl||freshMessage.caption!==job.payload.v2_base_caption||!sameEntities(freshMessage.caption_entities,job.payload.v2_base_entities??job.payload.caption_entities))return fail('restricted_preview_changed')
       }
     }
     return pass
