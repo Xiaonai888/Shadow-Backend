@@ -3,17 +3,29 @@ import { PROMOTION_POLICY } from './policy.service.js'
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const entities = Object.freeze({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', hellip: '…', mdash: '—', ndash: '–' })
 export function promotionPlainText(value) {
-  const source = String(value ?? '')
+  let source = String(value ?? '')
   if (source.length > 1000000) throw new RangeError('Promotion source exceeds safe input size')
-  return source.replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<br\b[^>]*>|<\/(?:p|div|li|h[1-6]|blockquote|tr)\s*>/gi, '\n').replace(/<[^>]*>/g, '')
-    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, key) => {
+  let previous
+  let passes = 0
+  do {
+    previous = source
+    source = source.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+    source = source.replace(/<(script|style|template)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+    if (source === previous) {
+      source = source.replace(/<br\b[^<>]*>|<\/(?:p|div|li|h[1-6]|blockquote|tr)\s*>/gi, '\n')
+      source = source.replace(/<[^<>]*>/g, '')
+    }
+    passes++
+    if (passes >= 16 && source !== previous) return ''
+  } while (source !== previous)
+  return source.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, key) => {
       const lower = key.toLowerCase()
       if (Object.hasOwn(entities, lower)) return entities[lower]
       if (!lower.startsWith('#')) return match
       const code = lower.startsWith('#x') ? Number.parseInt(lower.slice(2), 16) : Number.parseInt(lower.slice(1), 10)
       return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : ''
-    }).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    }).replace(/[<>]/g, char => char === '<' ? '＜' : '＞')
+    .replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .split('\n').map(line => line.replace(/[^\S\n]+/g, ' ').trim()).filter(Boolean).join('\n').trim()
 }
 export function truncatePromotionText(value, limit) {
