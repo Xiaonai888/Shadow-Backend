@@ -1,7 +1,7 @@
 import express from 'express'
 import { rateLimit,ipKeyGenerator } from 'express-rate-limit'
 import { requireAdminSession } from '../middleware/adminPermission.middleware.js'
-import { telegramEventAdmin as admin, telegramEventPostNow } from '../services/telegramEvent/integration.service.js'
+import { telegramEventAdmin as telegramAdmin, telegramEventPlatformAdmin as admin, telegramEventSocialSettings, telegramEventPostNow } from '../services/telegramEvent/integration.service.js'
 import { EventAdminError } from '../services/telegramEvent/validation.service.js'
 
 const router=express.Router()
@@ -12,7 +12,7 @@ router.use(rateLimit({windowMs:60000,limit:180,standardHeaders:'draft-8',legacyH
 router.use(requireAdminSession)
 router.use((req,res,next)=>{
   res.set('Cache-Control','private, no-store')
-  if (!req.admin?.has_all_permissions) return res.status(403).json({ok:false,message:'Owner or Admin access required'})
+  if (req.admin?.has_all_permissions!==true) return res.status(403).json({ok:false,message:'Owner or Admin access required'})
   return next()
 })
 function handle(fn,status=200) {
@@ -26,10 +26,12 @@ function handle(fn,status=200) {
   }
 }
 router.get('/',reads,handle(req=>admin.list(req.query)))
-router.get('/channels',reads,handle(()=>admin.channels()))
+router.get('/channels',reads,handle(()=>telegramAdmin.channels()))
 router.patch('/channels/:language',writes,handle(()=>{throw new EventAdminError('Update Admin and use Social Connections',410,'EVENT_DESTINATIONS_REQUIRED')}))
-router.get('/destinations',reads,handle(()=>admin.channels()))
-router.patch('/destinations/:language',writes,handle(async req=>({item:await admin.updateDestinations(req.params.language,req.body)})))
+router.get('/destinations',reads,handle(()=>telegramAdmin.channels()))
+router.patch('/destinations/:language',writes,handle(async req=>({item:await telegramAdmin.updateDestinations(req.params.language,req.body)})))
+router.get('/social-settings',reads,handle(req=>telegramEventSocialSettings.list(req)))
+router.put('/social-settings/:language/:platform',writes,handle(req=>telegramEventSocialSettings.save(req)))
 router.get('/history',reads,handle(req=>admin.history(req.query)))
 router.get('/:id',reads,handle(async req=>({item:await admin.detail(req.params.id)})))
 router.post('/',writes,handle(req=>admin.create(req.body),201))
