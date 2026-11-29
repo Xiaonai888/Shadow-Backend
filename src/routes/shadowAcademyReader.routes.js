@@ -4,8 +4,9 @@ import { requireUser } from '../middleware/user.middleware.js'
 import { shadowAcademyReaderInstance } from '../services/shadowAi/academy/shadowAcademyReaderInstance.service.js'
 
 const router=express.Router()
-const guard=(limit,keyGenerator)=>rateLimit({windowMs:60000,limit,keyGenerator,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SHADOW_AI_ACADEMY_RATE_LIMITED'}})
-const edge=guard(30,req=>ipKeyGenerator(req.ip)),reader=guard(8,req=>String(req.user.user_id))
+const rateLimitOptions={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SHADOW_AI_ACADEMY_RATE_LIMITED'}}
+const edge=rateLimit({...rateLimitOptions,limit:30,keyGenerator:req=>ipKeyGenerator(req.ip)})
+const reader=rateLimit({...rateLimitOptions,limit:8,keyGenerator:req=>String(req.user.user_id)})
 router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');res.vary('Authorization');next()})
 router.post('/message',edge,requireUser,reader,async(req,res)=>{
  try{
