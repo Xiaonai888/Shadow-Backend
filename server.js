@@ -181,6 +181,7 @@ import adminWorkRoutes from './src/routes/adminWork.routes.js'
 import adminSystemControlRoutes from './src/routes/adminSystemControl.routes.js'
 import adminResourceCostRoutes from './src/routes/adminResourceCost.routes.js'
 import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
+import shadowAcademyReaderRoutes from './src/routes/shadowAcademyReader.routes.js'
 import adminShadowAiRoutes from './src/routes/adminShadowAi.routes.js'
 import adminShadowLocalAiRoutes from './src/routes/adminShadowLocalAi.routes.js'
 import adminShadowGeminiRoutes from './src/routes/adminShadowGemini.routes.js'
@@ -1185,6 +1186,7 @@ app.use('/api/admin/story-creation-errors', storyCreationErrorAdminRoutes)
 app.use('/api/admin/system-control', adminSystemControlRoutes)
 app.use('/api/admin/resource-cost', adminResourceCostRoutes)
 app.use('/api/shadow-ai/preorder', shadowAiPreOrderRoutes)
+app.use('/api/shadow-ai/academy', shadowAcademyReaderRoutes)
 app.use('/api/admin/shadow-ai', adminShadowAiRoutes)
 app.use('/api/admin/shadow-ai/local', adminShadowLocalAiRoutes)
 app.use('/api/admin/shadow-ai/gemini', adminShadowGeminiRoutes)
