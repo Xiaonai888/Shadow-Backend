@@ -31,6 +31,8 @@ import { readSharedSystemControlProviderUsage } from '../services/sharedMonitori
 import databaseIoRoutes from './databaseIo.routes.js'
 import telegramPromotionMonitorRoutes from './telegramPromotionMonitor.routes.js'
 import storyPublishRecoveryMonitorRoutes from './storyPublishRecoveryMonitor.routes.js'
+import storyPublishAdminMessagesRoutes from './storyPublishAdminMessages.routes.js'
+import storyPublishDiagnosticsReportRoutes from './storyPublishDiagnosticsReport.routes.js'
 import databaseIoDownloadRoutes from './databaseIoDownload.routes.js'
 import { getRuntimeMemoryGrowthSnapshot } from '../services/runtimeMemoryGrowth.service.js'
 import { getRuntimeMemoryEvidenceSnapshot } from '../services/runtimeMemoryEvidence.service.js'
@@ -672,6 +674,8 @@ router.use('/database-io/download', databaseIoDownloadRoutes)
 router.use('/database-io', databaseIoRoutes)
 router.use('/telegram-promotion', systemControlGuard, viewSystemControl, telegramPromotionMonitorRoutes)
 router.use('/publish-recovery', systemControlGuard, viewSystemControl, storyPublishRecoveryMonitorRoutes)
+router.use('/publish-messages', systemControlGuard, viewSystemControl, storyPublishAdminMessagesRoutes)
+router.use('/publish-diagnostics', systemControlGuard, viewSystemControl, storyPublishDiagnosticsReportRoutes)
 
 router.get('/optimization-advisor', systemControlGuard, viewSystemControl, (req, res) => {
   return res.status(200).json({
