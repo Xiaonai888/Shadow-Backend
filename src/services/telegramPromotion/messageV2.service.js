@@ -6,6 +6,7 @@ const BASE='https://www.shadowerabook.site'
 const DEFAULT_LINKS={register:`${BASE}/register`,install:`${BASE}/install`,tutorial:'https://youtu.be/gMUvBCkkPHQ?si=ZZKdPMcLuX6KzE2i'}
 const TYPES={novel:'Novel',manga:'Manga',chat_story:'Chat Story'}
 const LABELS={km:['📖 អានរឿងបន្ត','👤 បង្កើតគណនី','📲 ដំឡើងកម្មវិធី','🎬 របៀបប្រើប្រាស់'],en:['📖 Continue reading','👤 Create account','📲 Install app','🎬 Tutorial']}
+const BUTTONS={km:['📖 ចុចទីនេះដើម្បីមើលរឿង','👤 បង្កើតគណនី','📲 ដំឡើង App','▶️ វីដេអូបង្កើត Account'],en:['📖 View story','👤 Create account','📲 Install app','▶️ Account tutorial']}
 const SOLO={km:{completed:'✅ រឿងចេញចប់',short:'📕 រឿងខ្លីដែលចេញចប់',trending:'🔥 រឿងពេញនិយមប្រចាំសប្តាហ៍',hidden:'💎 ស្នាដៃដែលអ្នកប្រហែលជាមិនទាន់ស្គាល់',author:'✍️ ស្នាដៃអ្នកនិពន្ធ',new:'🆕 ស្វែងរករឿងថ្មី',default:'📖 រឿងណែនាំសម្រាប់ថ្ងៃនេះ'},en:{completed:'✅ Completed Story',short:'📕 Short & Completed',trending:'🔥 Weekly Trending',hidden:'💎 Hidden Gem',author:'✍️ Featured Author',new:'🆕 Discover New Stories',default:'📖 Today’s Reading Pick'}}
 const clean=(v,n)=>truncatePromotionText(String(v??'').replace(/[\r\n\t]+/g,' ').trim(),n)
 function url(v){if(!String(v??'').trim())throw new TypeError('Missing promotion URL');const u=new URL(String(v),BASE);if(u.protocol!=='https:'||u.username||u.password)throw new TypeError('Invalid promotion URL');return u.href}
@@ -24,8 +25,8 @@ export function buildStoryPromotionV2({story,episode,language,postType='update',
   const safety=resolvePreviewSafety({story,episode,approvedPublicPreview,approvedPublicCover})
   const manga=type==='Manga'
   const status=updateStatusV2({story,episode,statusContext})
-  const heading=postType==='update'?`${status==='new'?'🆕 New Story':status==='completed'?'✅ Just Completed':'🔔 Update Today'} · ${type}`:`${SOLO[lang][topic]||SOLO[lang].default} · ${type}`
-  const isAlbum=manga&&safety.allowExcerpt&&Array.isArray(mangaPreview?.photos)&&mangaPreview.photos.length>=3&&mangaPreview.photos.length<=5&&Number.isFinite(mangaPreview.coveragePercent)&&mangaPreview.coveragePercent>0&&mangaPreview.coveragePercent<=30
+  const heading=postType==='update'?`🔔 Update Today · ${type}`:`${topic==='completed'&&status==='completed'?'✅ Just Completed':SOLO[lang][topic]||SOLO[lang].default} · ${type}`
+  const isAlbum=postType==='update'&&manga&&safety.allowExcerpt&&Array.isArray(mangaPreview?.photos)&&mangaPreview.photos.length>=3&&mangaPreview.photos.length<=5&&Number.isFinite(mangaPreview.coveragePercent)&&mangaPreview.coveragePercent>0&&mangaPreview.coveragePercent<=30
   const cover=safety.allowCover?story.cover_url:safeCoverUrl
   if(!isAlbum&&!cover)return null
   const author=clean(authorName,80),ep=clean(episode.title,160)
@@ -44,7 +45,7 @@ export function buildStoryPromotionV2({story,episode,language,postType='update',
   if(excerpt&&safety.spoiler)entities=addExcerptSpoiler({caption,entities,excerptOffset:header.length+2,excerptLength:excerpt.length,enabled:true})
   if(inlineLinks){let offset=prefix.length+2;for(let i=0;i<labels.length;i++){entities.push({type:'text_link',offset,length:labels[i].length,url:urls[i]});offset+=labels[i].length+(i===0||i===2?2:i===1?1:0)}}
   if(isAlbum){const photos=mangaPreview.photos.map(absolutePhoto);return {media:buildMangaAlbum({photos,caption,captionEntities:entities,spoiler:safety.spoiler})}}
-  const button=i=>({text:labels[i],url:urls[i]})
+  const button=i=>({text:BUTTONS[lang][i],url:urls[i]})
   return {photo:safety.allowCover?url(cover):absolutePhoto(cover),caption,caption_entities:entities,reply_markup:{inline_keyboard:inlineLinks?[]:[[button(0)],[button(1),button(2)],[button(3)]]}}
 }
 export function createPromotionMessageBuilderV2({source,statusSource=null,safeCoverUrl=null}={}){
@@ -53,7 +54,7 @@ export function createPromotionMessageBuilderV2({source,statusSource=null,safeCo
     const {story,episode,postType='update',approvedPublicPreview=false}=options
     const statusContext=postType==='update'&&statusSource?await statusSource.status(story.id,episode.id):null
     const safety=resolvePreviewSafety({story,episode,approvedPublicPreview})
-    const mangaPreview=String(story.story_type).toLowerCase()==='manga'&&safety.allowExcerpt?await source.mangaPreview(episode.id):null
+    const mangaPreview=postType==='update'&&String(story.story_type).toLowerCase()==='manga'&&safety.allowExcerpt?await source.mangaPreview(episode.id):null
     return buildStoryPromotionV2({...options,statusContext,mangaPreview,safeCoverUrl})
   }}
 }
