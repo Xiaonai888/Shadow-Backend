@@ -9,11 +9,11 @@ const row={story_id:story.id,episode_id:episode.id,completed_at:new Date(now-360
 const settings={enabled:true,language:'km',channel_id:'-100123'}
 function fixture({s=story,e=episode,rows=[row]}={}){
   const calls=[]
-  const db={rpc:async(name,args)=>{calls.push({name,args});return {data:name.endsWith('_due')?rows:'job'}}}
+  const db={rpc:async(name,args)=>{calls.push({name,args});return {data:name.endsWith('_cycle')?{revised:0,rows}:'job'}}}
   const source={load:async()=>({story:s,episode:e}),authorName:async()=>''}
   return {calls,service:createPromotionCompletionV2({db,source})}
 }
-test('completion sends a public cover and links with no episode excerpt',async()=>{const {calls,service}=fixture();assert.deepEqual(await service.run(settings),{queued:1});const p=calls[1].args;assert.equal(p.p_completed_at,row.completed_at);assert.ok(p.p_payload.caption.startsWith('✅ Just Completed'));assert.ok(!p.p_payload.caption.includes('private body'));assert.equal(p.p_payload.caption_entities.filter(e=>e.type==='text_link').length,4)})
+test('completion sends a public cover and four buttons with no episode excerpt',async()=>{const {calls,service}=fixture();assert.deepEqual(await service.run(settings),{queued:1});const p=calls[1].args;assert.equal(p.p_completed_at,row.completed_at);assert.ok(p.p_payload.caption.startsWith('✅ Just Completed'));assert.ok(!p.p_payload.caption.includes('private body'));assert.equal(p.p_payload.caption_entities.filter(e=>e.type==='text_link').length,0);assert.deepEqual(p.p_payload.reply_markup.inline_keyboard.map(r=>r.length),[1,2,1]);assert.equal(calls[0].name,'telegram_promotion_v2_completion_cycle')})
 test('reopened story skips',async()=>{const {service,calls}=fixture({s:{...story,story_status:'Ongoing'}});assert.equal((await service.run(settings)).queued,0);assert.equal(calls.length,1)})
 test('restricted story or episode skips',async()=>{for(const opts of [{s:{...story,is_adult:true}},{e:{...episode,is_adult:true}}]){const {calls,service}=fixture(opts);assert.equal((await service.run(settings)).queued,0);assert.equal(calls.length,1)}})
 test('disabled channel does not query',async()=>{const {service,calls}=fixture();assert.equal((await service.run({...settings,enabled:false})).queued,0);assert.equal(calls.length,0)})
