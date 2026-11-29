@@ -37,3 +37,16 @@ test('case loading preserves protected cases and validates owner cases',async()=
   const rows=await load();assert.equal(rows.length,19);assert.deepEqual(rows.at(-1),approved)
   rows[0].question='changed';assert.notEqual((await load())[0].question,'changed')
 })
+
+test('local adapter uses the production reader interpreter options contract',()=>{
+  const understandReader=(input,dictionary,{scope,revision}={})=>{
+    assert.equal(scope,undefined)
+    assert.equal(revision,undefined)
+    return interpretShadowLocalFollowup(input,dictionary)
+  }
+  const productionContract=createShadowQaLocalAdapter({understandReader})
+  for(const row of normalizeShadowQaEvaluation(readShadowQaProtectedCases())){
+    const result=productionContract(query(row.question,row.scope,row.language))
+    assert.equal(gradeShadowQaAnswer(row,result).status,'correct',row.id)
+  }
+})
