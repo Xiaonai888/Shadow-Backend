@@ -1,5 +1,6 @@
 import {createCipheriv,createDecipheriv,hkdfSync,randomBytes} from 'node:crypto'
 import {validTikTokOpenId,validTikTokToken} from './tiktokOAuthTransport.service.js'
+import {normalizeTikTokGrantedScopes} from './tiktokPostingScopes.service.js'
 function context(externalId,env){
   const clientKey=env.SOCIAL_TIKTOK_CLIENT_KEY,master=env.SOCIAL_MEDIA_TOKEN_KEY
   if(typeof master!=='string'||!/^[a-fA-F0-9]{64}$/.test(master))throw new Error('SOCIAL_MEDIA_KEY_INVALID')
@@ -8,8 +9,10 @@ function context(externalId,env){
 }
 function validated(data){
   const date=v=>typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v))
-  if(!validTikTokToken(data?.accessToken)||!validTikTokToken(data.refreshToken)||!date(data.expiresAt)||!date(data.refreshExpiresAt)||data.scope!=='user.info.basic')throw new Error('SOCIAL_TIKTOK_VAULT_TOKEN_INVALID')
-  return {accessToken:data.accessToken,refreshToken:data.refreshToken,expiresAt:data.expiresAt,refreshExpiresAt:data.refreshExpiresAt,scope:data.scope}
+  if(!validTikTokToken(data?.accessToken)||!validTikTokToken(data.refreshToken)||!date(data.expiresAt)||!date(data.refreshExpiresAt))throw new Error('SOCIAL_TIKTOK_VAULT_TOKEN_INVALID')
+  let scope
+  try{scope=normalizeTikTokGrantedScopes(data.scope)}catch{throw new Error('SOCIAL_TIKTOK_VAULT_TOKEN_INVALID')}
+  return {accessToken:data.accessToken,refreshToken:data.refreshToken,expiresAt:data.expiresAt,refreshExpiresAt:data.refreshExpiresAt,scope}
 }
 export function encryptTikTokTokens(externalId,data,env=process.env){
   const {key,aad}=context(externalId,env),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv)
