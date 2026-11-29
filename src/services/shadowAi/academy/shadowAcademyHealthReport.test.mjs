@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { normalizeAcademyHealthObservation,normalizeAcademyHealthRows,academyHealthErrorCode,summarizeAcademyHealth } from './shadowAcademyHealthModel.js'
 import { createShadowAcademyHealthStore } from './shadowAcademyHealthStore.service.js'
 import { createShadowAcademyHealthReport } from './shadowAcademyHealthReport.service.js'
@@ -24,7 +25,7 @@ import { createShadowAcademyScheduler } from './shadowAcademyScheduler.js'
 import { createShadowAcademyBackend } from './shadowAcademyBackend.service.js'
 import { generateAcademyQuestion } from './shadowAcademyQuestionGenerator.js'
 import { buildAcademyGeminiBatch,ACADEMY_GEMINI_LIMITS } from './shadowAcademyGeminiBatchPrompt.js'
-const env={SHADOW_ACADEMY_BATCH_LEARNING_ENABLED:'true',SHADOW_GEMINI_ENABLED:'true',SHADOW_GEMINI_FREE_PROJECT_CONFIRMED:'true',SHADOW_GEMINI_ADULT_ADMIN_TOOL_CONFIRMED:'true',GEMINI_API_KEY:'synthetic_test_key_123456'}
+const env={SHADOW_ACADEMY_BATCH_LEARNING_ENABLED:'true',SHADOW_GEMINI_ENABLED:'true',SHADOW_GEMINI_FREE_PROJECT_CONFIRMED:'true',SHADOW_GEMINI_ADULT_ADMIN_TOOL_CONFIRMED:'true',GEMINI_API_KEY:randomBytes(24).toString('hex')}
 const due=()=>Date.parse(`${day}T02:00:00+07:00`),question=generateAcademyQuestion('communication.natural_reply')
 const queue=()=>({state:async()=>({records:[],queueSize:0}),enqueue:async()=>1,claim:async()=>({status:'claimed',questions:[question]}),finish:async()=>({status:'failed',saved:0})})
 test('batch records the actual failed stage even before any teacher call',async()=>{const run=createShadowAcademyDailyBatch({queue:queue(),teachBatch:async()=>assert.fail(),env,now:due,readEvidence:async()=>{throw Object.assign(new Error('private'),{code:'SHADOW_AI_ACADEMY_UNAVAILABLE'})}});const result=await run();assert.deepEqual(result.health,{day,status:'learning_unavailable',stage:'assessment',error_code:'SHADOW_AI_ACADEMY_UNAVAILABLE',teacher_calls:0,http_attempts:0,duration_ms:0})})
