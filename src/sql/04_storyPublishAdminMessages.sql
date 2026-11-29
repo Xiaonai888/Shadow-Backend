@@ -69,7 +69,7 @@ SET search_path=public,pg_temp
 AS $$
 DECLARE v_rows jsonb; v_more boolean; v_unread bigint;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.admin_users WHERE id::text=p_admin_id AND role='owner' AND COALESCE(status,'active')='active') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.admin_users WHERE id::text=p_admin_id AND lower(trim(role::text))='owner' AND lower(trim(COALESCE(status::text,'active')))='active') THEN
     RAISE EXCEPTION 'Owner access required' USING ERRCODE='42501';
   END IF;
   IF p_page IS NULL OR p_page NOT BETWEEN 1 AND 100 OR p_unread_only IS NULL THEN
@@ -105,7 +105,7 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=public,pg_temp
 AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.admin_users WHERE id::text=p_admin_id AND role='owner' AND COALESCE(status,'active')='active') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.admin_users WHERE id::text=p_admin_id AND lower(trim(role::text))='owner' AND lower(trim(COALESCE(status::text,'active')))='active') THEN
     RAISE EXCEPTION 'Owner access required' USING ERRCODE='42501';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.story_publish_alert_outbox_v1 WHERE alert_id=p_alert_id AND delivery_state='sent') THEN
