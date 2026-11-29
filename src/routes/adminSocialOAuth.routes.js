@@ -3,7 +3,7 @@ import {rateLimit,ipKeyGenerator} from 'express-rate-limit'
 import {requireAdminSession} from '../middleware/adminPermission.middleware.js'
 import {supabase} from '../config/supabase.js'
 import {createSocialOAuthStateStore} from '../services/socialMedia/socialOAuthState.service.js'
-import {createFacebookOAuth} from '../services/socialMedia/facebookOAuth.service.js'
+import {createFacebookOAuth,facebookOAuthConfig} from '../services/socialMedia/facebookOAuth.service.js'
 import {createFacebookOAuthGrants} from '../services/socialMedia/facebookOAuthGrants.service.js'
 import {createSocialOAuthAccountStore} from '../services/socialMedia/socialOAuthAccountStore.service.js'
 import {createSocialOAuthReconnect} from '../services/socialMedia/socialOAuthReconnect.service.js'
@@ -11,13 +11,19 @@ import {createSocialOAuthAdminFlow,createSocialOAuthAdminHandlers,wrapSocialOAut
 import {createThreadsOAuth} from '../services/socialMedia/threadsOAuth.service.js'
 import {createThreadsOAuthAdmin} from '../services/socialMedia/threadsOAuthAdmin.service.js'
 import {createSocialBotAssignments} from '../services/socialMedia/socialBotAssignments.service.js'
+import {createFacebookAccountDirectory} from '../services/socialMedia/facebookAccountDirectory.service.js'
+import {createFacebookAccountDirectoryOperations} from '../services/socialMedia/facebookAccountDirectoryOperations.service.js'
+import {createFacebookProfileLookup} from '../services/socialMedia/facebookProfile.service.js'
 
 const router=express.Router()
 const stateStore=createSocialOAuthStateStore(supabase)
-const accountStore=createSocialOAuthAccountStore({db:supabase})
+const facebookDirectory=createFacebookAccountDirectory(supabase)
+const directoryOperations=createFacebookAccountDirectoryOperations(facebookDirectory)
+const profileLookup=createFacebookProfileLookup({getConfig:facebookOAuthConfig})
+const accountStore=createSocialOAuthAccountStore({db:supabase,facebookDirectory})
 const reconnect=createSocialOAuthReconnect({db:supabase})
 const options={onError:code=>console.error('SOCIAL_OAUTH_ADMIN_ERROR',code)}
-const flow=createSocialOAuthAdminFlow({stateStore,facebook:createFacebookOAuth(),grantedPermissions:createFacebookOAuthGrants(),accountStore,reconnect})
+const flow=createSocialOAuthAdminFlow({stateStore,facebook:createFacebookOAuth(),grantedPermissions:createFacebookOAuthGrants(),accountStore,reconnect,profileLookup})
 const handlers=createSocialOAuthAdminHandlers(flow,options)
 const threadsHandlers=createSocialOAuthAdminHandlers(createThreadsOAuthAdmin({stateStore,threads:createThreadsOAuth(),accountStore,reconnect}),options)
 const assignments=createSocialBotAssignments(supabase)
@@ -33,6 +39,8 @@ router.use((req,res,next)=>{
   if(process.env.SOCIAL_PROMOTION_ADMIN_ENABLED!=='true'||process.env.SOCIAL_OAUTH_ADMIN_ENABLED!=='true')return res.status(503).json({ok:false,code:'SOCIAL_OAUTH_ADMIN_DISABLED'})
   return next()
 })
+router.get('/facebook/accounts',wrapSocialOAuthAdminOperation(directoryOperations.list,options))
+router.get('/facebook/accounts/:id/pages',wrapSocialOAuthAdminOperation(directoryOperations.pages,options))
 router.post('/start',limit,handlers.start)
 router.post('/complete',limit,handlers.complete)
 router.post('/threads/start',limit,threadsHandlers.start)
