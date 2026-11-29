@@ -28,8 +28,86 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   let running=false,started=false,timer=null,timerDue=Infinity,wakePending=false,failures=0
   const attemptedSlots=new Map()
   const completionChecks=new Map()
+  const alertChecks=new Map()
   const report = (error,language=null) => { try { onError({code:'TELEGRAM_PROMOTION_SCHEDULER_FAILED',language,message:safe(error)}) } catch {} }
   const canSend = settings => settings?.enabled && settings.channel_id && /^\d+:[A-Za-z0-9_-]+$/.test(String(token(settings.language)||'').trim())
+  function nextAlertCheckpoint(now){
+    const midnight=Math.floor((now+7*3600000)/DAY)*DAY-7*3600000
+    return [11,18,21,35].map(h=>midnight+h*3600000+15*60000).find(t=>t>now)
+  }
+  function activeAlertWindow(now){
+    const midnight=Math.floor((now+7*3600000)/DAY)*DAY-7*3600000
+    return [11,18,21].some(h=>now>=midnight+h*3600000+15*60000&&now<midnight+(h+3)*3600000)
+  }
+  async function reliableTick(settings){
+    const language=settings.language
+    const modernRecovery=v2.recovery||recovery
+    let next=clock()+IDLE,problem=null,due=null,restored=null,attemptedSend=false,attemptedEdit=false
+    const later=t=>{if(Number.isFinite(t))next=Math.min(next,t)}
+    const stage=async(name,fn)=>{
+      try{return await fn()}catch(error){
+        problem=problem||error
+        report(`${name}: ${safe(error)}`,language)
+        later(clock()+60000)
+        return null
+      }
+    }
+    const refresh=async()=>{due=await stage('RUNTIME_DUE',()=>modernRecovery.due(language))}
+    const send=async()=>{
+      attemptedSend=true
+      const result=await stage('QUEUE_SEND',()=>v2.worker.run(settings))
+      if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000)
+      await refresh()
+    }
+    const slot=await stage('SLOT_RECOVERY',()=>v2.reliability.run(settings))
+    if(slot){later(slot.nextAt);if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
+    else later(clock()+60000)
+    await refresh()
+    if(due?.scheduled_ready&&dateMs(due.queue_due_at)<=clock())await send()
+    restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
+    if(restored?.more)later(clock()+RECOVERY_CONTINUE)
+    if(!due||restored?.added>0||restored?.more)await refresh()
+    if(due&&dateMs(due.event_due_at)<=clock()){
+      await stage('UPDATE_PREPARE',()=>v2.prepare({source,queue,settings,now:clock(),onError}))
+      await refresh()
+    }
+    if(!attemptedSend&&due&&dateMs(due.queue_due_at)<=clock())await send()
+    const current=clock()
+    if(v2.completion&&(completionChecks.get(language)||0)<=current){
+      const completion=await stage('COMPLETION',()=>v2.completion.run(settings))
+      const nextCheck=clock()+(completion?(completion.queued>=3?60000:IDLE):60000)
+      completionChecks.set(language,nextCheck)
+      if(completion?.queued>0)await refresh()
+    }
+    if(v2.completion)later(completionChecks.get(language))
+    if(!attemptedSend&&due&&!due.update_waiting&&!restored?.more&&dateMs(due.event_due_at)>clock()&&(!due.priority_until||dateMs(due.priority_until)<=clock())&&dateMs(due.queue_due_at)>clock()){
+      const editAt=dateMs(await stage('EDIT_DUE',()=>v2.updateQueue.nextEditDue(language)))
+      if(editAt<=clock()){
+        attemptedEdit=true
+        await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
+        later(clock()+60000)
+        await refresh()
+      }else later(editAt)
+    }
+    const alertAt=alertChecks.get(language)
+    if(v2.slotAlert&&(!alertAt||alertAt.enabledAt!==settings.enabled_at||alertAt.nextAt<=clock())){
+      const began=clock()
+      const alert=await stage('SLOT_ALERT',()=>v2.slotAlert.pulse(language))
+      const at=clock(),checkpoint=nextAlertCheckpoint(began)
+      const nextAt=checkpoint<=at?at+MIN:(!alert||alert.state==='error')&&activeAlertWindow(at)?Math.min(at+60000,checkpoint):checkpoint
+      alertChecks.set(language,{enabledAt:settings.enabled_at,nextAt})
+    }
+    if(v2.slotAlert)later(alertChecks.get(language)?.nextAt)
+    if(due){
+      const end=clock(),eventDue=dateMs(due.event_due_at),sendDue=dateMs(due.queue_due_at)
+      later(eventDue<=end?end+RECOVERY_CONTINUE:eventDue)
+      later(sendDue<=end?end+(attemptedSend||attemptedEdit?60000:RECOVERY_CONTINUE):sendDue)
+      if(dateMs(due.priority_until)>end)later(dateMs(due.priority_until))
+    }
+    later(v2.nextSlot(clock()))
+    later(nextRecoveryCheckpoint(clock()))
+    return {next,problem}
+  }
   async function tick() {
     if (!enabled()) return IDLE
     const now=clock()
@@ -47,6 +125,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       }
       try {
         const modern=Boolean(v2?.supports(settings.language))
+        if(modern&&v2.reliability){
+          const cycle=await reliableTick(settings)
+          next=Math.min(next,cycle.next)
+          await heartbeat(settings.language,!cycle.problem,cycle.problem)
+          continue
+        }
         const restored=await recovery.step(settings,clock())
         if (restored.more) next=Math.min(next,clock()+RECOVERY_CONTINUE)
         let due=await recovery.due(settings.language)
