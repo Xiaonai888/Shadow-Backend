@@ -9,6 +9,7 @@ import { createPromotionMonitor } from './monitoring.service.js'
 import { createPromotionAlertDelivery } from './alertDelivery.service.js'
 import { sendTelegramMessage } from '../telegram.service.js'
 
+const reliabilityRequested=process.env.TELEGRAM_PROMOTION_RELIABILITY_V2_ENABLED==='true'
 const v2Requested=process.env.TELEGRAM_PROMOTION_V2_ENABLED==='true'
 let v2=null
 const enabled=()=>process.env.TELEGRAM_PROMOTION_ENABLED==='true'&&(!v2Requested||v2!==null)
@@ -34,7 +35,13 @@ const monitor={...healthMonitor,async heartbeat(...args){
 if(v2Requested){
   try{
     const {createPromotionIntegrationV2}=await import('./integrationV2.service.js')
-    v2=createPromotionIntegrationV2({db:supabase,queue,source,candidates,token,onError,safeCoverUrl:process.env.TELEGRAM_PROMOTION_SAFE_COVER_URL||null})
+    let slotAlert=null
+    if(reliabilityRequested){
+      const {createPromotionSlotAlertV2}=await import('./slotAlertV2.service.js')
+      slotAlert=createPromotionSlotAlertV2({db:supabase,send:sendTelegramMessage,chatId:()=>process.env.TELEGRAM_PROMOTION_ALERT_CHAT_ID,configured:()=>Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim()),onError})
+    }
+    v2=createPromotionIntegrationV2({db:supabase,queue,source,candidates,token,onError,recovery,slotAlert,reliabilityEnabled:reliabilityRequested,safeCoverUrl:process.env.TELEGRAM_PROMOTION_SAFE_COVER_URL||null})
+    console.info('TELEGRAM_PROMOTION_V2_READY',JSON.stringify({reliability:reliabilityRequested}))
   }catch(error){
     onError({code:'TELEGRAM_PROMOTION_V2_INIT_FAILED',message:String(error?.message||'Initialization failed').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)})
   }
