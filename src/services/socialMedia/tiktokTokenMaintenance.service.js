@@ -1,3 +1,4 @@
+import {normalizeTikTokGrantedScopes} from './tiktokPostingScopes.service.js'
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 const external=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v)
 const token=v=>typeof v==='string'&&/^[\x21-\x7e]{1,8192}$/.test(v)
@@ -33,8 +34,9 @@ export function createTikTokTokenMaintenance({db,oauth,clientKey,encrypt,decrypt
           const current=decrypt(row.external_id,row.token_ciphertext)
           if(!token(current?.refreshToken)||!future(current.refreshExpiresAt,clock()))throw new Error('SOCIAL_TIKTOK_REFRESH_INVALID')
           const fresh=await oauth.refresh({externalId:row.external_id,refreshToken:current.refreshToken})
-          if(fresh?.externalId!==row.external_id||!token(fresh.accessToken)||!token(fresh.refreshToken)||fresh.scope!=='user.info.basic'||!future(fresh.expiresAt,clock())||!future(fresh.refreshExpiresAt,clock()))throw new Error('SOCIAL_TIKTOK_REFRESH_RESPONSE_INVALID')
-          const sealed=encrypt(row.external_id,fresh)
+          if(fresh?.externalId!==row.external_id||!token(fresh.accessToken)||!token(fresh.refreshToken)||!future(fresh.expiresAt,clock())||!future(fresh.refreshExpiresAt,clock()))throw new Error('SOCIAL_TIKTOK_REFRESH_RESPONSE_INVALID')
+          const scope=normalizeTikTokGrantedScopes(fresh.scope)
+          const sealed=encrypt(row.external_id,{...fresh,scope})
           if(!cipher(sealed)||sealed===row.token_ciphertext)throw new Error('SOCIAL_TIKTOK_VAULT_INVALID')
           next={cipher:sealed,expiresAt:fresh.expiresAt,refreshExpiresAt:fresh.refreshExpiresAt}
         }catch{report('SOCIAL_TIKTOK_REFRESH_REAUTH_REQUIRED')}
