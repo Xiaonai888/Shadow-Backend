@@ -22,9 +22,10 @@ export function createShadowAcademyRuntime({db,listVisibleStories,readVisibleSto
  const storyMemory=createShadowAcademyStoryMemoryStore({db,readVisibleStory})
  const story=createShadowAcademyStoryIntelligence({listVisibleStories,readVisibleStory,readApprovedMemory:storyMemory.readApproved})
  const queue=createShadowAcademyLearningQueue({db}),gate=createAcademyResourceGate(),baseEngine=createShadowAcademySkillEngine()
- const teacher=createShadowAcademyGeminiBatchTeacher({env,generateStructured:createAcademySharedGeminiTransport({db,env,fetchImpl})})
+ let httpAttempts=0
+ const teacher=createShadowAcademyGeminiBatchTeacher({env,generateStructured:createAcademySharedGeminiTransport({db,env,fetchImpl,onHttpAttempt:()=>{httpAttempts++}})})
  const adaptive=createShadowAcademyAdaptiveStore({db,now})
- const runDailyLearning=createShadowAcademyDailyBatch({queue,teachBatch:teacher,readEvidence:readEvidence??adaptive.readEvidence,env,now})
+ const runDailyLearning=createShadowAcademyDailyBatch({queue,teachBatch:input=>{httpAttempts=0;return teacher(input)},readHttpAttempts:()=>httpAttempts,readEvidence:readEvidence??adaptive.readEvidence,env,now})
  async function respondLocal({message,language='km',variant=0,storyLanguage=null,storyId=null}={}){
   const understanding=understandAcademyMessage({message,language})
   const input={message,language,variant}
