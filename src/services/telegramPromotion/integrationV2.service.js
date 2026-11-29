@@ -13,6 +13,10 @@ import { createPromotionBoundedSourceV2 } from './boundedSourceV2.service.js'
 import { createPromotionPriorityQueueV2 } from './priorityQueueV2.service.js'
 import { createPromotionSlotExecutorV2 } from './slotExecutorV2.service.js'
 import { createPromotionReliabilityV2 } from './reliabilityV2.service.js'
+import { createDestinationDeliveryStore } from './destinationDeliveryStore.service.js'
+import { createDestinationDeliveryWorker } from './destinationDeliveryWorker.service.js'
+import { createDestinationEditStore } from './destinationEditStore.service.js'
+import { createDestinationEditWorker } from './destinationEditWorker.service.js'
 
 export function createPromotionIntegrationV2({db,queue,source,candidates,token,onError=()=>{},safeCoverUrl=null,reliabilityEnabled=false,recovery=null,slotAlert=null}){
   if(safeCoverUrl){
@@ -44,8 +48,38 @@ export function createPromotionIntegrationV2({db,queue,source,candidates,token,o
     }
     return baseValidator.validate(job,...args)
   }}
-  const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError})
+    const destinationStore=createDestinationDeliveryStore(db)
+  const deliveryWorker=createDestinationDeliveryWorker({store:destinationStore,validator,token,onError})
+  const destinationEditWorker=createDestinationEditWorker({store:createDestinationEditStore(db),validator,token,onError})
+  const destinationDue=new Map()
+  const destinationEnabled=language=>process.env.TELEGRAM_PROMOTION_DESTINATIONS_ADMIN_ENABLED==='true'&&['km','en'].includes(language)
+  const stageDestinations=async job=>{
+    if(!destinationEnabled(job.language))return
+    const created=await destinationStore.stage(job)
+    if(created>0)destinationDue.delete(job.language)
+  }
+  const destinations={async run(settings,now=Date.now()){
+    const language=settings?.language
+    if(!settings?.enabled||!destinationEnabled(language))return {next:Infinity,problem:null}
+    const due=destinationDue.get(language)||0
+    if(due>now)return {next:due,problem:null}
+    let active=false,problem=null
+    for(const [task,runner] of [['DELIVERY',deliveryWorker],['EDIT',destinationEditWorker]]){
+      try{
+        const result=await runner.run(settings)
+        if(!['idle','disabled'].includes(result?.state))active=true
+      }catch{
+        const code=`TELEGRAM_DESTINATION_${task}_CYCLE_FAILED`
+        problem=problem||new Error(code)
+        try{onError({code,language})}catch{}
+      }
+    }
+    const next=now+(problem?60000:active?15000:300000)
+    destinationDue.set(language,next)
+    return {next,problem}
+  }}
+  const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError,stageDestinations})
   const editWorker=createPromotionEditWorkerV2({queue:updateQueue,token,onError})
   const reliability=reliabilityEnabled?createPromotionReliabilityV2({db,onError,execute:createPromotionSlotExecutorV2({db,source:dataSource,storySource:source,queue:optionalQueue,messageBuilder,onError})}):null
-  return {reliability,recovery:priority?.recovery,slotAlert,supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
+    return {reliability,recovery:priority?.recovery,slotAlert,supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,destinations,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
 }
