@@ -2,7 +2,7 @@ WITH role_counts AS (
   SELECT role::text AS stored_role,status::text AS stored_status,count(*) AS accounts
   FROM public.admin_users GROUP BY role,status
 ), owner_account AS (
-  SELECT id FROM public.admin_users WHERE role='owner' AND COALESCE(status,'active')='active' ORDER BY id LIMIT 1
+ SELECT id FROM public.admin_users WHERE lower(trim(role::text))='owner' AND lower(trim(COALESCE(status::text,'active')))='active' ORDER BY id LIMIT 1
 ), checks AS (
   SELECT '01_ACCOUNT_ROLES' AS section,COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY stored_role,stored_status) FROM role_counts r),'[]'::jsonb) AS result
   UNION ALL SELECT '02_OWNER_ACCESS',jsonb_build_object(
