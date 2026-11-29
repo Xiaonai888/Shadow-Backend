@@ -1,7 +1,7 @@
 import { sendPromotionV2 } from './telegramV2.service.js'
 import { sendPromotionPhoto } from './telegram.service.js'
 const safe=e=>String(e?.message||e||'Unknown').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
-export function createPromotionWorkerV2({queue,optionalQueue,updateQueue,validator,token,send=sendPromotionV2,sendLegacy=sendPromotionPhoto,onError=()=>{}}){
+export function createPromotionWorkerV2({queue,optionalQueue,updateQueue,validator,token,send=sendPromotionV2,sendLegacy=sendPromotionPhoto,onError=()=>{},stageDestinations=null}){
   if(!queue?.claim||!queue?.finish||!optionalQueue?.finish||!updateQueue?.finish||!validator?.validate)throw new TypeError('Missing V2 worker dependencies')
   const notify=(code,job,error)=>{try{onError({code,job_id:job.id,language:job.language,message:safe(error)})}catch{}}
   const finish=async(job,mode,outcome,options={})=>{
@@ -22,6 +22,9 @@ export function createPromotionWorkerV2({queue,optionalQueue,updateQueue,validat
       if(!decision.eligible)return finish(job,mode,'cancelled',{error:decision.reason})
       if(!Array.isArray(job.payload.media)&&queue.getFileId)try{fileId=await queue.getFileId(secret,job.payload.photo)}catch(e){notify('PROMOTION_CACHE_READ_FAILED',job,e)}
     }catch(e){notify('PROMOTION_VALIDATE_FAILED',job,e);return finish(job,mode,'retry',{error:safe(e),retrySeconds:300})}
+        if(typeof stageDestinations==='function'){
+      try{await stageDestinations(job)}catch{notify('PROMOTION_DESTINATION_STAGE_FAILED',job,'DESTINATION_STAGE_FAILED')}
+    }
     const deliver=mode==='legacy'?sendLegacy:send
     let sent
     try{
