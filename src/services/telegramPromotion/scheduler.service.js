@@ -128,7 +128,10 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         if(modern&&v2.reliability){
           const cycle=await reliableTick(settings)
           next=Math.min(next,cycle.next)
-          await heartbeat(settings.language,!cycle.problem,cycle.problem)
+          const destinations=await v2.destinations?.run(settings,clock())
+          if(destinations)next=Math.min(next,destinations.next)
+          const problem=cycle.problem||destinations?.problem||null
+          await heartbeat(settings.language,!problem,problem)
           continue
         }
         const restored=await recovery.step(settings,clock())
@@ -193,7 +196,9 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         else if (!pendingEvent && !restored.more || due.update_ready) next=Math.min(next,end+RECOVERY_CONTINUE)
         if(modern && v2.completion && !blocked && !edited)next=Math.min(next,completionChecks.get(settings.language)||end+IDLE)
         next=Math.min(next,modern?v2.nextSlot(end):nextPromotionSlot(settings.schedule,end),nextRecoveryCheckpoint(end))
-        await heartbeat(settings.language,true)
+                const destinations=modern?await v2.destinations?.run(settings,clock()):null
+        if(destinations)next=Math.min(next,destinations.next)
+        await heartbeat(settings.language,!destinations?.problem,destinations?.problem||null)
       } catch(error) { errorCount++; report(error,settings.language); await heartbeat(settings.language,false,error) }
     }
     if (errorCount) throw new Error(`${errorCount} promotion language cycle(s) failed`)
