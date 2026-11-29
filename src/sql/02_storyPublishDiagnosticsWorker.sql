@@ -4,7 +4,7 @@ DO $$
 DECLARE
   v_body_hash text;
 BEGIN
-  SELECT md5(regexp_replace(prosrc,'^[[:space:]]+|[[:space:]]+$','','g')) INTO v_body_hash
+  SELECT md5(regexp_replace(replace(replace(prosrc, chr(13) || chr(10), chr(10)), chr(13), chr(10)), '^[[:space:]]+|[[:space:]]+$', '', 'g')) INTO v_body_hash
   FROM pg_proc WHERE oid=to_regprocedure('public.publish_due_shadow_story_episodes(integer)');
   IF v_body_hash IS NULL OR v_body_hash NOT IN ('b8f74600e3603effdf19ecb621d58ef3','2ab6ae68617c4311012711e3c56b05e6') THEN
     RAISE EXCEPTION 'PUBLISH_WORKER_VERSION_MISMATCH: %',COALESCE(v_body_hash,'missing');
