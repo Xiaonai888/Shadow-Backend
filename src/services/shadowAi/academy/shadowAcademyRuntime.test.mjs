@@ -64,7 +64,7 @@ test('reader runtime does not retrieve admin knowledge, does not call Gemini, an
  const runtime=createShadowAcademyRuntime({env,db:dbWith(()=>{calls++;return {data:[]}}),listVisibleStories:async()=>[],readVisibleStory:async()=>null,fetchImpl:async()=>assert.fail()})
  const pre=await runtime.respond({message:'How to pre-order?',language:'en'});assert.equal(pre.requires_existing_handler,true);assert.equal(pre.text,null)
  const unknown=await runtime.respond({message:'What is the diamond policy?',language:'en'});assert.equal(unknown.external_requests,0);assert.equal(calls,0)
- const greeting=await runtime.respond({message:'Hello',language:'en'});assert.equal(greeting.kind,'greeting');assert.equal(calls,1)
+ const greeting=await runtime.respond({message:'Hello',language:'en'});assert.equal(greeting.kind,'greeting');assert.equal(calls,2);assert.equal(greeting.personality_status,'unavailable')
  assert.equal(runtime.testIntelligence().passed,17)
 })
 test('runtime routes explicit preference and story ID to trusted story providers',async()=>{
@@ -72,4 +72,47 @@ test('runtime routes explicit preference and story ID to trusted story providers
  const runtime=createShadowAcademyRuntime({env,db:dbWith(()=>assert.fail()),listVisibleStories:async({preferences,limit})=>{seen++;assert.equal(preferences.language,'Khmer');assert.equal(preferences.short,true);assert.equal(limit,50);return []},readVisibleStory:async({storyId})=>{seen++;assert.equal(storyId,id);return null},fetchImpl:async()=>assert.fail()})
  const r=await runtime.respond({message:'Recommend a short story',language:'en',storyLanguage:'Khmer'});assert.equal(r.story_status,'no_verified_matches');assert.deepEqual(r.stories,[])
  const s=await runtime.respond({message:'Summarize this story',language:'en',storyId:id});assert.equal(s.story_status,'not_available');assert.equal(seen,2)
+})
+
+
+test('saved personality applies immediately without changing payment or preorder replies',async()=>{
+ const calls=[]
+ let settings={tone:'friendly',length:'auto',emoji:false,humor:false,follow_up:true},revision=1
+ const runtime=createShadowAcademyRuntime({env,db:dbWith((name,args)=>{
+  calls.push(name)
+  if(name==='shadow_ai_academy_reader_profiles_v1')return {data:[]}
+  if(name==='shadow_ai_academy_personality_read_v1')return {data:{revision,settings}}
+  if(name==='shadow_ai_academy_personality_write_v1'){assert.equal(args.p_expected_revision,revision);settings=args.p_settings;revision++;return {data:{ok:true,revision,settings}}}
+  return assert.fail(name)
+ }),listVisibleStories:async()=>[],readVisibleStory:async()=>null,fetchImpl:async()=>assert.fail()})
+ const base=await runtime.respond({message:'Hello',language:'en'});assert.equal(base.personality_applied,undefined)
+ await runtime.adaptive.savePersonality('owner',{expectedRevision:1,settings:{...settings,tone:'professional',length:'concise'}})
+ const result=await runtime.respond({message:'Hello',language:'en'});assert.equal(result.text,'Hello.');assert.equal(result.personality_applied,true)
+ const before=calls.length
+ assert.equal((await runtime.respond({message:'I paid but it is not working',language:'en'})).kind,'payment_support')
+ assert.equal((await runtime.respond({message:'Pre-order a book',language:'en'})).requires_existing_handler,true)
+ assert.equal(calls.length,before)
+})
+test('daily runtime uses fresh assessment evidence and does not call teacher for an empty claim',async()=>{
+ const now=Date.parse('2026-11-29T02:00:00+07:00'),calls=[]
+ const runtime=createShadowAcademyRuntime({env,now:()=>now,db:dbWith((name,args)=>{
+  calls.push(name)
+  if(name==='shadow_ai_academy_learning_state_v1')return {data:{records:[],queue_size:0}}
+  if(name==='shadow_ai_academy_assessments_read_v1')return {data:[{skill:'author',revision:1,score:0,assessed_at:new Date(now).toISOString()}]}
+  if(name==='shadow_ai_academy_enqueue_v1'){assert.equal(args.p_questions[0].objective_id,'author.creative_brainstorm');return {data:args.p_questions.length}}
+  if(name==='shadow_ai_academy_claim_batch_v1')return {data:{status:'nothing_to_learn',questions:[]}}
+  return assert.fail(name)
+ }),listVisibleStories:async()=>[],readVisibleStory:async()=>null,fetchImpl:async()=>assert.fail()})
+ const result=await runtime.runDailyLearning();assert.equal(result.status,'nothing_to_learn');assert.equal(result.teacher_calls,0)
+ assert.equal(calls.filter(x=>x==='shadow_ai_academy_assessments_read_v1').length,1)
+})
+test('unavailable assessment evidence prevents an unverified daily learning run',async()=>{
+ const calls=[]
+ const runtime=createShadowAcademyRuntime({env,now:()=>Date.parse('2026-11-29T02:00:00+07:00'),db:dbWith(name=>{
+  calls.push(name)
+  if(name==='shadow_ai_academy_learning_state_v1')return {data:{records:[],queue_size:0}}
+  return {error:{code:'57014'}}
+ }),listVisibleStories:async()=>[],readVisibleStory:async()=>null,fetchImpl:async()=>assert.fail()})
+ assert.equal((await runtime.runDailyLearning()).status,'learning_unavailable')
+ assert.deepEqual(calls,['shadow_ai_academy_learning_state_v1','shadow_ai_academy_assessments_read_v1'])
 })
