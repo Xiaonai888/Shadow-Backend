@@ -160,6 +160,8 @@ import adminTelegramPromotionPrimaryRoutes from './src/routes/adminTelegramPromo
 import { startThreadsTokenMaintenance } from './src/services/socialMedia/threadsTokenRuntime.service.js'
 import { startTikTokTokenMaintenance } from './src/services/socialMedia/tiktokTokenRuntime.service.js'
 import { startSocialPromotionScheduler } from './src/services/socialMedia/runtime.service.js'
+import { startAuthorAutoPostScheduler } from './src/services/socialMedia/authorAutoPostBootstrap.service.js'
+import { mountAuthorAutoPostRoutes } from './src/routes/authorAutoPostMount.routes.js'
 import adminTelegramEventsRoutes from './src/routes/adminTelegramEvents.routes.js'
 import { startTelegramEventScheduler } from './src/services/telegramEvent/integration.service.js'
 import { startSmartAdMaintenanceScheduler } from './src/services/smartAdMaintenance.service.js'
@@ -1164,6 +1166,7 @@ app.use('/api/admin/telegram-promotion/destinations', adminTelegramPromotionDest
 app.use('/api/admin/telegram-promotion/primary', adminTelegramPromotionPrimaryRoutes)
 app.use('/api/admin/telegram-promotion', adminTelegramPromotionRoutes)
 app.use('/api/admin/social-promotion', adminSocialPromotionRoutes)
+mountAuthorAutoPostRoutes(app)
 app.use('/api/admin/social-oauth', adminSocialOAuthRoutes)
 app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRoutes)
 app.use('/api/admin/social-oauth-link', adminSocialOAuthLinkRoutes)
@@ -1265,6 +1268,7 @@ app.listen(PORT, () => {
   startStoryEpisodePushScheduler()
   startTelegramPromotionScheduler()
   startSocialPromotionScheduler()
+  void startAuthorAutoPostScheduler()
   startThreadsTokenMaintenance()
   startTikTokTokenMaintenance()
   startTelegramEventScheduler()
