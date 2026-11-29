@@ -5,8 +5,8 @@ function assertContext(context){
   if(context?.provider!=='facebook'||typeof context.actorId!=='string'||!context.actorId||context.actorId.length>128||typeof context.sessionBinding!=='string'||!context.sessionBinding||context.sessionBinding.length>16384)throw new SocialOAuthError('SOCIAL_OAUTH_IDENTITY_INVALID')
 }
 function validToken(x){return typeof x?.token==='string'&&x.token.length>0&&x.token.length<=16384&&!/\s/.test(x.token)&&Number.isSafeInteger(x.expiresIn)&&x.expiresIn>0&&x.expiresIn<=31536000}
-export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,accountStore,clock=Date.now}={}){
-  if(![stateStore?.issue,stateStore?.consume,facebook?.authorizationUrl,facebook?.exchangeCode,facebook?.extendUserToken,facebook?.accountPage,grantedPermissions,accountStore?.importAdmin,clock].every(fn=>typeof fn==='function'))throw new TypeError('SOCIAL_OAUTH_ADMIN_DEPENDENCIES')
+export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,accountStore,profileLookup=null,clock=Date.now}={}){
+  if(![stateStore?.issue,stateStore?.consume,facebook?.authorizationUrl,facebook?.exchangeCode,facebook?.extendUserToken,facebook?.accountPage,grantedPermissions,accountStore?.importAdmin,clock].every(fn=>typeof fn==='function')||profileLookup!==null&&typeof profileLookup!=='function')throw new TypeError('SOCIAL_OAUTH_ADMIN_DEPENDENCIES')
   return {
     async start(context){
       assertContext(context)
@@ -49,8 +49,11 @@ export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,a
         cursors.add(after)
       }
       if(after!==null)throw new SocialOAuthError('SOCIAL_OAUTH_ACCOUNT_LIMIT',422)
-      const {saved,skipped}=await accountStore.importAdmin([...accounts.values()])
-      return {pagesFound:pages.size,facebookFound:facebookCount,instagramFound:instagramCount,skippedPages,saved,skipped}
+      const rows=[...accounts.values()]
+      const profile=profileLookup&&grants.facebook?await profileLookup(extended.token):null
+      const imported=profile?await accountStore.importAdmin(rows,profile):await accountStore.importAdmin(rows)
+      const {saved,skipped}=imported
+      return {pagesFound:pages.size,facebookFound:facebookCount,instagramFound:instagramCount,skippedPages,saved,skipped,...(profile?{profileId:imported.profileId,pageCount:imported.pageCount}:{})}
     }
   }
 }
