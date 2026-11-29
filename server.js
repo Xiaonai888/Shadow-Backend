@@ -155,10 +155,12 @@ import adminSocialConnectionLanguageRoutes from './src/routes/adminSocialConnect
 import adminSocialOAuthLinkRoutes from './src/routes/adminSocialOAuthLink.routes.js'
 import publicSocialOAuthLinkRoutes from './src/routes/publicSocialOAuthLink.routes.js'
 import adminTikTokConnectionsRoutes from './src/routes/adminTikTokConnections.routes.js'
+import adminTikTokPostingRoutes from './src/routes/adminTikTokPosting.routes.js'
 import adminTelegramPromotionDestinationsRoutes from './src/routes/adminTelegramPromotionDestinations.routes.js'
 import adminTelegramPromotionPrimaryRoutes from './src/routes/adminTelegramPromotionPrimary.routes.js'
 import { startThreadsTokenMaintenance } from './src/services/socialMedia/threadsTokenRuntime.service.js'
 import { startTikTokTokenMaintenance } from './src/services/socialMedia/tiktokTokenRuntime.service.js'
+import { startTikTokPostingRuntime } from './src/services/socialMedia/tiktokPostingRuntime.service.js'
 import { startSocialPromotionScheduler } from './src/services/socialMedia/runtime.service.js'
 import { startAuthorAutoPostScheduler } from './src/services/socialMedia/authorAutoPostBootstrap.service.js'
 import { mountAuthorAutoPostRoutes } from './src/routes/authorAutoPostMount.routes.js'
@@ -1172,6 +1174,7 @@ app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRo
 app.use('/api/admin/social-oauth-link', adminSocialOAuthLinkRoutes)
 app.use('/api/social-oauth/link', publicSocialOAuthLinkRoutes)
 app.use('/api/admin/social-tiktok-connections', adminTikTokConnectionsRoutes)
+app.use('/api/admin/social-tiktok-posting', adminTikTokPostingRoutes)
 app.use('/api/admin/telegram-events', adminTelegramEventsRoutes)
 app.use('/api/music', musicRoutes)
 app.use('/api/story-translation', storyTranslationSpamGuard, storyTranslationRoutes)
@@ -1271,6 +1274,7 @@ app.listen(PORT, () => {
   void startAuthorAutoPostScheduler()
   startThreadsTokenMaintenance()
   startTikTokTokenMaintenance()
+  startTikTokPostingRuntime()
   startTelegramEventScheduler()
   startSmartAdMaintenanceScheduler()
   startBinanceUsdtAlertWorker()
