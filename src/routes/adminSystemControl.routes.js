@@ -30,6 +30,7 @@ import { getImageLoadDiagnosticsSnapshot } from './imageLoadDiagnostics.routes.j
 import { readSharedSystemControlProviderUsage } from '../services/sharedMonitoring/sharedMonitoringSystemControl.service.js'
 import databaseIoRoutes from './databaseIo.routes.js'
 import telegramPromotionMonitorRoutes from './telegramPromotionMonitor.routes.js'
+import storyPublishRecoveryMonitorRoutes from './storyPublishRecoveryMonitor.routes.js'
 import databaseIoDownloadRoutes from './databaseIoDownload.routes.js'
 import { getRuntimeMemoryGrowthSnapshot } from '../services/runtimeMemoryGrowth.service.js'
 import { getRuntimeMemoryEvidenceSnapshot } from '../services/runtimeMemoryEvidence.service.js'
@@ -670,6 +671,7 @@ router.post(
 router.use('/database-io/download', databaseIoDownloadRoutes)
 router.use('/database-io', databaseIoRoutes)
 router.use('/telegram-promotion', systemControlGuard, viewSystemControl, telegramPromotionMonitorRoutes)
+router.use('/publish-recovery', systemControlGuard, viewSystemControl, storyPublishRecoveryMonitorRoutes)
 
 router.get('/optimization-advisor', systemControlGuard, viewSystemControl, (req, res) => {
   return res.status(200).json({
