@@ -17,10 +17,10 @@ export function verifiedSocialOAuthContext(req,provider){
   const sessionHash=createHash('sha256').update(JSON.stringify([sessionId.toLowerCase(),deviceId.toLowerCase()])).digest('hex')
   return {connectionId,context:{actorId,sessionBinding:`${sessionHash}:${connectionId||'sync'}`,provider}}
 }
-export function createSocialOAuthAdminFlow({stateStore,facebook,grantedPermissions,accountStore,reconnect,clock=Date.now}={}){
+export function createSocialOAuthAdminFlow({stateStore,facebook,grantedPermissions,accountStore,reconnect,profileLookup=null,clock=Date.now}={}){
   if(!reconnect?.target||!reconnect?.reconnect)throw new TypeError('SOCIAL_OAUTH_FLOW_DEPENDENCIES')
   const base={stateStore,facebook,grantedPermissions,accountStore,clock}
-  const sync=createSocialOAuthAdmin(base)
+  const sync=createSocialOAuthAdmin({...base,profileLookup})
   return {
     async start(req){
       const {connectionId,context}=verifiedSocialOAuthContext(req,'facebook')
