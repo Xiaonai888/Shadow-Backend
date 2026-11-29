@@ -22,8 +22,8 @@ async function readBounded(response,limit){
  }catch{throw fault('SHADOW_AI_ACADEMY_TEACHER_RESPONSE_INVALID')}
  finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
 }
-export function createAcademySharedGeminiTransport({db,env=process.env,fetchImpl=globalThis.fetch}={}){
- if(typeof db?.rpc!=='function'||typeof fetchImpl!=='function')throw new TypeError('Academy Gemini dependencies required')
+export function createAcademySharedGeminiTransport({db,env=process.env,fetchImpl=globalThis.fetch,onHttpAttempt=()=>{}}={}){
+ if(typeof db?.rpc!=='function'||typeof fetchImpl!=='function'||typeof onHttpAttempt!=='function')throw new TypeError('Academy Gemini dependencies required')
  let busy=false
  return async function generateStructured({body,maxResponseBytes}={}){
   if(env.SHADOW_ACADEMY_BATCH_LEARNING_ENABLED!=='true'||env.SHADOW_GEMINI_ADULT_ADMIN_TOOL_CONFIRMED!=='true')throw fault('SHADOW_AI_ACADEMY_TEACHER_DISABLED')
@@ -35,6 +35,7 @@ export function createAcademySharedGeminiTransport({db,env=process.env,fetchImpl
    const {data,error}=await db.rpc('shadow_ai_gemini_reserve_v1',{p_daily_limit:config.dailyLimit}).abortSignal(AbortSignal.timeout(5000))
    if(error||typeof data!=='boolean')throw fault('SHADOW_AI_ACADEMY_TEACHER_QUOTA_UNAVAILABLE')
    if(!data)throw fault('SHADOW_AI_ACADEMY_TEACHER_QUOTA',429)
+   try{onHttpAttempt()}catch{}
    const response=await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${config.model}:generateContent`,{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),headers:{'Content-Type':'application/json','x-goog-api-key':config.apiKey},body:JSON.stringify(body)})
    if(!response.ok){await response.body?.cancel().catch(()=>{});throw fault(response.status===429?'SHADOW_AI_ACADEMY_TEACHER_PROVIDER_LIMIT':'SHADOW_AI_ACADEMY_TEACHER_PROVIDER_ERROR',response.status===429?429:503)}
    return await readBounded(response,maxResponseBytes)
