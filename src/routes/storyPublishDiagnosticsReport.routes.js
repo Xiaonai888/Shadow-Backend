@@ -1,13 +1,19 @@
 import express from 'express'
-import { adminHasPermission } from '../middleware/adminPermission.middleware.js'
+import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
+import { createRateLimit } from '../middleware/rateLimit.middleware.js'
 import { getStoryPublishDiagnosticsReport, getStoryPublishDiagnosticsDetail, PublishDiagnosticsInputError } from '../services/storyPublishDiagnosticsReport.service.js'
 
 const router = express.Router()
+const systemControlGuard = createRateLimit({
+  key: 'admin-system-control-routes',
+  windowMs: 60 * 1000,
+  max: 60,
+  message: 'Too many System Control requests. Please try again later.',
+})
+const viewSystemControl = requireAdminPermission('system_control.view')
 
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store')
-  if (!req.admin) return res.status(401).json({ ok: false, message: 'Admin authentication required.' })
-  if (!adminHasPermission(req.admin, 'system_control.view')) return res.status(403).json({ ok: false, message: 'System Control permission required.' })
   return next()
 })
 
@@ -17,7 +23,7 @@ function handleError(res, error) {
   return res.status(503).json({ ok: false, code: 'PUBLISH_DIAGNOSTICS_REPORT_UNAVAILABLE', message: 'Publish diagnostics are temporarily unavailable.' })
 }
 
-router.get('/', async (req, res) => {
+router.get('/', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
     return res.json({ ok: true, ...await getStoryPublishDiagnosticsReport(req.query) })
   } catch (error) {
@@ -25,7 +31,7 @@ router.get('/', async (req, res) => {
   }
 })
 
-router.get('/:traceId/export', async (req, res) => {
+router.get('/:traceId/export', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
     const report = await getStoryPublishDiagnosticsDetail(req.params.traceId)
     if (!report) return res.status(404).json({ ok: false, message: 'Diagnostics report not found.' })
@@ -36,7 +42,7 @@ router.get('/:traceId/export', async (req, res) => {
   }
 })
 
-router.get('/:traceId', async (req, res) => {
+router.get('/:traceId', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
     const report = await getStoryPublishDiagnosticsDetail(req.params.traceId)
     if (!report) return res.status(404).json({ ok: false, message: 'Diagnostics report not found.' })
