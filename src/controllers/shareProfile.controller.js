@@ -2,6 +2,7 @@ import {
   deleteR2ObjectByKey,
   uploadImageToR2AsWebP,
 } from '../services/r2Storage.service.js'
+import { supabase } from '../config/supabase.js'
 
 const CUSTOM_IMAGE_TTL_MS = 24 * 60 * 60 * 1000
 
@@ -9,8 +10,44 @@ function getSafeUserId(value) {
   return String(value || '').replace(/[^a-zA-Z0-9_-]/g, '')
 }
 
-function getCustomImageKey(userId) {
-  return `share-profile-temp/${getSafeUserId(userId)}.webp`
+function requestError(message, statusCode) {
+  const error = new Error(message)
+  error.statusCode = statusCode
+  return error
+}
+
+async function getCustomImageKey(req, userId) {
+  const type = req.query.type ?? 'reader'
+  const safeUserId = getSafeUserId(userId)
+
+  if (!safeUserId || safeUserId !== String(userId)) {
+    throw requestError('Invalid account identity', 400)
+  }
+
+  if (type === 'reader') {
+    return `share-profile-temp/${safeUserId}.webp`
+  }
+
+  if (type !== 'author') {
+    throw requestError('Invalid profile type', 400)
+  }
+
+  const pageId = req.query.pageId
+  if (typeof pageId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(pageId)) {
+    throw requestError('Invalid author page identity', 400)
+  }
+
+  const { data, error } = await supabase
+    .from('author_pages')
+    .select('id')
+    .eq('id', pageId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) throw requestError('Author page not found', 404)
+
+  return `share-profile-temp/author/${safeUserId}/${pageId}.webp`
 }
 
 export async function uploadShareProfileCustomImage(req, res) {
@@ -38,7 +75,7 @@ export async function uploadShareProfileCustomImage(req, res) {
       })
     }
 
-    const key = getCustomImageKey(userId)
+    const key = await getCustomImageKey(req, userId)
     const expiresAt = new Date(Date.now() + CUSTOM_IMAGE_TTL_MS).toISOString()
     const baseImageUrl = await uploadImageToR2AsWebP(
       req.file,
@@ -90,7 +127,7 @@ export async function deleteShareProfileCustomImage(req, res) {
     }
 
     await deleteR2ObjectByKey(
-      getCustomImageKey(userId)
+      await getCustomImageKey(req, userId)
     )
 
     return res.status(200).json({
