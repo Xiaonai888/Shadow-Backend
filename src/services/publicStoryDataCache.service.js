@@ -4,6 +4,7 @@ const MAX_CACHE_ENTRIES = 200
 const MAX_CACHE_ENTRY_BYTES = 512 * 1024
 const MAX_CACHE_TOTAL_BYTES = 12 * 1024 * 1024
 const MAX_STORY_VERSION_ENTRIES = 2000
+const MAX_IN_FLIGHT = 128
 
 const publicStoryDataCache = new Map()
 const publicStoryDataInFlight = new Map()
@@ -16,287 +17,138 @@ function normalizeStoryId(value) {
 }
 
 function getStoryVersion(storyId) {
-  return Number(
-    publicStoryDataVersions.get(storyId) || 0
-  )
+  return Number(publicStoryDataVersions.get(storyId) || 0)
 }
 
-function getCacheKey({
-  storyId,
-  resource,
-}) {
-  return [
-    normalizeStoryId(storyId),
-    String(resource || 'detail'),
-  ].join(':')
+function getCacheKey({ storyId, resource }) {
+  return [normalizeStoryId(storyId), String(resource || 'detail')].join(':')
 }
 
-function isSafePublicResponse(
-  resource,
-  body
-) {
-  if (!body || body.ok === false) {
-    return false
-  }
-
-  if (resource === 'detail') {
-    return (
-      body.story &&
-      !Boolean(body.story.is_adult)
-    )
-  }
-
-  if (resource === 'episodes') {
-    return body.story_is_adult === false
-  }
-
+function isSafePublicResponse(resource, body) {
+  if (!body || body.ok === false) return false
+  if (resource === 'detail') return Boolean(body.story && !Boolean(body.story.is_adult))
+  if (resource === 'episodes') return body.story_is_adult === false
   return false
 }
 
 function setCacheEntry(key, entry) {
   let bodyBytes
-
   try {
-    bodyBytes = Buffer.byteLength(
-      JSON.stringify(entry.body)
-    )
+    bodyBytes = Buffer.byteLength(JSON.stringify(entry.body))
   } catch {
     return false
   }
 
-  if (
-    bodyBytes <= 0 ||
-    bodyBytes > MAX_CACHE_ENTRY_BYTES
-  ) {
-    return false
-  }
+  if (bodyBytes <= 0 || bodyBytes > MAX_CACHE_ENTRY_BYTES) return false
 
-  if (publicStoryDataCache.has(key)) {
-    publicStoryDataCache.delete(key)
-  }
-
-  publicStoryDataCache.set(key, {
-    ...entry,
-    bodyBytes,
-  })
+  publicStoryDataCache.delete(key)
+  publicStoryDataCache.set(key, { ...entry, bodyBytes })
 
   let totalBytes = 0
-
   for (const value of publicStoryDataCache.values()) {
     totalBytes += Number(value.bodyBytes || 0)
   }
 
-  while (
-    publicStoryDataCache.size > MAX_CACHE_ENTRIES ||
-    totalBytes > MAX_CACHE_TOTAL_BYTES
-  ) {
-    const oldestKey =
-      publicStoryDataCache.keys().next().value
-
+  while (publicStoryDataCache.size > MAX_CACHE_ENTRIES || totalBytes > MAX_CACHE_TOTAL_BYTES) {
+    const oldestKey = publicStoryDataCache.keys().next().value
     if (oldestKey === undefined) break
-
-    const oldest = publicStoryDataCache.get(oldestKey)
-
-    totalBytes -= Number(oldest?.bodyBytes || 0)
-
+    totalBytes -= Number(publicStoryDataCache.get(oldestKey)?.bodyBytes || 0)
     publicStoryDataCache.delete(oldestKey)
   }
 
   return true
 }
 
-function deleteStoryKeys(storyId) {
+function deleteStoryKeys(map, storyId) {
   const prefix = `${storyId}:`
-
-  for (const key of publicStoryDataCache.keys()) {
-    if (String(key).startsWith(prefix)) {
-      publicStoryDataCache.delete(key)
-    }
+  for (const key of map.keys()) {
+    if (String(key).startsWith(prefix)) map.delete(key)
   }
 }
 
-export function invalidatePublicStoryDataCache(
-  storyId = ''
-) {
-  const normalizedStoryId =
-    normalizeStoryId(storyId)
+export function invalidatePublicStoryDataCache(storyId = '') {
+  const normalizedStoryId = normalizeStoryId(storyId)
 
   if (!normalizedStoryId) {
     publicStoryDataCache.clear()
     publicStoryDataVersions.clear()
     publicStoryDataGlobalVersion += 1
+    publicStoryDataInFlight.clear()
     return
   }
 
-  deleteStoryKeys(normalizedStoryId)
+  deleteStoryKeys(publicStoryDataCache, normalizedStoryId)
+  deleteStoryKeys(publicStoryDataInFlight, normalizedStoryId)
+  publicStoryDataVersions.set(normalizedStoryId, getStoryVersion(normalizedStoryId) + 1)
 
-  publicStoryDataVersions.set(
-    normalizedStoryId,
-    getStoryVersion(normalizedStoryId) + 1
-  )
-
-  if (
-    publicStoryDataVersions.size >
-    MAX_STORY_VERSION_ENTRIES
-  ) {
+  if (publicStoryDataVersions.size > MAX_STORY_VERSION_ENTRIES) {
     publicStoryDataVersions.clear()
     publicStoryDataGlobalVersion += 1
+    publicStoryDataInFlight.clear()
   }
 }
 
-export function cachePublicStoryDataResponse(
-  resource = 'detail'
-) {
-  return function publicStoryDataCacheMiddleware(
-    req,
-    res,
-    next
-  ) {
-    const storyId = normalizeStoryId(
-      req.params?.storyId
-    )
+export function cachePublicStoryDataResponse(resource = 'detail') {
+  return function publicStoryDataCacheMiddleware(req, res, next) {
+    const storyId = normalizeStoryId(req.params?.storyId)
+    if (!storyId) return next()
 
-    if (!storyId) {
-      return next()
-    }
-
-    const key = getCacheKey({
-      storyId,
-      resource,
-    })
-
-    const cached =
-      publicStoryDataCache.get(key)
-
-    if (
-      cached &&
-      Date.now() >= Number(
-        cached.expiresAt ?? Number(cached.cachedAt || 0) + CACHE_TTL_MS
-      )
-    ) {
+    const key = getCacheKey({ storyId, resource })
+    const cached = publicStoryDataCache.get(key)
+    if (cached) {
+      if (Date.now() < cached.expiresAt) {
+        publicStoryDataCache.delete(key)
+        publicStoryDataCache.set(key, cached)
+        res.setHeader('X-Shadow-Public-Story-Cache', 'HIT')
+        return res.status(cached.statusCode || 200).json(cached.body)
+      }
       publicStoryDataCache.delete(key)
     }
 
-    const freshCached =
-      publicStoryDataCache.get(key)
+    const requestGlobalVersion = publicStoryDataGlobalVersion
+    const requestStoryVersion = getStoryVersion(storyId)
+    const versionMatches = () => publicStoryDataGlobalVersion === requestGlobalVersion &&
+      getStoryVersion(storyId) === requestStoryVersion
 
-    if (freshCached) {
-      publicStoryDataCache.delete(key)
-      publicStoryDataCache.set(
-        key,
-        freshCached
-      )
-
-      res.setHeader(
-        'X-Shadow-Public-Story-Cache',
-        'HIT'
-      )
-
-      return res
-        .status(
-          freshCached.statusCode || 200
-        )
-        .json(freshCached.body)
-    }
-
-    const existingInFlight =
-      publicStoryDataInFlight.get(key)
-
+    const existingInFlight = publicStoryDataInFlight.get(key)
     if (existingInFlight) {
-      res.setHeader(
-        'X-Shadow-Public-Story-Cache',
-        'WAIT'
-      )
-
+      res.setHeader('X-Shadow-Public-Story-Cache', 'WAIT')
       existingInFlight.then((entry) => {
-        if (res.headersSent) return
-
-        if (entry) {
-          return res
-            .status(
-              entry.statusCode || 200
-            )
-            .json(entry.body)
+        if (res.headersSent || res.writableEnded || res.destroyed) return
+        if (!versionMatches() || (entry && Date.now() >= entry.expiresAt)) {
+          return publicStoryDataCacheMiddleware(req, res, next)
         }
-
+        if (entry) return res.status(entry.statusCode || 200).json(entry.body)
         return next()
-      })
-
+      }).catch(next)
       return
     }
 
-    res.setHeader(
-      'X-Shadow-Public-Story-Cache',
-      'MISS'
-    )
-
-    const requestGlobalVersion =
-      publicStoryDataGlobalVersion
-
-    const requestStoryVersion =
-      getStoryVersion(storyId)
+    res.setHeader('X-Shadow-Public-Story-Cache', 'MISS')
+    if (publicStoryDataInFlight.size >= MAX_IN_FLIGHT) return next()
 
     let resolveInFlight
-
-    const inFlightPromise =
-      new Promise((resolve) => {
-        resolveInFlight = resolve
-      })
-
-    publicStoryDataInFlight.set(
-      key,
-      inFlightPromise
-    )
+    const inFlightPromise = new Promise(resolve => { resolveInFlight = resolve })
+    publicStoryDataInFlight.set(key, inFlightPromise)
 
     let settled = false
-
-    const settleInFlight = (
-      entry = null
-    ) => {
+    const settleInFlight = (entry = null) => {
       if (settled) return
       settled = true
-
-      if (
-        publicStoryDataInFlight.get(key) ===
-        inFlightPromise
-      ) {
+      if (publicStoryDataInFlight.get(key) === inFlightPromise) {
         publicStoryDataInFlight.delete(key)
       }
-
       resolveInFlight(entry)
     }
 
-    res.once(
-      'finish',
-      () => settleInFlight(null)
-    )
+    res.once('finish', () => settleInFlight(null))
+    res.once('close', () => settleInFlight(null))
 
-    res.once(
-      'close',
-      () => settleInFlight(null)
-    )
-
-    const originalJson =
-      res.json.bind(res)
-
+    const originalJson = res.json.bind(res)
     res.json = (body) => {
       let entry = null
 
-      const versionMatches =
-        publicStoryDataGlobalVersion ===
-          requestGlobalVersion &&
-        getStoryVersion(storyId) ===
-          requestStoryVersion
-
-      if (
-        res.statusCode >= 200 &&
-        res.statusCode < 300 &&
-        versionMatches &&
-        isSafePublicResponse(
-          resource,
-          body
-        )
-      ) {
+      if (res.statusCode >= 200 && res.statusCode < 300 && versionMatches() && isSafePublicResponse(resource, body)) {
         const cachedAt = Date.now()
         const nextScheduledAt = resource === 'episodes'
           ? Number(res.locals?.publicStoryEpisodeNextScheduledAt || 0)
@@ -304,29 +156,16 @@ export function cachePublicStoryDataResponse(
         let expiresAt = cachedAt + CACHE_TTL_MS
 
         if (Number.isFinite(nextScheduledAt) && nextScheduledAt > 0) {
-          expiresAt = Math.min(
-            expiresAt,
-            nextScheduledAt > cachedAt
-              ? nextScheduledAt
-              : cachedAt + PENDING_SCHEDULE_CACHE_TTL_MS
-          )
+          expiresAt = Math.min(expiresAt, nextScheduledAt > cachedAt
+            ? nextScheduledAt
+            : cachedAt + PENDING_SCHEDULE_CACHE_TTL_MS)
         }
 
-        entry = {
-          body,
-          statusCode: res.statusCode,
-          cachedAt,
-          expiresAt,
-        }
-
-        setCacheEntry(
-          key,
-          entry
-        )
+        entry = { body, statusCode: res.statusCode, cachedAt, expiresAt }
+        setCacheEntry(key, entry)
       }
 
       settleInFlight(entry)
-
       return originalJson(body)
     }
 
