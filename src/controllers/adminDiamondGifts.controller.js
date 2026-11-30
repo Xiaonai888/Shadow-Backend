@@ -437,7 +437,46 @@ export async function getAdminDiamondGifts(
       })
     }
 
-    const rpcResult = await supabase.rpc('get_admin_diamond_gifts_page_v1', {
+   if (req.query.view === 'authors' || req.query.view === 'author_details') {
+  const authorId = req.query.view === 'author_details'
+    ? String(req.query.author_id || '').trim()
+    : null
+
+  if (req.query.view === 'author_details' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(authorId)) {
+    return res.status(400).json({
+      ok: false,
+      message: 'Invalid author ID'
+    })
+  }
+
+  const { data, error } = await supabase.rpc('get_admin_gift_author_report_v1', {
+    p_from: range.from,
+    p_to: range.to,
+    p_q: authorId ? '' : queryText,
+    p_status: status,
+    p_page: page,
+    p_limit: limit,
+    p_author_id: authorId,
+  })
+
+  if (error) throw error
+
+  if (
+    !data ||
+    data.ok !== true ||
+    !Array.isArray(data.authors) ||
+    !Array.isArray(data.transactions) ||
+    !data.summary ||
+    !data.pagination
+  ) {
+    throw new Error('Invalid gift author report response')
+  }
+
+  res.set('Cache-Control', 'private, no-store')
+  return res.status(200).json(data)
+}
+
+const rpcResult = await supabase.rpc('get_admin_diamond_gifts_page_v1', {
       p_from: range.from,
       p_to: range.to,
       p_q: queryText,
