@@ -189,10 +189,6 @@ async function publishedEpisodeCount(storyId) {
   }
 }
 
-// This database has no PostgREST FK relationship for reading_progress -> stories/episodes.
-// Keep the existing validated three-query path instead of generating PGRST200 on cold starts.
-const embeddedProgressListJoinAvailable = false
-
 function reportReadingProgressFailure(operation, stage, error) {
   const code = String(error?.code || error?.name || 'UNKNOWN').slice(0, 60)
   markRequestDiagnostic({
@@ -214,6 +210,7 @@ function reportReadingProgressFailure(operation, stage, error) {
 
 export async function getReadingProgress(req, res) {
   let stage = 'initializing'
+
   try {
     const userId = String(req.user?.user_id || '').trim()
     const parsedLimit = Number(req.query.limit || 12)
@@ -221,124 +218,59 @@ export async function getReadingProgress(req, res) {
       ? Math.min(30, Math.max(1, Math.floor(parsedLimit)))
       : 12
 
+    stage = 'load_progress_rpc'
+
     markRequestDiagnostic({
       feature: 'reading_progress_get',
-      progress_stage: 'loading',
-      progress_lookup: 'separate_queries',
+      progress_stage: stage,
+      progress_lookup: 'shared_sql_rpc',
     })
 
-    let progressRows = null
-    let stories = []
-    let episodes = []
-
-    if (embeddedProgressListJoinAvailable) {
-      stage = 'embedded_progress_join'
-      const { data, error } = await supabase
-        .from('reading_progress')
-        .select('id, story_id, episode_id, episode_number, total_episodes, reading_percent, last_read_at, story:stories(id, title, cover_url, landscape_thumbnail_url, total_episodes, story_status, story_type, is_adult, status, deleted_at), episode:episodes(id, story_id, title, episode_number, status, deleted_at)')
-        .eq('user_id', userId)
-        .order('last_read_at', { ascending: false })
-        .limit(limit)
-
-      if (error) {
-        if (!['PGRST200', 'PGRST201'].includes(String(error.code || ''))) throw error
-      } else {
-        const joined = Array.isArray(data) ? data : []
-        progressRows = joined.map(({ story, episode, ...progress }) => progress)
-        stories = joined
-          .map((row) => Array.isArray(row.story) ? row.story[0] : row.story)
-          .filter((story) => story?.status === 'published' && !story.deleted_at)
-          .map((story) => ({
-            id: story.id,
-            title: story.title,
-            cover_url: story.cover_url,
-            landscape_thumbnail_url: story.landscape_thumbnail_url,
-            total_episodes: story.total_episodes,
-            story_status: story.story_status,
-            story_type: story.story_type,
-            is_adult: story.is_adult,
-          }))
-        episodes = joined
-          .map((row) => Array.isArray(row.episode) ? row.episode[0] : row.episode)
-          .filter((episode) => episode?.status === 'published' && !episode.deleted_at)
-          .map((episode) => ({
-            id: episode.id,
-            story_id: episode.story_id,
-            title: episode.title,
-            episode_number: episode.episode_number,
-          }))
+    const { data, error } = await supabase.rpc(
+      'shadow_reading_progress_list_v1',
+      {
+        p_user_id: userId,
+        p_limit: limit,
       }
+    )
+
+    if (error) throw error
+
+    if (!Array.isArray(data)) {
+      throw new Error('Invalid reading progress response')
     }
 
-    if (progressRows === null) {
-      stage = 'load_user_progress'
-      const { data: rows, error } = await supabase
-        .from('reading_progress')
-        .select('id, story_id, episode_id, episode_number, total_episodes, reading_percent, last_read_at')
-        .eq('user_id', userId)
-        .order('last_read_at', { ascending: false })
-        .limit(limit)
-
-      if (error) throw error
-      progressRows = Array.isArray(rows) ? rows : []
-      if (!progressRows.length) return res.json({ ok: true, items: [] })
-
-      const storyIds = [...new Set(progressRows.map((item) => item.story_id).filter(Boolean))]
-      const episodeIds = [...new Set(progressRows.map((item) => item.episode_id).filter(Boolean))]
-      stage = 'load_story_episode_metadata'
-      const [storyResult, episodeResult] = await Promise.all([
-        supabase
-          .from('stories')
-          .select('id, title, cover_url, landscape_thumbnail_url, total_episodes, story_status, story_type, is_adult')
-          .in('id', storyIds)
-          .eq('status', 'published')
-          .is('deleted_at', null),
-        supabase
-          .from('episodes')
-          .select('id, story_id, title, episode_number')
-          .in('id', episodeIds)
-          .eq('status', 'published')
-          .is('deleted_at', null),
-      ])
-
-      if (storyResult.error) throw storyResult.error
-      if (episodeResult.error) throw episodeResult.error
-      stories = storyResult.data || []
-      episodes = episodeResult.data || []
+    if (!data.length) {
+      return res.json({ ok: true, items: [] })
     }
-
-    if (!progressRows.length) return res.json({ ok: true, items: [] })
 
     stage = 'check_age_access'
-    const ageAccess = stories.some((story) => story.is_adult)
+
+    const ageAccess = data.some((row) => row.story?.is_adult)
       ? await getReaderAgeAccess(req)
       : null
-    const storyMap = new Map(
-      stories
-        .filter((story) => isStoryVisibleToReader(story, ageAccess))
-        .map((story) => [String(story.id), story])
-    )
-    const episodeMap = new Map(episodes.map((episode) => [String(episode.id), episode]))
 
     stage = 'format_progress'
-    const items = progressRows
-      .map((row) => {
-        const story = storyMap.get(String(row.story_id))
-        const episode = episodeMap.get(String(row.episode_id))
-        if (!story || !episode) return null
-        if (String(episode.story_id) !== String(row.story_id)) return null
-        return {
-          ...row,
-          total_episodes: Math.max(1, Number(story.total_episodes || row.total_episodes || 1)),
-          story,
-          episode,
-        }
-      })
-      .filter(Boolean)
+
+    const items = data
+      .filter((row) =>
+        row.story &&
+        row.episode &&
+        String(row.episode.story_id) === String(row.story_id) &&
+        isStoryVisibleToReader(row.story, ageAccess)
+      )
+      .map((row) => ({
+        ...row,
+        total_episodes: Math.max(
+          1,
+          Number(row.story.total_episodes || row.total_episodes || 1)
+        ),
+      }))
 
     return res.json({ ok: true, items })
   } catch (error) {
     reportReadingProgressFailure('get', stage, error)
+
     return res.status(500).json({
       ok: false,
       code: 'READING_PROGRESS_LOAD_FAILED',
@@ -346,7 +278,6 @@ export async function getReadingProgress(req, res) {
     })
   }
 }
-
 
 export async function saveReadingProgress(req, res) {
   let stage = 'initializing'
