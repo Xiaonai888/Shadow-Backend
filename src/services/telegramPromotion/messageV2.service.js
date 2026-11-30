@@ -1,5 +1,6 @@
 import { normalizePromotionLanguage } from './policy.service.js'
 import { extractPromotionText, truncatePromotionText } from './extractor.service.js'
+import { extractChatStoryPreview } from './chatStoryPreview.service.js'
 import { resolvePreviewSafety, addExcerptSpoiler, buildMangaAlbum } from './safePreviewV2.service.js'
 
 const BASE='https://www.shadowerabook.site'
@@ -37,7 +38,7 @@ export function buildStoryPromotionV2({story,episode,language,postType='update',
   const footer=inlineLinks?`${labels[0]}  ${labels[1]}\n${labels[2]}  ${labels[3]}`:''
   const limit=postType==='update'?960:1000
   const budget=limit-header.length-footer.length-4
-  const excerpt=!manga&&safety.allowExcerpt?extractPromotionText(content,{budget}):''
+  const excerpt=!manga&&safety.allowExcerpt?(type==='Chat Story'?extractChatStoryPreview(content,{budget}):extractPromotionText(content,{budget})):''
   const prefix=header+(excerpt?`\n\n${excerpt}`:'')
   const caption=prefix+(footer?`\n\n${footer}`:'')
   if(caption.length>limit)throw new RangeError('V2 caption exceeds limit')
