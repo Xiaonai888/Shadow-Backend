@@ -9,6 +9,7 @@ import { getAdminAuthorLibrary, downloadAdminAuthorLibraryPdf, readAdminAuthorLi
 import { getAdminAuthorIncome, reconcileAdminAuthorIncome } from '../controllers/adminAuthorIncome.controller.js'
 import { getAdminAuthorIncomeTransactions } from '../controllers/adminAuthorIncomeTransactions.controller.js'
 import { getAdminShadowMallIncome } from '../controllers/adminShadowMallIncome.controller.js'
+import { getAdminAutoPostIncome } from '../controllers/adminAutoPostIncome.controller.js'
 import { streamAdminIncomeEvents, subscribeAdminIncomeChanges } from '../services/adminIncomeEvents.service.js'
 import { getAdminAuthorPageIncome } from '../controllers/adminAuthorPageIncome.controller.js'
 import {
@@ -297,6 +298,7 @@ router.get('/author-library', requireAdmin, getAdminAuthorLibrary)
 router.post('/author-library/:productId/download', requireAdmin, downloadAdminAuthorLibraryPdf)
 router.post('/author-library/:productId/read', requireAdmin, readAdminAuthorLibraryPdf)
 router.get('/shadow-mall', requireAdmin, getAdminShadowMallIncome)
+router.get('/auto-post', requireAdmin, getAdminAutoPostIncome)
 router.get('/payouts', requireAdmin, getAdminAuthorPayouts)
 router.get('/payouts/queue', requireAdmin, getAdminStoryPayoutQueue)
 router.get('/payouts/excel', requireAdmin, getAdminStoryPayoutExcel)
