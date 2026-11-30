@@ -1,6 +1,6 @@
 import { GROUP_TOPICS } from './captionLibraryV2.service.js'
 import { isRecommendationEligible, matchesRecommendationTopic, selectRecommendationGroup } from './recommendationV2.service.js'
-import { createPromotionSourceV2 } from './sourceV2.service.js'
+import { createPromotionSourceV2,promotionRotationForSeed,promotionSelectionReady } from './sourceV2.service.js'
 
 const TOPICS=new Set([...GROUP_TOPICS,'solo'])
 const SIZES=[100,25,10]
@@ -24,6 +24,7 @@ export function createPromotionBoundedSourceV2(db,{onError=()=>{},stage='main'}=
     async candidates({language,topic,seed,similarTags=[],now=Date.now(),count=topic==='night'?3:5,maxPages=3,stage:mode=stage}){
       if(!['km','en'].includes(language)||!TOPICS.has(topic)||!Number.isFinite(now)||!Number.isInteger(count)||count<3||count>5||!Number.isInteger(maxPages)||maxPages<1||maxPages>10||!['main','retry','fallback'].includes(mode))throw new TypeError('Invalid bounded candidate request')
       const key=String(seed??localDay(now));if(!key||key.length>100)throw new TypeError('Invalid V2 seed')
+      const rotation=promotionRotationForSeed(key,topic)
       const candidates=new Map(),history=new Map(),captions=new Map()
       let sizeIndex=mode==='fallback'?1:0,offset=0,pages=0,requests=0,timeouts=0,exhausted=false,selection=null
       while(pages<maxPages&&offset<1000){
@@ -48,8 +49,8 @@ export function createPromotionBoundedSourceV2(db,{onError=()=>{},stage='main'}=
         for(const h of data.captions){if(h.language===language&&h.caption_id)captions.set(h.caption_id,mapCaption(h,now))}
         offset+=data.scanned
         exhausted=data.scanned<limit
-        if(topic!=='solo')selection=selectRecommendationGroup({candidates:[...candidates.values()],history:[...history.values()],language,topic,now,count,seed:key,similarTags})
-        if(exhausted||(topic!=='solo'&&selection?.stories.length>=(topic==='night'?3:count)&&selection.cooldownDays===14)||(topic==='solo'&&candidates.size>=30))break
+        if(topic!=='solo')selection=selectRecommendationGroup({candidates:[...candidates.values()],history:[...history.values()],language,topic,now,count,seed:key,similarTags,...rotation})
+        if(exhausted||(topic!=='solo'&&promotionSelectionReady(selection,topic==='night'?3:count,rotation))||(topic==='solo'&&candidates.size>=30))break
       }
       return {candidates:[...candidates.values()],history:[...history.values()],captionHistory:[...captions.values()],selection,pages,exhausted,diagnostics:{requests,timeouts,scanned:offset,lastLimit:SIZES[Math.min(sizeIndex,SIZES.length-1)]}}
     }
