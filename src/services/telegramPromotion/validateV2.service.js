@@ -1,6 +1,8 @@
 import { normalizePromotionLanguage } from './policy.service.js'
+import { promotionActiveDays } from './contentRotationV2.service.js'
+import { isShortCompleted } from './recommendationV2.service.js'
 const DAY=86400000
-const fresh=(v,now)=>{const t=Date.parse(v||'');return Number.isFinite(t)&&t<=now&&t>=now-30*DAY}
+const fresh=(v,now,days)=>{const t=Date.parse(v||'');return Number.isFinite(t)&&t<=now&&t>=now-days*DAY}
 const past=(v,now)=>{const t=Date.parse(v||'');return Number.isFinite(t)&&t<=now}
 const fail=reason=>({eligible:false,reason})
 const pass={eligible:true,reason:null}
@@ -16,9 +18,10 @@ export function validatePromotionContextV2({context,language,postType,topic=null
   if(s.is_adult||e.is_adult||!s.cover_url)return fail('restricted_optional')
   const count=Number(context.publishedEpisodeCount),completed=String(s.story_status||'').toLowerCase()==='completed'
   if(!Number.isInteger(count)||count<5)return fail('episode_count')
-  if(!completed&&(!fresh(context.authorLastActiveAt,now)||!fresh(context.lastEpisodePublishedAt,now)))return fail('inactive')
+  const days=promotionActiveDays(s)
+  if(!completed&&(!fresh(context.authorLastActiveAt,now,days)||!fresh(context.lastEpisodePublishedAt,now,days)))return fail('inactive')
   if(['completed','short'].includes(topic)&&!completed)return fail('not_completed')
-  if(topic==='short'&&!(['short','short_story','short_novel'].includes(String(s.story_type).toLowerCase())||(String(s.story_type||'novel').toLowerCase()==='novel'&&count<=9)))return fail('not_short')
+  if(topic==='short'&&!isShortCompleted({story:s,publishedEpisodeCount:count}))return fail('not_short')
   return pass
 }
 export function createPromotionValidatorV2({db,legacy,source=null,messageBuilder=null,safeCoverUrl=null}){
