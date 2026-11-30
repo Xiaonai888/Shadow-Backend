@@ -3,6 +3,7 @@ import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import jwt from 'jsonwebtoken'
 import { supabase } from '../config/supabase.js'
 import { attachEpisodePageParts } from '../services/episodePageParts.service.js'
+import { isEpisodeSharedContentEnabled, loadEpisodeSharedContent } from '../services/episodeSharedContent.service.js'
 import { incrementAuthorPageAnalytics } from '../services/authorAnalytics.service.js'
 import { invalidatePublicStoryDataCache } from '../services/publicStoryDataCache.service.js'
 import { invalidateMyStoriesCache } from '../services/myStoriesCache.service.js'
@@ -3096,9 +3097,10 @@ async function getPublicEpisodeReadContext({
   userId,
   storyId,
   episodeId,
+  useShared = false,
 }) {
   const { data, error } = await supabase.rpc(
-    'get_public_episode_read_context_v1',
+    useShared ? 'get_public_episode_read_metadata_v1' : 'get_public_episode_read_context_v1',
     {
       p_user_id: userId || null,
       p_story_id: storyId,
@@ -3172,21 +3174,33 @@ function buildEpisodeAccessFromReadContext(
   }
 }
 
-export async function getPublicEpisodeById(
-  req,
-  res
-) {
+export async function getPublicEpisodeById(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store')
+  return sendPublicEpisodeById(req, res, isEpisodeSharedContentEnabled())
+}
+
+function isCurrentEpisodeUnlock(unlock) {
+  if (!unlock || unlock.unlock_status !== 'active') return false
+  if (!unlock.expires_at) return true
+  const expiresAt = Date.parse(unlock.expires_at)
+  return Number.isFinite(expiresAt) && expiresAt > Date.now()
+}
+
+async function sendPublicEpisodeById(req, res, useShared) {
   try {
     const { storyId, episodeId } = req.params
     const user = getOptionalUser(req)
     const userId = user?.user_id || ''
 
-    const context =
-      await getPublicEpisodeReadContext({
-        userId,
-        storyId,
-        episodeId,
-      })
+    let context
+    try {
+      context = await getPublicEpisodeReadContext({ userId, storyId, episodeId, useShared })
+    } catch (error) {
+      if (useShared && ['PGRST202', '42883'].includes(String(error?.code))) {
+        return sendPublicEpisodeById(req, res, false)
+      }
+      throw error
+    }
 
     if (
       !context ||
@@ -3232,8 +3246,7 @@ export async function getPublicEpisodeById(
       return hideAdultStory(res)
     }
 
-    const episode =
-      context.episode || null
+    let episode = context.episode || null
 
     if (
       !episode ||
@@ -3265,22 +3278,9 @@ export async function getPublicEpisodeById(
     const activeUnlock = freeEpisode
       ? null
       : context.active_unlock || null
-    const unlocked =
-      freeEpisode ||
-      Boolean(activeUnlock)
-    const isManga =
-      String(
-        story.story_type || 'novel'
-      )
-        .trim()
-        .toLowerCase() === 'manga'
-    const episodePages =
-      unlocked && isManga
-        ? await getPublicEpisodePages({
-            episodeId,
-            storyId,
-          })
-        : []
+    const unlocked = freeEpisode || isCurrentEpisodeUnlock(activeUnlock)
+    const storyType = String(story.story_type || 'novel').trim().toLowerCase()
+    const isManga = storyType === 'manga'
 
     if (!unlocked) {
       return res.status(423).json({
@@ -3303,6 +3303,59 @@ export async function getPublicEpisodeById(
           ),
           content: '',
         },
+      })
+    }
+
+    if (useShared && ['novel', 'chat_story'].includes(storyType)) {
+      const version = episode.shared_content_version
+      const cacheStoryId = String(story.id)
+      const cacheEpisodeId = String(episode.id)
+      if (!version) return sendPublicEpisodeById(req, res, false)
+
+      let payload
+      try {
+        payload = await loadEpisodeSharedContent({
+          storyId: cacheStoryId,
+          episodeId: cacheEpisodeId,
+          version,
+          load: async () => {
+            const { data, error } = await supabase.rpc('get_public_episode_content_payload_v1', {
+              p_user_id: userId || null,
+              p_story_id: cacheStoryId,
+              p_episode_id: cacheEpisodeId,
+              p_version: version,
+            })
+            if (error) throw error
+            return data
+          },
+        })
+      } catch (error) {
+        if (['PGRST202', '42883'].includes(String(error?.code))) {
+          return sendPublicEpisodeById(req, res, false)
+        }
+        throw error
+      }
+
+      if (!payload || payload.story_id !== cacheStoryId || payload.episode_id !== cacheEpisodeId ||
+        payload.version !== version || !Object.hasOwn(payload, 'content') || !Object.hasOwn(payload, 'author_note')) {
+        return sendPublicEpisodeById(req, res, false)
+      }
+      episode = { ...episode, content: payload.content, author_note: payload.author_note }
+    } else if (useShared && !Object.hasOwn(episode, 'content')) {
+      return sendPublicEpisodeById(req, res, false)
+    }
+
+    const episodePages = isManga ? await getPublicEpisodePages({ episodeId, storyId }) : []
+
+    if (!freeEpisode && !isCurrentEpisodeUnlock(activeUnlock)) {
+      if (useShared) return sendPublicEpisodeById(req, res, false)
+      return res.status(423).json({
+        ok: false,
+        code: 'EPISODE_LOCKED',
+        message: 'This episode is locked',
+        locked: true,
+        story: publicStory(story, [], authorPage),
+        episode: { ...publicEpisodeListItem(episode, story, firstVisibleEpisodeId, access), content: '' },
       })
     }
 
