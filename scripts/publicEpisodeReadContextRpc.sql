@@ -57,9 +57,10 @@ begin
       and e.deleted_at is null
   ),
   published as (
-    select
-      e.*,
-      row_number() over (
+  select
+    e.id,
+    e.is_free_published,
+    row_number() over (
         order by
           coalesce(
             e.first_published_at,
@@ -79,15 +80,19 @@ begin
       )
   ),
   target as (
-    select
-      p.*,
-      a.current_episode_number
-    from published p
-    left join active a
-      on a.id = p.id
-    where p.id = p_episode_id
-    limit 1
-  ),
+  select
+    e.*,
+    p.published_rank,
+    a.current_episode_number
+  from published p
+  join public.episodes e
+    on e.id = p.id
+    and e.story_id = p_story_id
+  left join active a
+    on a.id = p.id
+  where p.id = p_episode_id
+  limit 1
+),
   free_ids as (
     select
       p.id,
