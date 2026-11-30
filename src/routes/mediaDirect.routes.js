@@ -72,6 +72,7 @@ const CATEGORIES = Object.freeze({
   chat_story_episode: { scope: 'author', folder: 'chat-story/episodes', maxBytes: 5 * MB },
   chat_story_audio: { scope: 'author', folder: 'chat-story/audio', maxBytes: 5 * MB, audio: true },
   author_post_image: { scope: 'author', folder: 'author-posts/images', maxBytes: 5 * MB, trackQuota: true },
+  author_payment_qr: { scope: 'author', folder: 'author-payment-methods', maxBytes: 2 * MB },
   author_store_cover: { scope: 'author', folder: 'author-store/covers', maxBytes: 5 * MB, trackQuota: true },
   author_store_gallery: { scope: 'author', folder: 'author-store/gallery', maxBytes: 5 * MB, trackQuota: true },
   author_store_delivery_logo: { scope: 'author', folder: 'author-store/delivery-logos', maxBytes: 2 * MB, trackQuota: true },
@@ -423,7 +424,7 @@ async function finalize(req, res, role, publishStory = false) {
           body: req.body,
         })
       : null
-    const storageOwner = authorPage?.id || owner
+    const storageOwner = claims.category === 'author_payment_qr' ? owner : authorPage?.id || owner
     finalKey = `${claims.policy.folder}/${storageOwner}/${Date.now()}-${randomUUID()}.${claims.extension}`
     const source = `${encodeURIComponent(c.bucket)}/${claims.key.split('/').map(encodeURIComponent).join('/')}`
     await r2().send(new CopyObjectCommand({
