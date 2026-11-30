@@ -187,6 +187,8 @@ import adminResourceCostRoutes from './src/routes/adminResourceCost.routes.js'
 import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
 import shadowAcademyReaderRoutes from './src/routes/shadowAcademyReader.routes.js'
 import adminShadowAiRoutes from './src/routes/adminShadowAi.routes.js'
+import adminShadowAiChatRoutes from './src/routes/adminShadowAiChat.routes.js'
+import adminShadowAiSafetyRoutes from './src/routes/adminShadowAiSafety.routes.js'
 import adminShadowLocalAiRoutes from './src/routes/adminShadowLocalAi.routes.js'
 import adminShadowGeminiRoutes from './src/routes/adminShadowGemini.routes.js'
 import adminShadowQaRoutes from './src/routes/adminShadowQa.routes.js'
@@ -1194,6 +1196,8 @@ app.use('/api/admin/resource-cost', adminResourceCostRoutes)
 app.use('/api/shadow-ai/preorder', shadowAiPreOrderRoutes)
 app.use('/api/shadow-ai/academy', shadowAcademyReaderRoutes)
 app.use('/api/admin/shadow-ai', adminShadowAiRoutes)
+app.use('/api/admin/shadow-ai/chat', adminShadowAiChatRoutes)
+app.use('/api/admin/shadow-ai/safety', adminShadowAiSafetyRoutes)
 app.use('/api/admin/shadow-ai/local', adminShadowLocalAiRoutes)
 app.use('/api/admin/shadow-ai/gemini', adminShadowGeminiRoutes)
 app.use('/api/admin/shadow-ai/qa', adminShadowQaRoutes)
