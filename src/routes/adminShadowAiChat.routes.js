@@ -3,7 +3,11 @@ import {rateLimit,ipKeyGenerator} from 'express-rate-limit'
 import {supabase} from '../config/supabase.js'
 import {requireAdminPermission} from '../middleware/adminPermission.middleware.js'
 import {createShadowAdminChatStore} from '../services/shadowAi/chat/shadowAdminChatStore.service.js'
-import {pageQuery,newChat,chatPatch,projectName,feedback,uuid} from '../services/shadowAi/chat/shadowAdminChatInput.js'
+import {pageQuery,newChat,chatPatch,projectName,feedback,uuid,sendInput} from '../services/shadowAi/chat/shadowAdminChatInput.js'
+import {shadowAdminChatSend} from '../services/shadowAi/chat/shadowAdminChatInstance.service.js'
+import {createShadowAiSafetyObservation} from '../services/shadowAi/safety/shadowAiSafetyObservation.service.js'
+import {shadowAiSafetyMonitor} from './adminShadowAiSafety.routes.js'
+const observe=createShadowAiSafetyObservation({monitor:shadowAiSafetyMonitor})
 const router=express.Router()
 const store=createShadowAdminChatStore({db:supabase})
 const guard=(limit,keyGenerator)=>rateLimit({windowMs:60000,limit,keyGenerator,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SHADOW_AI_CHAT_RATE_LIMITED',message:'Too many chat requests.'}})
@@ -21,5 +25,11 @@ router.post('/conversations',writes,handle((req,id)=>store.createChat(id,newChat
 router.patch('/conversations/:id',writes,handle((req,id)=>store.updateChat(id,uuid(req.params.id),chatPatch(req.body))))
 router.delete('/conversations/:id',writes,handle((req,id)=>store.deleteChat(id,uuid(req.params.id))))
 router.get('/conversations/:id/messages',reads,handle((req,id)=>store.listMessages(id,uuid(req.params.id),pageQuery(req.query,'messages'))))
+router.post('/conversations/:id/messages',writes,handle(async(req,id)=>{
+  const chatId=uuid(req.params.id),input=sendInput(req.body)
+  const result=await shadowAdminChatSend(id,chatId,input)
+  await observe({audience:'admin',requestId:result.messages[0].id,text:input.text,language:input.settings.language})
+  return result
+}))
 router.put('/conversations/:id/messages/:messageId/feedback',writes,handle((req,id)=>store.feedback(id,uuid(req.params.id),uuid(req.params.messageId),feedback(req.body))))
 export default router
