@@ -6,6 +6,7 @@ import { requireAdminPermission } from '../middleware/adminPermission.middleware
 import { resourceCostCalendarPeriod } from '../services/resourceCostSummary.service.js'
 import { getResourceCostReport } from '../services/resourceCostReportData.service.js'
 import { prepareResourceCostDownload } from '../services/resourceCostReportExport.service.js'
+import { prepareResourceCostCompactDownload, COMPACT_REPORT_ESTIMATE_MB, COMPACT_REPORT_VERSION } from '../services/resourceCostCompactExport.service.js'
 import { getResourceCostHealth } from '../services/resourceCostHealth.service.js'
 import { getResourceCostYesterdaySnapshot } from '../services/resourceCostYesterdaySnapshot.service.js'
 import { getResourceCostOverview } from '../services/resourceCostOverview.service.js'
@@ -147,6 +148,43 @@ async function reportFor(query, now = new Date(), onProgress) {
   return { report, cached: false, ttlSeconds: reportCache ? CACHE_MS / 1000 : 0 }
 }
 
+async function prepareExport({ query, now, format, checkpoint, update }) {
+  if (format === 'full-zip') {
+    clearReportCache()
+    const period = parsePeriod(query, now)
+    const range = resourceCostRange(period.from, period.to, 31)
+    const guard = () => {
+      checkpoint?.()
+      ensureReportMemory(COMPACT_REPORT_ESTIMATE_MB)
+    }
+    const start = Date.now()
+    try {
+      guard()
+      const file = await prepareResourceCostCompactDownload({
+        ...range, asOf: now, checkpoint: guard,
+        onProgress: update,
+        onFileProgress: ({ completed, total }) => update?.('building_file', 60 + 30 * completed / total),
+      })
+      console.info('RESOURCE_COST_COMPACT_READY:', JSON.stringify({ elapsed_ms: Date.now() - start, size_bytes: file.size }))
+      return file
+    } catch (error) {
+      console.warn('RESOURCE_COST_COMPACT_FAILED:', JSON.stringify({ elapsed_ms: Date.now() - start, code: error?.code || 'UNKNOWN', reason: error?.reason || 'generation_failed' }))
+      throw error
+    }
+  }
+  const { report } = await reportFor(query, now, update)
+  const guard = () => {
+    checkpoint?.()
+    ensureReportMemory(DOWNLOAD_ESTIMATE_MB)
+  }
+  update?.('building_file', 60)
+  guard()
+  return prepareResourceCostDownload(report, format, {
+    checkpoint: guard,
+    onProgress: ({ completed, total }) => update?.('building_file', 60 + 30 * completed / total),
+  })
+}
+
 function respondError(res, error) {
   if (res.destroyed || res.writableEnded || res.headersSent) return
   if (error?.code === 'RESOURCE_COST_BUSY') {
@@ -235,18 +273,12 @@ router.get('/download', resourceCostGuard, viewResourceCost, async (req, res) =>
     const format = String(req.query?.format || 'full-zip').trim().toLowerCase()
     if (!allowedFormats.has(format)) throw new RangeError('Unsupported report format.')
     return await withHeavyReport(res, async () => {
-      const { report } = await reportFor(req.query)
-      if (res.destroyed) return
-      ensureReportMemory(DOWNLOAD_ESTIMATE_MB)
-      const file = await prepareResourceCostDownload(report, format, {
-        checkpoint: () => {
-          if (res.destroyed) throw busyError('client_disconnected')
-          ensureReportMemory(DOWNLOAD_ESTIMATE_MB)
-        },
-      })
+      const file = await prepareExport({ query: req.query, now: new Date(), format, checkpoint: () => {
+        if (res.destroyed) throw busyError('client_disconnected')
+      } })
       try {
         if (res.destroyed) return
-        ensureReportMemory(DOWNLOAD_ESTIMATE_MB)
+        ensureReportMemory(format === 'full-zip' ? 8 : DOWNLOAD_ESTIMATE_MB)
         const filename = String(file.filename || 'shadow-resource-cost.zip').replace(/[^a-zA-Z0-9._-]/g, '_')
         res.set('Content-Type', file.contentType)
         res.set('Content-Disposition', `attachment; filename="${filename}"`)
@@ -275,13 +307,14 @@ router.post('/report-jobs', resourceCostGuard, viewResourceCost, async (req, res
     const period = parsePeriod(query, now)
     const range = resourceCostRange(period.from, period.to, 31)
     if (Date.parse(range.from) >= now.getTime()) throw new RangeError('The reporting period must begin before the current time.')
-    const key = `${period.mode}|${range.from}|${range.to}|${format}`
+    const key = `${period.mode}|${range.from}|${range.to}|${format}${format === 'full-zip' ? `|${COMPACT_REPORT_VERSION}` : ''}`
     const owner = jobOwner(req)
     const result = await startResourceCostJob({
       owner, key, format,
       admit: () => {
         if (reportActive) throw busyError('report_in_progress')
-        ensureReportMemory(BUILD_ESTIMATE_MB)
+        if (format === 'full-zip') clearReportCache()
+        ensureReportMemory(format === 'full-zip' ? COMPACT_REPORT_ESTIMATE_MB : BUILD_ESTIMATE_MB)
       },
       run: async (update, id, cleanupExpired) => {
         reportActive = true
@@ -289,13 +322,7 @@ router.post('/report-jobs', resourceCostGuard, viewResourceCost, async (req, res
         try {
           await cleanupExpired()
           await ensureResourceCostStorageCapacity()
-          const { report } = await reportFor({ period: period.mode, from: range.from, to: range.to }, now, update)
-          update('building_file', 60)
-          ensureReportMemory(DOWNLOAD_ESTIMATE_MB)
-          file = await prepareResourceCostDownload(report, format, {
-            checkpoint: () => ensureReportMemory(DOWNLOAD_ESTIMATE_MB),
-            onProgress: ({ completed, total }) => update('building_file', 60 + 30 * completed / total),
-          })
+          file = await prepareExport({ query: { period: period.mode, from: range.from, to: range.to }, now, format, update })
           update('saving_report', 90)
           return await saveResourceCostReportFile({
             id, owner, key, format, file,
