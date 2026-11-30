@@ -3,6 +3,7 @@ import { buildGroupPromotionMessage } from './groupMessageV2.service.js'
 import { storyTags } from './captionLibraryV2.service.js'
 import { isRecommendationEligible,matchesRecommendationTopic,selectRecommendationGroup } from './recommendationV2.service.js'
 import { selectSoloV2 } from './optionalV2.service.js'
+import { promotionRotationForSeed } from './sourceV2.service.js'
 
 const safe=value=>String(value?.message??value??'UNKNOWN').replace(/\b\d+(?::|%3a)[A-Za-z0-9_-]+/gi,'[redacted]').replace(/Bearer\s+\S+/gi,'Bearer [redacted]').slice(0,300)
 const retry=reason=>({state:'retry',reason})
@@ -36,11 +37,12 @@ export function createPromotionSlotExecutorV2({db,source,storySource,queue,messa
     for(const p of plans){
       if(clock()>=slot.expiresAt)return retry('SLOT_EXPIRED_DURING_PREPARATION')
       const seed=`${slot.slotKey}:${p.topic}`
+      const rotation=promotionRotationForSeed(seed,p.topic)
       try{
         const data=await source.candidates({language,topic:p.topic,seed,similarTags,now:clock(),count:p.count,maxPages:stage==='fallback'?5:3,stage})
         const candidates=data.candidates.filter(c=>cover(c)&&(p.topic!=='similar'||c.story.id!==stats.similarStory?.id))
         const current=clock()
-        const selected=selectRecommendationGroup({candidates:uniqueCovers(candidates),language,topic:p.topic,history:data.history,now:current,count:p.count,seed,similarTags})
+        const selected=selectRecommendationGroup({candidates:uniqueCovers(candidates),language,topic:p.topic,history:data.history,now:current,count:p.count,seed,similarTags,...rotation})
         if(p.postType==='group'&&selected.stories.length>=3){
           const message=buildGroupPromotionMessage({candidates:selected.stories,topic:p.topic,language,history:data.captionHistory,now:current,seed,similarTags})
           if(message&&new Set(message.media.map(m=>m.media)).size===message.media.length){
@@ -51,7 +53,7 @@ export function createPromotionSlotExecutorV2({db,source,storySource,queue,messa
           }else reasons.push(`${p.topic}:CAPTION_OR_MEDIA_UNAVAILABLE`)
         }else if(p.postType==='group')reasons.push(`${p.topic}:INSUFFICIENT_ELIGIBLE_STORIES`)
         if(p.topic==='night')continue
-        const solos=selectSoloV2({candidates,history:data.history,language,topic:p.topic,now:clock(),similarTags,excludeId:p.topic==='similar'?stats.similarStory?.id:null})
+        const solos=selectSoloV2({candidates,history:data.history,language,topic:p.topic,now:clock(),similarTags,excludeId:p.topic==='similar'?stats.similarStory?.id:null,preferredType:rotation.preferredType})
         for(const c of solos.slice(0,2)){
           if(clock()>=slot.expiresAt)return retry('SLOT_EXPIRED_DURING_PREPARATION')
           const loaded=await storySource.load(c.story.id,c.episode.id)
