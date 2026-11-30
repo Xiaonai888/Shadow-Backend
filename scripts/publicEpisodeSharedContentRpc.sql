@@ -60,7 +60,16 @@ BEGIN
     'created_at', e.created_at, 'updated_at', e.updated_at,
     'youtube_video_id', e.youtube_video_id, 'youtube_title', e.youtube_title,
     'shared_content_version', COALESCE(e.shared_content_version::text, 'legacy')
-  ) INTO v_episode
+  ) || CASE
+    WHEN lower(trim(COALESCE(NULLIF(v_story->>'story_type', ''), 'novel'))) NOT IN ('novel', 'chat_story')
+      AND (
+        COALESCE((v_access->>'free_episode')::boolean, false)
+        OR NOT COALESCE((v_access->'episode'->>'is_locked')::boolean, false)
+        OR (jsonb_typeof(v_access->'active_unlock') = 'object') IS TRUE
+      )
+    THEN jsonb_build_object('content', e.content, 'author_note', e.author_note)
+    ELSE '{}'::jsonb
+  END INTO v_episode
   FROM public.episodes e
   WHERE e.id = p_episode_id AND e.story_id = p_story_id;
 
