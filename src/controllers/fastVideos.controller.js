@@ -48,17 +48,23 @@ function normalizeThumbnailUrl(value) {
 
 function normalizeTags(value) {
   if (value == null) return []
-  if (!Array.isArray(value) || value.length > 40) return null
-  const unique = new Set()
+  if (!Array.isArray(value)) return null
+  const unique = new Map()
+  let rawLength = 0
+  let normalizedLength = 0
   for (const item of value) {
-    if (typeof item !== 'string') return null
-    const tag = item.trim().replace(/^#+/, '').replace(/\s+/g, '-').toLowerCase().slice(0, 24)
-    if (tag) unique.add(tag)
-    if (unique.size >= 10) break
+    if (typeof item !== 'string' || item.includes(',')) return null
+    const raw = item.trim().replace(/^#+/, '').trim()
+    const tag = raw.replace(/\s+/g, '-').toLowerCase()
+    if (!tag || unique.has(tag)) continue
+    const separator = unique.size ? 2 : 0
+    rawLength += raw.length + separator
+    normalizedLength += tag.length + separator
+    if (Math.max(rawLength, normalizedLength) > 500) return null
+    unique.set(tag, raw)
   }
-  return [...unique]
+  return [...unique.keys()]
 }
-
 export async function getReelYouTubeMetadata(req, res) {
   const youtubeId = String(req.params.youtubeId || '')
   if (!YOUTUBE_ID.test(youtubeId)) return res.status(400).json({ ok: false, message: 'Invalid YouTube ID.' })
