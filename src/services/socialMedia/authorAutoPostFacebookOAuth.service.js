@@ -7,8 +7,18 @@ const validToken=v=>typeof v==='string'&&v.length>0&&v.length<=16384&&!/\s/.test
 const validGrant=x=>validToken(x?.token)&&Number.isSafeInteger(x.expiresIn)&&x.expiresIn>0&&x.expiresIn<=31536000
 const fail=(code,status=400)=>Object.assign(new Error(code),{code,status})
 export function authorFacebookEnvironment(env=process.env){
- if(!env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI||!env.SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID||env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI===env.SOCIAL_META_OAUTH_REDIRECT_URI)throw fail('AUTHOR_AUTO_POST_FACEBOOK_CONFIG_REQUIRED',503)
- return {...env,SOCIAL_META_OAUTH_REDIRECT_URI:env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI,SOCIAL_META_LOGIN_CONFIG_ID:env.SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID}
+ const redirect=env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI||'https://shadowerabook.site/author/auto-post/facebook/callback'
+ const config=env.SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID||env.SOCIAL_META_LOGIN_CONFIG_ID
+
+ if(!config||redirect===env.SOCIAL_META_OAUTH_REDIRECT_URI){
+  throw fail('AUTHOR_AUTO_POST_FACEBOOK_CONFIG_REQUIRED',503)
+ }
+
+ return {
+  ...env,
+  SOCIAL_META_OAUTH_REDIRECT_URI:redirect,
+  SOCIAL_META_LOGIN_CONFIG_ID:config
+ }
 }
 export function createAuthorFacebookIdentity({env,fetchImpl=globalThis.fetch}={}){
  const version=env?.SOCIAL_META_GRAPH_VERSION,secret=env?.SOCIAL_META_APP_SECRET
