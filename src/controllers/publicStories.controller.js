@@ -3649,12 +3649,14 @@ export async function countQualifiedEpisodeView(
         message: 'Please login to count view.',
       })
     }
-    const context =
-      await getPublicEpisodeReadContext({
-        userId: user.user_id,
-        storyId,
-        episodeId,
-      })
+    const { data: context, error: accessError } =
+  await supabase.rpc('get_public_episode_access_context_v1', {
+    p_user_id: user.user_id,
+    p_story_id: storyId,
+    p_episode_id: episodeId,
+  })
+
+if (accessError) throw accessError
 
     if (
       !context ||
