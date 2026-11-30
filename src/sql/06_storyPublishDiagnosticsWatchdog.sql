@@ -97,11 +97,24 @@ BEGIN
   ELSIF v_log_runs IN ('off','false','0') THEN
     v_code:='PUBLISH_CRON_HISTORY_DISABLED'; v_health:='unknown';
   ELSE
-    SELECT status,start_time,end_time INTO v_last_status,v_last_start,v_last_end
-      FROM cron.job_run_details WHERE jobid=v_jobid AND start_time>=v_now-interval '15 minutes'
-      ORDER BY start_time DESC,runid DESC LIMIT 1;
-    SELECT max(end_time) INTO v_last_success FROM cron.job_run_details
-      WHERE jobid=v_jobid AND status='succeeded' AND start_time>=v_now-interval '15 minutes';
+    WITH recent AS MATERIALIZED (
+  SELECT status,start_time,end_time,runid
+  FROM cron.job_run_details
+  WHERE jobid=v_jobid
+    AND start_time>=v_now-interval '15 minutes'
+)
+SELECT latest.status,latest.start_time,latest.end_time,success.last_success
+INTO v_last_status,v_last_start,v_last_end,v_last_success
+FROM (
+  SELECT max(end_time) FILTER (WHERE status='succeeded') AS last_success
+  FROM recent
+) success
+LEFT JOIN (
+  SELECT status,start_time,end_time
+  FROM recent
+  ORDER BY start_time DESC,runid DESC
+  LIMIT 1
+) latest ON true;
     IF v_last_success IS NULL OR v_last_success<v_now-interval '5 minutes' THEN
       IF v_now-v_installed<interval '5 minutes' THEN v_health:='initializing';
       ELSE v_health:='unhealthy'; v_code:=CASE WHEN v_last_status='failed' THEN 'PUBLISH_CRON_FAILED' ELSE 'PUBLISH_CRON_NO_RECENT_SUCCESS' END;
