@@ -56,7 +56,14 @@ function invalidateProgressAfterWrite(req, res, next) {
   res.once('finish', () => {
     if (res.statusCode >= 200 && res.statusCode < 300) {
       progressCacheGeneration += 1
-      progressResponseCache.clear()
+
+const userId = String(req.user?.user_id || req.user?.id || '').trim()
+
+for (const [key, entry] of progressResponseCache) {
+  if (entry.userId === userId) {
+    progressResponseCache.delete(key)
+  }
+}
     }
   })
   return next()
@@ -74,7 +81,7 @@ function coalesceProgressRead(req, res, next) {
   const now = Date.now()
   const cached = progressResponseCache.get(key)
 
-  if (cached && cached.generation === generation && cached.expiresAt > now) {
+  if (cached && cached.expiresAt > now) {
     progressResponseCache.delete(key)
     progressResponseCache.set(key, cached)
     res.set('Cache-Control', 'private, no-store')
@@ -117,10 +124,11 @@ function coalesceProgressRead(req, res, next) {
         if (Buffer.byteLength(JSON.stringify(body)) <= PROGRESS_READ_MAX_BODY_BYTES) {
           progressResponseCache.delete(key)
           progressResponseCache.set(key, {
-            body,
-            generation,
-            expiresAt: Date.now() + PROGRESS_READ_TTL_MS,
-          })
+  userId,
+  body,
+  generation,
+  expiresAt: Date.now() + PROGRESS_READ_TTL_MS,
+})
           while (progressResponseCache.size > PROGRESS_READ_MAX_ENTRIES) {
             progressResponseCache.delete(progressResponseCache.keys().next().value)
           }
