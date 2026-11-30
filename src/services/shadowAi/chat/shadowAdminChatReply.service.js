@@ -9,8 +9,9 @@ const replies={
 }
 const unavailable=()=>chatError('ENGINE_UNAVAILABLE','AI reply engine is unavailable.',503)
 const bounded = value=>typeof value==='string'&&value.trim()&&value.length<=12000?value.trim():null
-export function createShadowAdminChatReply({qaTest,simulate}={}){
+export function createShadowAdminChatReply({qaTest,simulate,conversation=null,findKnowledge=null,academyReference=null}={}){
   if(typeof qaTest!=='function'||typeof simulate!=='function')throw new TypeError('Existing QA and simulation engines required')
+  for(const fn of [conversation,findKnowledge,academyReference])if(fn!==null&&typeof fn!=='function')throw new TypeError('Invalid chat dependency')
   return async function reply(input,messages){
     const start=performance.now(),context=resolveAdminChatContext(input,messages),{question,settings}=context
     const words=replies[settings.language]??replies.en
@@ -24,9 +25,37 @@ export function createShadowAdminChatReply({qaTest,simulate}={}){
         const details={intent,topic,missing:validation?.missing,issues:validation?.issues,ready:validation?.ready}
         return output(words.simulation+'\n'+JSON.stringify(details,null,2),'live','local_preorder_simulation')
       }
+      const query={mode:settings.mode,scope:settings.scope,language:settings.language,question}
+      if(settings.scope==='general'&&conversation){
+        const basic=await conversation({...query,phase:'basic'})
+        if(basic?.kind==='answer'&&bounded(basic.text))return output(basic.text,'answer','academy_conversation')
+      }
       if(question.length>240)return output(words.long)
       const result=await qaTest({mode:settings.mode,scope:settings.scope,language:settings.language,question})
       if(result?.test_only!==true||!['answer','unknown','blocked','live'].includes(result.kind))throw unavailable()
+      if(result.kind==='unknown'&&settings.scope!=='preorder'){
+        if(settings.scope==='general'&&conversation){
+          const route=await conversation({...query,phase:'protected'})
+          if(route?.kind==='live')return output(words.live,'live','academy_protected_route')
+        }
+        if(settings.mode==='full_knowledge'&&findKnowledge){
+          const match=await findKnowledge(query)
+          if(match?.status==='conflict')return output(words.unknown,'unknown','knowledge_scope_conflict',match.version)
+          if(match?.status==='answer'&&bounded(match.text))return output(match.text,'answer','knowledge_cross_scope',match.version)
+        }
+        if(settings.scope==='general'&&conversation){
+          const followup=await conversation({...query,phase:'followup'})
+          if(followup?.kind==='live')return output(words.live,'live','academy_protected_route')
+          if(followup?.kind==='unknown'&&bounded(followup.text))return output(followup.text,'unknown','academy_conversation')
+        }
+        if(settings.mode==='full_knowledge'&&settings.scope==='general'&&academyReference){
+          const reference=await academyReference(query)
+          if(reference?.status==='exact_answer'&&bounded(reference.answer)){
+            const label={km:'ឯកសារយោង Academy (មិនទាន់បញ្ជាក់ថាបាន Publish ក្នុង Knowledge V2)៖',en:'Academy reference (not confirmed as published in Knowledge V2):',zh:'Academy 参考资料（未确认已在 Knowledge V2 发布）：',ja:'Academy 参考資料（Knowledge V2 での公開は未確認）：',ko:'Academy 참고 자료 (Knowledge V2 게시 여부 미확인):'}[settings.language]
+            return output(label+'\n\n'+reference.answer,'unknown','academy_reference')
+          }
+        }
+      }
       const source=typeof result.source==='string'&&result.source.length<=120?result.source:'local_rules'
       const text=result.kind==='answer'?bounded(result.answer):words[result.kind]
       if(!text)throw unavailable()
