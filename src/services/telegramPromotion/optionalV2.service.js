@@ -1,15 +1,17 @@
 import { planOptionalSlotV2 } from './scheduleV2.service.js'
 import { buildGroupPromotionMessage } from './groupMessageV2.service.js'
 import { storyTags } from './captionLibraryV2.service.js'
+import { promotionFormatPriority } from './contentRotationV2.service.js'
+import { promotionRotationForSeed } from './sourceV2.service.js'
 import { isRecommendationEligible,matchesRecommendationTopic,selectRecommendationGroup } from './recommendationV2.service.js'
 const DAY=86400000
 const localDay=now=>new Date(now+7*3600000).toISOString().slice(0,10)
 const safe=v=>String(v||'Unknown').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
 function result(response){if(response?.error)throw new Error(`Promotion V2 schedule: ${safe(response.error.message)}`);return response?.data}
-export function selectSoloV2({candidates,history=[],language,topic,now=Date.now(),similarTags=[],excludeId=null}){
+export function selectSoloV2({candidates,history=[],language,topic,now=Date.now(),similarTags=[],excludeId=null,preferredType=null}){
   const last=new Map()
   for(const h of history){if(h.language!==language||!h.storyId)continue;const t=Date.parse(h.sentAt||h.updatedAt);const at=['ready','sending'].includes(h.status)?Infinity:['sent','uncertain'].includes(h.status)&&Number.isFinite(t)?t:-Infinity;last.set(String(h.storyId),Math.max(last.get(String(h.storyId))??-Infinity,at))}
-  return candidates.filter(c=>{
+  const eligible=candidates.filter(c=>{
     if(!isRecommendationEligible(c,{language,now})||!matchesRecommendationTopic(c,topic,now,similarTags)||String(c.story.id)===String(excludeId))return false
     const at=last.get(String(c.story.id))??-Infinity
     return at===-Infinity||Number.isFinite(at)&&at<=now-14*DAY&&localDay(at)!==localDay(now)&&localDay(at)!==localDay(now-DAY)
@@ -19,6 +21,7 @@ export function selectSoloV2({candidates,history=[],language,topic,now=Date.now(
     const x=last.get(String(a.story.id))??-Infinity,y=last.get(String(b.story.id))??-Infinity
     return (x===y?0:x<y?-1:1)||String(a.story.id).localeCompare(String(b.story.id))
   })
+  return promotionFormatPriority(eligible,preferredType)
 }
 export function createPromotionOptionalV2({db,source,storySource,queue,messageBuilder}){
   if(!db?.rpc||!source?.candidates||!storySource?.load||!queue?.enqueueOptional||!messageBuilder?.build)throw new TypeError('Missing V2 optional dependencies')
@@ -32,9 +35,10 @@ export function createPromotionOptionalV2({db,source,storySource,queue,messageBu
     if(plan.existingId)return plan.existingId
     for(const p of plan.plans){
       const seed=`${slot.slotKey}:${p.topic}`
+      const rotation=promotionRotationForSeed(seed,p.topic)
       const data=await source.candidates({language,topic:p.topic,seed,similarTags,now,count:p.count,maxPages:3})
       const candidates=data.candidates.filter(c=>p.topic!=='similar'||c.story.id!==stats.similarStory?.id)
-      const selected=selectRecommendationGroup({candidates,language,topic:p.topic,history:data.history,now,count:p.count,seed,similarTags})
+      const selected=selectRecommendationGroup({candidates,language,topic:p.topic,history:data.history,now,count:p.count,seed,similarTags,...rotation})
       if(p.postType==='group'&&selected.stories.length>=3){
         const message=buildGroupPromotionMessage({candidates:selected.stories,topic:p.topic,language,history:data.captionHistory,now,seed,similarTags})
         if(message&&new Set(message.media.map(m=>m.media)).size===message.media.length){
@@ -43,7 +47,7 @@ export function createPromotionOptionalV2({db,source,storySource,queue,messageBu
         }
       }
       if(p.topic==='night')continue
-      const solos=selectSoloV2({candidates,history:data.history,language,topic:p.topic,now,similarTags,excludeId:p.topic==='similar'?stats.similarStory?.id:null})
+      const solos=selectSoloV2({candidates,history:data.history,language,topic:p.topic,now,similarTags,excludeId:p.topic==='similar'?stats.similarStory?.id:null,preferredType:rotation.preferredType})
       for(const c of solos.slice(0,2)){
         const loaded=await storySource.load(c.story.id,c.episode.id)
         if(!loaded?.story||!loaded?.episode)continue
