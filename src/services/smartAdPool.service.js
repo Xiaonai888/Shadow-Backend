@@ -47,20 +47,34 @@ async function readPoolEntries(db) {
   return rows
 }
 
-export async function readSmartAdPoolState({ db = supabase } = {}) {
+async function readSmartAdPoolStateOnce(db) {
   const cached = stateCache.get(db)
   if (cached && cached.expiresAt > Date.now()) return cached.value
   if (stateInflight.has(db)) return stateInflight.get(db)
+  const epoch = localEpoch
+  const pending = stateInflight
   const request = (async () => {
     const state = verify(await db.from('smart_ad_engine_state')
       .select('id,capacity,catalog_version,last_daily_check_at,last_weekly_refresh_at')
       .eq('id', 1).limit(1), 'Smart Ad state read')[0]
     if (!state) throw new Error('Smart Ad SQL setup is not installed')
+    if (epoch !== localEpoch) return null
     stateCache.set(db, { value: state, expiresAt: Date.now() + STATE_TTL_MS })
     return state
-  })().finally(() => stateInflight.delete(db))
-  stateInflight.set(db, request)
+  })().finally(() => {
+    if (pending.get(db) === request) pending.delete(db)
+  })
+  pending.set(db, request)
   return request
+}
+
+export async function readSmartAdPoolState({ db = supabase } = {}) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const epoch = localEpoch
+    const state = await readSmartAdPoolStateOnce(db)
+    if (state && epoch === localEpoch) return state
+  }
+  throw new Error('Smart Ad state changed during read')
 }
 
 export function invalidateSmartAdLocalCatalog() {
@@ -86,7 +100,8 @@ export async function refreshSmartAdPool({
     }
     const verifiedOld = new Set(recordsById.keys())
     const boundedScan = Math.max(PAGE, Math.min(MAX_SCAN, Math.floor(Number(scanLimit) || MAX_SCAN)))
-    for (let offset = 0; offset < boundedScan; offset += PAGE) {
+    const fullPool = !weekly && clampSmartAdCapacity(state.capacity) === SMART_AD_POLICY.maxCapacity && verifiedOld.size >= SMART_AD_POLICY.maxCapacity
+    for (let offset = 0; !fullPool && offset < boundedScan; offset += PAGE) {
       const page = await readSmartAdCandidatePage({ offset, limit: PAGE, db, now })
       for (const record of page.records) {
         if (!recordsById.has(record.story_id)) recordsById.set(record.story_id, record)
@@ -124,17 +139,30 @@ export async function refreshSmartAdPool({
   return promise
 }
 
-export async function readSmartAdActiveCatalogPage({
+export async function readSmartAdActiveCatalogPage(options = {}) {
+  const db = options.db ?? supabase
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const epoch = localEpoch
+    const result = await readSmartAdActiveCatalogPageOnce(options, epoch)
+    const currentVersion = stateCache.get(db)?.value?.catalog_version
+    if (result && epoch === localEpoch &&
+        String(result.catalog_version) === String(currentVersion)) return result
+  }
+  throw new Error('Smart Ad catalog changed during read')
+}
+
+async function readSmartAdActiveCatalogPageOnce({
   cursor = 0, limit = 50, storyLanguage = 'km', db = supabase, now = Date.now(), includeMedia = true,
-} = {}) {
+} = {}, epoch) {
   const language = normalizeStoryLanguage(storyLanguage)
   if (!language) throw new TypeError('Invalid Story Language')
   const offset = Math.max(0, Math.floor(Number(cursor) || 0))
   const take = Math.max(1, Math.min(PAGE, Math.floor(Number(limit) || 50)))
   const state = await readSmartAdPoolState({ db })
-  const key = `${localEpoch}:${state.catalog_version}:${language}:${offset}:${take}:${includeMedia ? 'full' : 'lite'}`
+  if (epoch !== localEpoch) return null
+  const key = `${epoch}:${state.catalog_version}:${language}:${offset}:${take}:${includeMedia ? 'full' : 'lite'}`
   const cached = catalogPageCache.get(key)
-  if (cached && cached.expiresAt > now) return cached.value
+  if (cached && cached.expiresAt > Date.now()) return cached.value
   if (inFlightPages.has(key)) return inFlightPages.get(key)
   const promise = (async () => {
     const rows = verify(await db.from('smart_ad_active_pool')
@@ -155,10 +183,13 @@ const eligible = await enrichSmartAdCandidates(sourceStories, { db, now, include
       })), catalog_version: state.catalog_version,
       next_cursor: rows.length === take ? String(offset + take) : null,
     }
+    if (epoch !== localEpoch || String(stateCache.get(db)?.value?.catalog_version) !== String(state.catalog_version)) return null
     if (catalogPageCache.size >= 24) catalogPageCache.delete(catalogPageCache.keys().next().value)
     catalogPageCache.set(key, { value: result, expiresAt: Date.now() + CATALOG_TTL_MS })
     return result
-  })().finally(() => inFlightPages.delete(key))
+  })().finally(() => {
+    if (inFlightPages.get(key) === promise) inFlightPages.delete(key)
+  })
   inFlightPages.set(key, promise)
   return promise
 }
