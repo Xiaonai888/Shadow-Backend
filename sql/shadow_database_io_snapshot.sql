@@ -1,5 +1,5 @@
 BEGIN;
-CREATE FUNCTION public.shadow_database_io_snapshot_v1()
+CREATE OR REPLACE FUNCTION public.shadow_database_io_snapshot_v1()
 RETURNS jsonb
 LANGUAGE sql
 SECURITY DEFINER
@@ -9,24 +9,24 @@ WITH raw AS MATERIALIZED (
   SELECT s.userid, s.queryid, s.calls, s.rows, s.total_exec_time,
     s.shared_blks_read, s.shared_blks_hit, s.shared_blks_dirtied,
     s.shared_blks_written, s.temp_blks_read, s.temp_blks_written, s.wal_bytes,
-    lower(left(s.query, 16000)) AS q
+    ARRAY(SELECT v.target FROM (VALUES
+      ('shadow_database_io_snapshot_v1'), ('evaluate_spam_guard'), ('reader_presence'),
+      ('reader_devices'), ('reader_sessions'), ('reader_reading_reward_events'),
+      ('record_reader_reading_reward_session'), ('reader_reading_rewards'),
+      ('reading_progress'), ('episode_unlocks'), ('episode_unlock_transactions'),
+      ('system_usage_snapshots'), ('system_usage_incidents'), ('work_kill_switches'),
+      ('claim_binance_usdt_alerts'), ('expire_due_chat_messages'),
+      ('author_page_stories'), ('reader_stories'), ('discover'), ('notifications'),
+      ('telegram_payments'), ('cron.job_run_details'), ('stories'), ('episodes')
+    ) AS v(target) WHERE strpos(q.text, v.target) > 0) AS targets
   FROM extensions.pg_stat_statements s
+  CROSS JOIN LATERAL (
+    SELECT lower(left(s.query, 16000)) AS text OFFSET 0
+  ) q
   WHERE s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
     AND s.toplevel AND s.queryid IS NOT NULL AND s.calls > 0
-), bounded AS MATERIALIZED (
+), bounded AS (
   SELECT * FROM raw ORDER BY userid, queryid LIMIT 5000
-), classified AS (
-  SELECT b.*, ARRAY(SELECT v.target FROM (VALUES
-    ('shadow_database_io_snapshot_v1'), ('evaluate_spam_guard'), ('reader_presence'),
-    ('reader_devices'), ('reader_sessions'), ('reader_reading_reward_events'),
-    ('record_reader_reading_reward_session'), ('reader_reading_rewards'),
-    ('reading_progress'), ('episode_unlocks'), ('episode_unlock_transactions'),
-    ('system_usage_snapshots'), ('system_usage_incidents'), ('work_kill_switches'),
-    ('claim_binance_usdt_alerts'), ('expire_due_chat_messages'),
-    ('author_page_stories'), ('reader_stories'), ('discover'), ('notifications'),
-    ('telegram_payments'), ('cron.job_run_details'), ('stories'), ('episodes')
-  ) AS v(target) WHERE strpos(b.q, v.target) > 0) AS targets
-  FROM bounded b
 )
 SELECT jsonb_build_object(
   'version', 1,
@@ -51,7 +51,7 @@ SELECT jsonb_build_object(
     userid::text || ':' || queryid::text, targets, calls::text, rows::text,
     total_exec_time, shared_blks_read::text, shared_blks_hit::text,
     shared_blks_dirtied::text, shared_blks_written::text, temp_blks_read::text,
-    temp_blks_written::text, wal_bytes::text) ORDER BY userid, queryid), '[]'::jsonb) FROM classified)
+    temp_blks_written::text, wal_bytes::text) ORDER BY userid, queryid), '[]'::jsonb) FROM bounded)
 );
 $fn$;
 REVOKE ALL ON FUNCTION public.shadow_database_io_snapshot_v1() FROM PUBLIC, anon, authenticated;
