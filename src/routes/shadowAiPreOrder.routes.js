@@ -18,6 +18,7 @@ import { createShadowAiPreOrderInitialAccess } from '../services/shadowAi/shadow
 import { createShadowAiRequirementsStore } from '../services/shadowAi/shadowAiPreOrderRequirementsStore.service.js'
 import { createShadowAiEligibility } from '../services/shadowAi/shadowAiPreOrderEligibility.service.js'
 import { getAuthorCheckoutDeliverySettings } from '../controllers/authorStore.controller.js'
+import { observeShadowAiPublicMessage } from '../services/shadowAi/safety/shadowAiPublicObservation.service.js'
 
 const router=express.Router()
 const access=createShadowAiPreOrderAccess({db:supabase})
@@ -53,9 +54,18 @@ async function scope(req) {
 }
 router.get('/conversations/:conversationId/campaigns',edge,requireUser,reader,handle(req=>eligibility({actorUserId:actor(req),conversationId:req.params.conversationId,offset:Number(req.query.offset??0)})))
 router.get('/conversations/:conversationId/campaigns/:campaignId/session',edge,requireUser,reader,handle(async req=>session.open(await scope(req))))
-router.post('/conversations/:conversationId/campaigns/:campaignId/message',edge,requireUser,reader,writes,handle(async req=>session.message({...await scope(req),message:req.body?.message,revision:req.body?.revision,locale:typeof req.body?.locale==='string'&&req.body.locale.length<=32?req.body.locale:undefined})))
+router.post('/conversations/:conversationId/campaigns/:campaignId/message',edge,requireUser,reader,writes,handle(async req=>{
+  const locale=typeof req.body?.locale==='string'&&req.body.locale.length<=32?req.body.locale:undefined
+  const result=await session.message({...await scope(req),message:req.body?.message,revision:req.body?.revision,locale})
+  await observeShadowAiPublicMessage('reader',req.body?.message,result.reply?.language??locale)
+  return result
+}))
 router.post('/conversations/:conversationId/campaigns/:campaignId/review',edge,requireUser,reader,writes,handle(async req=>session.review({...await scope(req),revision:req.body?.revision})))
 router.get('/author/campaigns/:campaignId/requirements',edge,requireUser,reader,handle(req=>requirements.get(actor(req),req.params.campaignId)))
-router.post('/author/campaigns/:campaignId/requirements/preview',edge,requireUser,reader,writes,handle(req=>requirements.preview(actor(req),req.params.campaignId,req.body?.template_rules??[])))
+router.post('/author/campaigns/:campaignId/requirements/preview',edge,requireUser,reader,writes,handle(async req=>{
+  const result=await requirements.preview(actor(req),req.params.campaignId,req.body?.template_rules??[])
+  await observeShadowAiPublicMessage('author',result.source_instruction,'km')
+  return result
+}))
 router.put('/author/campaigns/:campaignId/requirements',edge,requireUser,reader,writes,handle(req=>requirements.confirm(actor(req),req.params.campaignId,req.body)))
 export default router
