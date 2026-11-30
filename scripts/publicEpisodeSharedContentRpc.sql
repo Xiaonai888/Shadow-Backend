@@ -55,7 +55,7 @@ BEGIN
     'is_locked', e.is_locked, 'is_free_published', e.is_free_published,
     'unlock_methods', e.unlock_methods, 'status', e.status,
     'episode_number', e.episode_number, 'page_count', e.page_count,
-    'character_count', e.character_count, 'total_comments', e.total_comments,
+    'character_count', e.character_count,
     'first_published_at', e.first_published_at, 'published_at', e.published_at,
     'created_at', e.created_at, 'updated_at', e.updated_at,
     'youtube_video_id', e.youtube_video_id, 'youtube_title', e.youtube_title,
