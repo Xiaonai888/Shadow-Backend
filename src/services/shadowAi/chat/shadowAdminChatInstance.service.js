@@ -5,4 +5,9 @@ import {createShadowLocalPlayground} from '../local/shadowLocalPlayground.servic
 import {createShadowAdminChatStore} from './shadowAdminChatStore.service.js'
 import {createShadowAdminChatReply} from './shadowAdminChatReply.service.js'
 import {createShadowAdminChatSend} from './shadowAdminChatSend.service.js'
-export const shadowAdminChatSend=createShadowAdminChatSend({store:createShadowAdminChatStore({db:supabase}),reply:createShadowAdminChatReply({qaTest:input=>shadowQaInstance.management.test(input),simulate:createShadowLocalPlayground({knowledgeStore:shadowLocalInstance.knowledgeStore})})})
+import {shadowAcademyInstance} from '../academy/shadowAcademyInstance.service.js'
+import {createShadowAcademySkillEngine} from '../academy/shadowAcademySkillEngine.js'
+import {understandAcademyMessage} from '../academy/shadowAcademyUnderstanding.js'
+import {createShadowAdminChatKnowledge} from './shadowAdminChatKnowledge.service.js'
+const knowledge=createShadowAdminChatKnowledge({qaCache:shadowQaInstance.qaCache,skillEngine:createShadowAcademySkillEngine(),academyRuntime:shadowAcademyInstance.runtime,understand:understandAcademyMessage})
+export const shadowAdminChatSend=createShadowAdminChatSend({store:createShadowAdminChatStore({db:supabase}),reply:createShadowAdminChatReply({...knowledge,qaTest:input=>shadowQaInstance.management.test(input),simulate:createShadowLocalPlayground({knowledgeStore:shadowLocalInstance.knowledgeStore})})})
