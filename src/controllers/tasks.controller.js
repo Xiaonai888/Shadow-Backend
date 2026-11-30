@@ -1,7 +1,7 @@
 import { supabase } from '../config/supabase.js'
 import { ensureTaskCenterAutoRotation } from '../services/taskCenterAuto.service.js'
 import { ensureTaskCenterInternationalAutoRotation } from '../services/taskCenterInternationalAuto.service.js'
-import { recordWeeklyReadingEpisode } from './weeklyReading.controller.js'
+import { getTaskOverviewSnapshot, recordTaskWeeklySession } from '../services/taskCenterReadRpc.service.js'
 import { getTaskCenterMissionMode, getReaderSessionMissionCatalog, recordReaderSmartAutoDelivery, invalidateReaderSmartAutoState } from '../services/taskCenterMissionCache.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import { queueReadingRewardEvent } from '../services/readingRewardEventQueue.service.js'
@@ -806,6 +806,17 @@ export async function getTaskOverview(req, res) {
 
     const todayKey = getPhnomPenhDateKey()
 
+    const snapshotPromise = getTaskOverviewSnapshot({
+      userId,
+      rewardDate: todayKey,
+    }).catch((error) => {
+      markRequestDiagnostic({
+        task_overview_rpc: 'fallback',
+        task_overview_rpc_error: String(error?.code || 'UNKNOWN'),
+      })
+      return null
+    })
+
     const [
       userResult,
       walletResult,
@@ -816,18 +827,32 @@ export async function getTaskOverview(req, res) {
       claimResult,
       dailyStoryAssignmentResult,
     ] = await Promise.allSettled([
-      getUserProfile(userId),
-      getOrCreateWallet(userId),
-      getCheckInRow(userId),
-      getOrCreateRewardChest(userId),
-      getOrCreateReadingReward(userId),
+      snapshotPromise.then(snapshot =>
+        snapshot ? snapshot.user : getUserProfile(userId)
+      ),
+      snapshotPromise.then(snapshot =>
+        snapshot?.wallet || getOrCreateWallet(userId)
+      ),
+      snapshotPromise.then(snapshot =>
+        snapshot ? snapshot.check_in : getCheckInRow(userId)
+      ),
+      snapshotPromise.then(snapshot =>
+        snapshot?.chest || getOrCreateRewardChest(userId)
+      ),
+      snapshotPromise.then(snapshot =>
+        snapshot?.reading_reward || getOrCreateReadingReward(userId)
+      ),
       getReaderReadingMissions(userId, true),
-      supabase
-        .from('reader_daily_vote_rewards')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('reward_date', todayKey)
-        .maybeSingle(),
+      snapshotPromise.then(snapshot =>
+        snapshot
+          ? { data: snapshot.daily_vote_claim, error: null }
+          : supabase
+              .from('reader_daily_vote_rewards')
+              .select('*')
+              .eq('user_id', userId)
+              .eq('reward_date', todayKey)
+              .maybeSingle()
+      ),
       getTaskCenterDailyStoryAssignment(),
     ])
 
@@ -1720,101 +1745,33 @@ async function trackWeeklyReadingSessionProgress({
   }
 
   const weekStart = getWeeklyReadingWeekStartKey()
-  const cachedWeekly = getWeeklySessionCache(userId, weekStart, episodeId)
-  if (cachedWeekly) return cachedWeekly
-
-  const { data: readContext, error: readContextError } =
-    await supabase.rpc(
-      'get_public_episode_read_context_v1',
-      {
-        p_user_id: userId,
-        p_story_id: storyId,
-        p_episode_id: episodeId,
-      }
-    )
-
-  if (readContextError) throw readContextError
-
-  const context = Array.isArray(readContext)
-    ? readContext[0] || null
-    : readContext || null
-
-  if (
-    !context ||
-    context.ok === false ||
-    !context.story ||
-    !context.episode
-  ) {
-    return null
-  }
-
-  const { error: upsertError } = await supabase
-    .from('reader_weekly_reading_episodes')
-    .upsert(
-      {
-        user_id: userId,
-        week_start: weekStart,
-        story_id: storyId,
-        episode_id: episodeId,
-      },
-      {
-        onConflict: 'user_id,week_start,episode_id',
-        ignoreDuplicates: true,
-      }
-    )
-
-  if (upsertError) throw upsertError
-
-  const { count, error: countError } = await supabase
-    .from('reader_weekly_reading_episodes')
-    .select('id', {
-      count: 'exact',
-      head: true,
-    })
-    .eq('user_id', userId)
-    .eq('week_start', weekStart)
-
-  if (countError) throw countError
-
-  const episodesRead = Math.min(
-    100,
-    Math.max(0, Number(count || 0))
+  const cachedWeekly = getWeeklySessionCache(
+    userId,
+    weekStart,
+    episodeId
   )
 
-  if (
-    episodesRead > 0 &&
-    episodesRead % 10 === 0
-  ) {
-    const fullState =
-      await recordWeeklyReadingEpisode({
-        userId,
-        storyId,
-        episodeId,
-        readingPercent,
-      })
+  if (cachedWeekly) return cachedWeekly
 
-    if (fullState) {
-      rememberWeeklySession(userId, weekStart, episodeId, fullState)
-      return fullState
-    }
-  }
+  const weeklyResult = await recordTaskWeeklySession({
+    userId,
+    storyId,
+    episodeId,
+    weekStart,
+  })
 
-  const weeklyResult = {
-    title: 'Weekly Reading',
-    week_start: weekStart,
-    week_end: addDays(weekStart, 6),
-    episodes_read: episodesRead,
-    target_episodes: 100,
-    progress_percent: Math.min(
-      100,
-      Math.round((episodesRead / 100) * 100)
-    ),
-    tracked: true,
-  }
+  if (!weeklyResult) return null
 
-  rememberWeeklySession(userId, weekStart, episodeId, weeklyResult)
+  rememberWeeklySession(
+    userId,
+    weekStart,
+    episodeId,
+    weeklyResult
+  )
+
   return weeklyResult
 }
+
 
 function buildMissionProgressRow({
   userId,
