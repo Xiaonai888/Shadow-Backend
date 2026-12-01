@@ -312,17 +312,11 @@ function startClaimedWorker(job, workerId) {
     }
   })
 
-  child.once('error', async (error) => {
+  child.once('error', (error) => {
     console.error('HEAVY_MEDIA_WORKER_PROCESS_ERROR:', error)
-
-    await markAbnormalWorkerFailure(
-      job.id,
-      workerId,
-      String(error?.message || 'Worker process error.')
-    )
   })
 
-  child.once('exit', async (code, signal) => {
+  child.once('close', async (code, signal) => {
     settled = true
     clearTimeout(timeoutTimer)
 
