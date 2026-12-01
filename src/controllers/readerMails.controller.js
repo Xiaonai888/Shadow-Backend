@@ -203,15 +203,26 @@ async function countReaderMails(userId, type = 'all', systemCount = false) {
 }
 
 async function getReaderMailCounts(userId) {
-  const [all, unread, rewards, admin, system] = await Promise.all([
-    countReaderMails(userId, 'all'),
-    countReaderMails(userId, 'unread'),
-    countReaderMails(userId, 'rewards'),
-    countReaderMails(userId, 'admin'),
-    countReaderMails(userId, 'all', true),
-  ])
+  const { generalCutoff, reminderCutoff } = getMailRetentionCutoffs()
 
-  return { all, unread, rewards, admin, system }
+  const { data, error } = await supabase.rpc(
+    'shadow_reader_mail_counts_v1',
+    {
+      p_user_id: userId,
+      p_general_cutoff: generalCutoff,
+      p_reminder_cutoff: reminderCutoff,
+    }
+  )
+
+  if (error) throw error
+
+  const keys = ['all', 'unread', 'rewards', 'admin', 'system']
+
+  if (keys.some(key => !Number.isSafeInteger(data?.[key]) || data[key] < 0)) {
+    throw new Error('Invalid mail counts')
+  }
+
+  return data
 }
 
 async function getOrCreateWallet(userId) {
