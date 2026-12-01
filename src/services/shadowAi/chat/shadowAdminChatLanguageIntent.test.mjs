@@ -1,0 +1,8 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {answerChatLanguageIntent} from './shadowAdminChatLanguageIntent.js'
+import {createShadowAdminChatKnowledge} from './shadowAdminChatKnowledge.service.js'
+test('answers Khmer and English language questions without overstating ability',()=>{assert.match(answerChatLanguageIntent('ចេះនិយាយភាសាអង់គ្លេសអត់?','km').text,/មានកម្រិត/);assert.match(answerChatLanguageIntent('Can you speak English?','en').text,/limited/);assert.match(answerChatLanguageIntent('What languages do you support?','en').text,/Khmer/)} )
+test('language switch acknowledgement matches effective language',()=>{assert.match(answerChatLanguageIntent('Can we speak English?','en').text,/continue in English/);assert.equal(answerChatLanguageIntent('Can we speak English?','km'),null);assert.match(answerChatLanguageIntent('សូមនិយាយជាភាសាខ្មែរ','km').text,/ភាសាខ្មែរ/)})
+test('unrelated questions are not swallowed by language rules',()=>{for(const q of ['How can I learn English?','Can you speak English and help me refund a payment?','Translate this story into English','English stories'])assert.equal(answerChatLanguageIntent(q,'en'),null)})
+test('conversation adapter answers before invoking skill engine',async()=>{const knowledge=createShadowAdminChatKnowledge({qaCache:{getIndex:async()=>assert.fail()},skillEngine:{respond:()=>assert.fail()},academyRuntime:{respond:async()=>assert.fail(),previewKnowledge:async()=>assert.fail()},understand:()=>({intent:'unknown'})});assert.equal((await knowledge.conversation({question:'Can you speak Khmer?',language:'en',phase:'basic'})).kind,'answer');assert.equal(await knowledge.conversation({question:'Can you speak Khmer?',language:'en',phase:'protected'}),null)})
