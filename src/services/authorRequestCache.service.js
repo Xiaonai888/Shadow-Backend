@@ -1,7 +1,9 @@
 const cache = new Map()
 
 const MAX_CACHE_ENTRIES = 1000
-const STALE_ENTRY_GRACE_MS = 10 * 60 * 1000
+const MAX_CACHE_BYTES = 8 * 1024 * 1024
+const MAX_ENTRY_BYTES = 512 * 1024
+const MAX_PENDING_ENTRIES = 128
 
 function normalizeUserId(req) {
   return String(
@@ -35,6 +37,7 @@ function getEntry(key) {
   if (!entry) {
     entry = {
       value: null,
+      bytes: 0,
       expiresAt: 0,
       request: null,
       version: 0,
@@ -47,39 +50,41 @@ function getEntry(key) {
   return entry
 }
 
-function pruneCache(now = Date.now()) {
-  if (cache.size <= MAX_CACHE_ENTRIES) return
-
-  for (const [key, entry] of cache) {
-    if (cache.size <= MAX_CACHE_ENTRIES) return
-    if (entry.request) continue
-
-    if (
-      entry.expiresAt <= now ||
-      now - entry.lastAccessAt > STALE_ENTRY_GRACE_MS
-    ) {
-      cache.delete(key)
-    }
+function resultBytes(result) {
+  try {
+    return Buffer.byteLength(JSON.stringify(result), 'utf8')
+  } catch {
+    return Infinity
   }
+}
 
-  if (cache.size <= MAX_CACHE_ENTRIES) return
-
+function pruneCache(now = Date.now(), protectedEntry = null) {
+  let bytes = 0
   const candidates = []
 
   for (const [key, entry] of cache) {
-    if (!entry.request) {
+    if (entry !== protectedEntry && entry.expiresAt <= now) {
+      entry.value = null
+      entry.bytes = 0
+      if (!entry.request) {
+        cache.delete(key)
+        continue
+      }
+    }
+    bytes += entry.bytes
+    if (entry !== protectedEntry && !entry.request) {
       candidates.push([key, entry.lastAccessAt])
     }
   }
 
+  if (cache.size <= MAX_CACHE_ENTRIES && bytes <= MAX_CACHE_BYTES) return
+
   candidates.sort((a, b) => a[1] - b[1])
-
   for (const [key] of candidates) {
-    if (cache.size <= MAX_CACHE_ENTRIES) break
-
+    if (cache.size <= MAX_CACHE_ENTRIES && bytes <= MAX_CACHE_BYTES) break
     const entry = cache.get(key)
-
     if (entry && !entry.request) {
+      bytes -= entry.bytes
       cache.delete(key)
     }
   }
@@ -205,45 +210,58 @@ export async function serveAuthorCachedJson({
     userId,
     variant
   )
-  const entry = getEntry(key)
-  const now = Date.now()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    pruneCache()
+    if (!cache.has(key) &&
+      [...cache.values()].filter(entry => entry.request).length >= MAX_PENDING_ENTRIES) {
+      res.set('Cache-Control', 'private, no-store')
+      return handler(req, res)
+    }
 
-  if (
-    entry.value &&
-    now < entry.expiresAt
-  ) {
-    return replayResult(res, entry.value)
-  }
+    const entry = getEntry(key)
+    if (entry.value && Date.now() < entry.expiresAt) {
+      return replayResult(res, entry.value)
+    }
 
-  if (!entry.request) {
-    const requestVersion = Number(
-      entry.version || 0
-    )
-
-    entry.request = executeHandler(req, handler)
-      .then((result) => {
-        if (
-          result.statusCode >= 200 &&
-          result.statusCode < 300 &&
-          Number(entry.version || 0) ===
-            requestVersion
-        ) {
-          entry.value = result
-          entry.expiresAt = Date.now() + ttl
+    const requestVersion = entry.version
+    if (!entry.request) {
+      const request = executeHandler(req, handler)
+        .then((result) => {
+          if (cache.get(key) === entry && !entry.invalidated && entry.version === requestVersion &&
+            result.statusCode >= 200 && result.statusCode < 300) {
+            const bytes = resultBytes(result)
+            if (bytes <= MAX_ENTRY_BYTES) {
+              entry.value = result
+              entry.bytes = bytes
+              entry.expiresAt = Date.now() + ttl
+            }
+          }
           return result
-        }
+        })
+        .finally(() => {
+          if (entry.request === request) entry.request = null
+        })
+      entry.request = request
+    }
 
-        return entry.value || result
-      })
-      .finally(() => {
-        entry.request = null
+    let result
+    try {
+      result = await entry.request
+    } catch (error) {
+      if (cache.get(key) === entry && !entry.invalidated && entry.version === requestVersion) {
         pruneCache()
-      })
+        throw error
+      }
+      continue
+    }
+    if (cache.get(key) === entry && !entry.invalidated && entry.version === requestVersion) {
+      pruneCache(Date.now(), entry)
+      return replayResult(res, result)
+    }
   }
 
-  const result = await entry.request
-
-  return replayResult(res, result)
+  res.set('Cache-Control', 'private, no-store')
+  return res.status(503).json({ ok: false, message: 'Author data changed during read. Please retry.' })
 }
 
 
@@ -277,12 +295,13 @@ export function updateAuthorRequestCache({
 
   if (!entry) return false
 
-  if (!entry.value) {
+  if (!entry.value || entry.expiresAt <= Date.now()) {
+    entry.invalidated = true
     if (entry.request) {
       entry.version =
         Number(entry.version || 0) + 1
-      cache.delete(key)
     }
+    cache.delete(key)
 
     return false
   }
@@ -301,7 +320,14 @@ export function updateAuthorRequestCache({
     ...entry.value,
     body: nextBody,
   }
+  entry.bytes = resultBytes(entry.value)
   entry.lastAccessAt = Date.now()
+  if (entry.bytes > MAX_ENTRY_BYTES) {
+    entry.invalidated = true
+    cache.delete(key)
+    return false
+  }
+  pruneCache()
 
   return true
 }
@@ -341,6 +367,8 @@ export function invalidateAuthorRequestCache({
       continue
     }
 
+    const entry = cache.get(key)
+    if (entry) entry.invalidated = true
     cache.delete(key)
   }
 }
