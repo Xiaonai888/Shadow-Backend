@@ -8,6 +8,9 @@ const RULES_CACHE_MS = 30 * 1000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const cache = new Map()
 const inflight = new Map()
+const catalogVersions = new Map()
+let catalogEpoch = 0
+let rulesVersion = 0
 let rulesCache = null
 let rulesPending = null
 
@@ -64,7 +67,25 @@ async function loadPage({ language, afterId, limit, db }) {
 export async function readSmartPromotionCatalog({ language = 'km', force = false, db = supabase, now = Date.now() } = {}) {
   const selectedLanguage = normalizeDiscoverPromotionLanguage(language)
   if (!selectedLanguage) throw new TypeError('Invalid Smart Promotion language')
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const epoch = catalogEpoch
+    const version = catalogVersions.get(selectedLanguage) || 0
+    const records = await readCatalogOnce({ selectedLanguage, force, db, now })
+    if (db !== supabase || (epoch === catalogEpoch && version === (catalogVersions.get(selectedLanguage) || 0))) {
+      return records
+    }
+    now = Date.now()
+  }
+  throw new Error('Smart Promotion catalog changed during read')
+}
+
+async function readCatalogOnce({ selectedLanguage, force, db, now }) {
   const useCache = db === supabase
+  if (useCache) {
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= now) cache.delete(key)
+    }
+  }
   const stored = useCache ? cache.get(selectedLanguage) : null
   if (!force && stored?.expiresAt > now) return stored.records
   if (useCache && inflight.has(selectedLanguage)) return inflight.get(selectedLanguage)
@@ -89,7 +110,9 @@ export async function readSmartPromotionCatalog({ language = 'km', force = false
       afterId = nextId
       if (page.length < PAGE_SIZE) break
     }
-    if (useCache) cache.set(selectedLanguage, { records: rows, expiresAt: Date.now() + CACHE_MS })
+    if (useCache && inflight.get(selectedLanguage) === pending) {
+      cache.set(selectedLanguage, { records: rows, expiresAt: Date.now() + CACHE_MS })
+    }
     return rows
   })()
   if (useCache) inflight.set(selectedLanguage, pending)
@@ -114,32 +137,50 @@ export async function readSmartPromotionCandidateById(storyId, language, { db = 
   return verified(Array.isArray(data) ? data[0] : null, selectedLanguage)
 }
 
-export async function readSmartPromotionDiamondRate({ db = supabase, now = Date.now() } = {}) {
-  const useCache = db === supabase
+export async function readSmartPromotionDiamondRate({ db = supabase, now = Date.now(), fresh = false } = {}) {
+  const useCache = db === supabase && !fresh
+  const version = rulesVersion
   if (useCache && rulesCache?.expiresAt > now) return rulesCache.rate
-  if (useCache && rulesPending) return rulesPending
+  if (useCache && rulesPending) {
+    const rate = await rulesPending
+    return rulesVersion === version ? rate : readSmartPromotionDiamondRate({ db, fresh: true })
+  }
   const pending = (async () => {
     const { data, error } = await db.from('platform_unlock_rules')
       .select('diamond_per_episode').eq('id', 1).maybeSingle()
     if (error) throw error
     const rate = Number(data?.diamond_per_episode ?? 10)
     if (!Number.isSafeInteger(rate) || rate < 2) throw new Error('Invalid diamond unlock price')
-    if (useCache) rulesCache = { rate, expiresAt: Date.now() + RULES_CACHE_MS }
+    if (useCache && rulesVersion === version && rulesPending === pending) {
+      rulesCache = { rate, expiresAt: Date.now() + RULES_CACHE_MS }
+    }
     return rate
   })()
   if (useCache) rulesPending = pending
   try {
-    return await pending
+    const rate = await pending
+    if (useCache && rulesVersion !== version) return readSmartPromotionDiamondRate({ db, fresh: true })
+    return rate
   } finally {
     if (useCache && rulesPending === pending) rulesPending = null
   }
 }
 
 export function invalidateSmartPromotionCatalog(language = '') {
-  if (!language) cache.clear()
-  else {
+  if (!language) {
+    catalogEpoch += 1
+    cache.clear()
+    inflight.clear()
+    catalogVersions.clear()
+  } else {
     const normalized = normalizeDiscoverPromotionLanguage(language)
-    if (normalized) cache.delete(normalized)
+    if (normalized) {
+      catalogVersions.set(normalized, (catalogVersions.get(normalized) || 0) + 1)
+      cache.delete(normalized)
+      inflight.delete(normalized)
+    }
   }
+  rulesVersion += 1
   rulesCache = null
+  rulesPending = null
 }
