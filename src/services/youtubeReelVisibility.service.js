@@ -1,11 +1,14 @@
 const ID_RE = /^[A-Za-z0-9_-]{11}$/
 const HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com'])
 const CACHE_MAX = 3000
+const MAX_ACTIVE_BATCHES = 2
+const MAX_PENDING_IDS = 100
 const LIVE_TTL = 15 * 60 * 1000
 const GONE_TTL = 5 * 60 * 1000
 const ERROR_TTL = 60 * 1000
 const cache = new Map()
 const pending = new Map()
+let activeBatches = 0
 
 function videoId(value) {
   try {
@@ -47,7 +50,10 @@ async function checkGoogle(ids, key) {
     signal: AbortSignal.timeout(4000),
     headers: { Accept: 'application/json' },
   })
-  if (!response.ok) throw new Error('Youtube availability lookup unavailable')
+  if (!response.ok) {
+    try { await response.body?.cancel() } catch {}
+    throw new Error('Youtube availability lookup unavailable')
+  }
   const body = await response.json()
   if (!Array.isArray(body.items)) throw new Error('Invalid Youtube availability response')
   const live = new Set(body.items.filter(item =>
@@ -64,6 +70,7 @@ async function checkOembed(id) {
     const source = `https://www.youtube.com/watch?v=${id}`
     const url = `https://www.youtube.com/oembed?url=${encodeURIComponent(source)}&format=json`
     const response = await fetch(url, { signal: AbortSignal.timeout(2500), redirect: 'follow' })
+    try { await response.body?.cancel() } catch {}
     if (response.status === 404 || response.status === 410) return false
     if (response.ok) return true
     return null
@@ -89,9 +96,13 @@ async function checkOembedBatch(ids) {
 async function statuses(ids) {
   const valid = [...new Set(ids.filter(id => ID_RE.test(id)))].slice(0, 50)
   const newIds = valid.filter(id => known(id) === undefined && !pending.has(id))
-  if (newIds.length) {
+    .slice(0, Math.max(0, MAX_PENDING_IDS - pending.size))
+  if (newIds.length && activeBatches < MAX_ACTIVE_BATCHES) {
+    activeBatches += 1
     const key = process.env.YOUTUBE_DATA_API_KEY || process.env.YOUTUBE_API_KEY || ''
-    const task = (key ? checkGoogle(newIds, key).catch(() => checkOembedBatch(newIds)) : checkOembedBatch(newIds)).catch(() => new Map())
+    const task = (key ? checkGoogle(newIds, key).catch(() => checkOembedBatch(newIds)) : checkOembedBatch(newIds)).catch(() => new Map()).finally(() => {
+      activeBatches -= 1
+    })
     for (const id of newIds) {
       const single = task.then(results => {
         const available = results.has(id) ? results.get(id) : null
