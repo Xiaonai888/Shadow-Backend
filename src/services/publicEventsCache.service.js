@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabase.js'
 
 const CACHE_TTL_MS = 10 * 60 * 1000
+const MAX_CACHE_BYTES = 2 * 1024 * 1024
 
 let sharedCache = null
 let sharedCacheExpiresAt = 0
@@ -51,59 +52,47 @@ export function invalidatePublicEventsCache() {
 }
 
 export async function getActivePublicEvents() {
-  const nowMs = Date.now()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const nowMs = Date.now()
 
-  if (
-    sharedCache &&
-    nowMs < sharedCacheExpiresAt
-  ) {
-    return filterActiveEvents(
-      sharedCache,
-      nowMs
-    )
-  }
-
-  if (sharedCacheRequest) {
-    const rows = await sharedCacheRequest
-
-    return filterActiveEvents(
-      rows,
-      Date.now()
-    )
-  }
-
-  const requestGeneration =
-    sharedCacheGeneration
-
-  const request = loadPublishedEvents(
-    new Date(nowMs).toISOString()
-  ).then((rows) => {
-    if (
-      requestGeneration ===
-      sharedCacheGeneration
-    ) {
-      sharedCache = rows
-      sharedCacheExpiresAt =
-        Date.now() + CACHE_TTL_MS
+    if (sharedCache && nowMs < sharedCacheExpiresAt) {
+      return filterActiveEvents(sharedCache, nowMs)
     }
 
-    return rows
-  })
+    sharedCache = null
+    sharedCacheExpiresAt = 0
 
-  sharedCacheRequest = request
+    const requestGeneration = sharedCacheGeneration
+    let request = sharedCacheRequest
 
-  try {
-    const rows = await request
+    if (!request) {
+      request = loadPublishedEvents(new Date(nowMs).toISOString()).then((rows) => {
+        if (
+          requestGeneration === sharedCacheGeneration &&
+          Buffer.byteLength(JSON.stringify(rows), 'utf8') <= MAX_CACHE_BYTES
+        ) {
+          sharedCache = rows
+          sharedCacheExpiresAt = Date.now() + CACHE_TTL_MS
+        }
+        return rows
+      }).finally(() => {
+        if (sharedCacheRequest === request) {
+          sharedCacheRequest = null
+        }
+      })
 
-    return filterActiveEvents(
-      rows,
-      Date.now()
-    )
-  } finally {
-    if (
-      sharedCacheRequest === request
-    ) {
-      sharedCacheRequest = null
+      sharedCacheRequest = request
+    }
+
+    try {
+      const rows = await request
+      if (requestGeneration === sharedCacheGeneration) {
+        return filterActiveEvents(rows, Date.now())
+      }
+    } catch (error) {
+      if (requestGeneration === sharedCacheGeneration) throw error
     }
   }
+
+  throw new Error('Public events changed during read')
 }
