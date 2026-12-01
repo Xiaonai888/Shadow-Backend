@@ -95,17 +95,19 @@ export async function getActiveMonthlyVote(req, res) {
     const now = new Date()
     const nowIso = now.toISOString()
 
-    const { data: campaign, error: campaignError } = await supabase
-      .from('monthly_vote_campaigns')
-      .select('id, month_key, title, starts_at, ends_at, status')
-      .eq('status', 'active')
-      .lte('starts_at', nowIso)
-      .gt('ends_at', nowIso)
-      .order('starts_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    const { data: snapshot, error: snapshotError } = await supabase.rpc(
+      'shadow_monthly_vote_active_snapshot_v1',
+      { p_at: nowIso }
+    )
 
-    if (campaignError) throw campaignError
+    if (snapshotError) throw snapshotError
+    if (!snapshot || !Object.hasOwn(snapshot, 'campaign') ||
+      !Object.hasOwn(snapshot, 'design') ||
+      !Array.isArray(snapshot.candidates) || !Array.isArray(snapshot.announcements)) {
+      throw new Error('Invalid Monthly Vote snapshot')
+    }
+
+    const campaign = snapshot.campaign
 
     if (!campaign) {
       return res.status(200).json({
@@ -120,50 +122,15 @@ export async function getActiveMonthlyVote(req, res) {
       })
     }
 
-    const [candidatesResult, designResult, announcementsResult] = await Promise.all([
-      supabase
-        .from('monthly_vote_candidates')
-        .select(
-          'id, candidate_type, entity_id, display_name, display_subtitle, image_url, vote_count, created_at'
-        )
-        .eq('campaign_id', campaign.id)
-        .eq('is_active', true)
-        .order('vote_count', { ascending: false })
-        .order('created_at', { ascending: true }),
-
-      supabase
-        .from('monthly_vote_campaign_designs')
-        .select(
-          'badge_text, hero_title, hero_description, hero_image_url, background_type, background_value, text_color, accent_color, cta_text, cta_url, show_hero_image, show_countdown, show_vote_balance, show_top_three, show_candidate_list'
-        )
-        .eq('campaign_id', campaign.id)
-        .eq('is_published', true)
-        .maybeSingle(),
-
-      supabase
-        .from('monthly_vote_announcements')
-        .select(
-          'id, badge_text, title, description, image_url, button_text, button_url, background_color, text_color, accent_color, starts_at, ends_at, sort_order, created_at'
-        )
-        .eq('campaign_id', campaign.id)
-        .eq('is_visible', true)
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true }),
-    ])
-
-    if (candidatesResult.error) throw candidatesResult.error
-    if (designResult.error) throw designResult.error
-    if (announcementsResult.error) throw announcementsResult.error
-
     const story = []
     const author = []
 
-    for (const candidate of candidatesResult.data || []) {
+    for (const candidate of snapshot.candidates) {
       const list = candidate.candidate_type === 'author' ? author : story
       list.push(normalizeCandidate(candidate, list.length + 1))
     }
 
-    const announcements = (announcementsResult.data || [])
+    const announcements = snapshot.announcements
       .filter((item) => {
         const startsAt = item.starts_at ? new Date(item.starts_at).getTime() : null
         const endsAt = item.ends_at ? new Date(item.ends_at).getTime() : null
@@ -183,7 +150,7 @@ export async function getActiveMonthlyVote(req, res) {
     return res.status(200).json({
       ok: true,
       campaign,
-      design: normalizePublicDesign(designResult.data),
+      design: normalizePublicDesign(snapshot.design),
       announcements,
       candidates: {
         story,
