@@ -1,6 +1,9 @@
 const ID_RE = /^[A-Za-z0-9_-]{11}$/
 const TTL_MS = 6 * 60 * 60 * 1000
+const MAX_CACHE_ENTRIES = 2000
+const MAX_PENDING = 32
 const cache = new Map()
+const pending = new Map()
 
 function parseYoutubeDuration(value) {
   if (typeof value !== 'string') return null
@@ -14,14 +17,7 @@ function parseYoutubeDuration(value) {
   return Number.isSafeInteger(total) && total > 0 && total <= 604800 ? total : null
 }
 
-export async function getYoutubeReelDuration(videoId) {
-  if (!ID_RE.test(String(videoId || ''))) return null
-  const cached = cache.get(videoId)
-  if (cached && cached.expiresAt > Date.now()) return cached.duration
-
-  const key = process.env.YOUTUBE_DATA_API_KEY || process.env.YOUTUBE_API_KEY || ''
-  if (!key) return null
-
+async function loadDuration(videoId, key) {
   try {
     const params = new URLSearchParams({ part: 'contentDetails', id: videoId, key })
     const response = await fetch(`https://www.googleapis.com/youtube/v3/videos?${params.toString()}`, {
@@ -32,11 +28,33 @@ export async function getYoutubeReelDuration(videoId) {
     const payload = await response.json()
     const duration = parseYoutubeDuration(payload?.items?.[0]?.contentDetails?.duration)
     if (duration !== null) {
-      if (cache.size > 2000) cache.clear()
       cache.set(videoId, { duration, expiresAt: Date.now() + TTL_MS })
+      while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value)
     }
     return duration
   } catch {
     return null
   }
+}
+
+export async function getYoutubeReelDuration(videoId) {
+  if (!ID_RE.test(String(videoId || ''))) return null
+  const id = String(videoId)
+  const cached = cache.get(id)
+  if (cached && cached.expiresAt > Date.now()) {
+    cache.delete(id)
+    cache.set(id, cached)
+    return cached.duration
+  }
+  if (cached) cache.delete(id)
+  if (pending.has(id)) return pending.get(id)
+
+  const key = process.env.YOUTUBE_DATA_API_KEY || process.env.YOUTUBE_API_KEY || ''
+  if (!key || pending.size >= MAX_PENDING) return null
+
+  const request = loadDuration(id, key).finally(() => {
+    if (pending.get(id) === request) pending.delete(id)
+  })
+  pending.set(id, request)
+  return request
 }
