@@ -1,6 +1,5 @@
 import { supabase } from '../config/supabase.js'
 
-const REPLY_ID_PAGE_SIZE = 1000
 const REPLY_BATCH_QUEUE_LIMIT = 200
 const replyBatchQueues = new Map()
 
@@ -56,6 +55,7 @@ async function loadSingleReplyPage({
       'created_at',
       { ascending: true }
     )
+    .order('id', { ascending: true })
     .range(from, to)
 
   if (episodeId) {
@@ -91,108 +91,6 @@ async function loadSingleReplyPage({
   }
 }
 
-async function loadReplyIdRows({
-  parentIds,
-  storyId,
-  episodeId,
-}) {
-  const rows = []
-  let offset = 0
-
-  while (true) {
-    let query = supabase
-      .from('comments')
-      .select(
-        'id,parent_id,created_at'
-      )
-      .eq('story_id', storyId)
-      .eq('is_hidden', false)
-      .is('deleted_at', null)
-      .in('parent_id', parentIds)
-      .order(
-        'parent_id',
-        { ascending: true }
-      )
-      .order(
-        'created_at',
-        { ascending: true }
-      )
-      .order(
-        'id',
-        { ascending: true }
-      )
-      .range(
-        offset,
-        offset +
-          REPLY_ID_PAGE_SIZE -
-          1
-      )
-
-    if (episodeId) {
-      query = query.eq(
-        'episode_id',
-        episodeId
-      )
-    } else {
-      query = query.is(
-        'episode_id',
-        null
-      )
-    }
-
-    const {
-      data,
-      error,
-    } = await query
-
-    if (error) throw error
-
-    const pageRows =
-      Array.isArray(data)
-        ? data
-        : []
-
-    rows.push(...pageRows)
-
-    if (
-      pageRows.length <
-      REPLY_ID_PAGE_SIZE
-    ) {
-      break
-    }
-
-    offset +=
-      REPLY_ID_PAGE_SIZE
-  }
-
-  return rows
-}
-
-async function loadReplyDetails(ids) {
-  if (!ids.length) {
-    return new Map()
-  }
-
-  const { data, error } =
-    await supabase
-      .from('comments')
-      .select(
-        '*, user:users(id, name, username, avatar_url, role)'
-      )
-      .in('id', ids)
-
-  if (error) throw error
-
-  return new Map(
-    (data || []).map(
-      (row) => [
-        String(row.id),
-        row,
-      ]
-    )
-  )
-}
-
 async function loadBatch({
   entries,
   storyId,
@@ -210,91 +108,58 @@ async function loadBatch({
     ),
   ]
 
-  const idRows =
-    await loadReplyIdRows({
-      parentIds,
-      storyId,
-      episodeId,
-    })
-
-  const idsByParent = new Map(
-    parentIds.map(
-      (parentId) => [
-        parentId,
-        [],
-      ]
-    )
+  const { data, error } = await supabase.rpc(
+    'shadow_comment_reply_page_batch_v1',
+    {
+      p_story_id: storyId,
+      p_episode_id: episodeId,
+      p_parent_ids: parentIds,
+      p_page: page,
+      p_limit: limit,
+    }
   )
 
-  for (const row of idRows) {
-    const parentId =
-      clean(row.parent_id)
-    const id =
-      clean(row.id)
+  if (error) throw error
 
-    if (
-      !parentId ||
-      !id ||
-      !idsByParent.has(parentId)
-    ) {
-      continue
-    }
-
-    idsByParent
-      .get(parentId)
-      .push(id)
+  if (!Array.isArray(data) || data.length !== parentIds.length) {
+    throw new Error('Invalid comment reply batch response')
   }
 
-  const from =
-    (page - 1) * limit
-  const to =
-    from + limit
-  const selectedIds = [
-    ...new Set(
-      parentIds.flatMap(
-        (parentId) =>
-          (
-            idsByParent.get(
-              parentId
-            ) || []
-          ).slice(from, to)
-      )
-    ),
-  ]
+  const expectedParents = new Set(parentIds)
+  const resultMap = new Map()
 
-  const detailMap =
-    await loadReplyDetails(
-      selectedIds
-    )
+  for (const item of data) {
+    const parentId = clean(item?.parent_id)
+    const total = item?.total
+    const rows = item?.rows
 
-  const resultMap =
-    new Map()
+    if (
+      !expectedParents.has(parentId) ||
+      resultMap.has(parentId) ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      !Array.isArray(rows) ||
+      rows.length !== Math.min(limit, Math.max(0, total - (page - 1) * limit)) ||
+      rows.some(row =>
+        !row?.id ||
+        clean(row.parent_id) !== parentId ||
+        clean(row.story_id) !== storyId ||
+        (clean(row.episode_id) || null) !== episodeId ||
+        row.is_hidden !== false ||
+        row.deleted_at !== null
+      ) ||
+      new Set(rows.map(row => row.id)).size !== rows.length
+    ) {
+      throw new Error('Invalid comment reply page')
+    }
 
-  for (const parentId of parentIds) {
-    const allIds =
-      idsByParent.get(parentId) || []
-    const pageIds =
-      allIds.slice(from, to)
-    const rows =
-      pageIds
-        .map((id) =>
-          detailMap.get(id)
-        )
-        .filter(Boolean)
-    const total =
-      allIds.length
-
-    resultMap.set(
-      parentId,
-      {
-        rows,
-        total,
-        page,
-        limit,
-        hasMore:
-          page * limit < total,
-      }
-    )
+    resultMap.set(parentId, {
+      rows,
+      total,
+      page,
+      limit,
+      hasMore: page * limit < total,
+    })
   }
 
   return resultMap
@@ -340,20 +205,25 @@ async function flushReplyBatch(key) {
       )
     }
   } catch {
+    const fallbackByParent = new Map()
+
     await Promise.all(
       entries.map(
         async (entry) => {
           try {
-            entry.resolve(
-              await loadSingleReplyPage({
-                parentId:
-                  entry.parentId,
+            const parentId = clean(entry.parentId)
+
+            if (!fallbackByParent.has(parentId)) {
+              fallbackByParent.set(parentId, loadSingleReplyPage({
+                parentId,
                 storyId,
                 episodeId,
                 page,
                 limit,
-              })
-            )
+              }))
+            }
+
+            entry.resolve(await fallbackByParent.get(parentId))
           } catch (error) {
             entry.reject(error)
           }
@@ -396,6 +266,11 @@ export function loadBatchedReplyPage({
       limit: safeLimit,
       hasMore: false,
     })
+  }
+
+  if (!Number.isSafeInteger(safePage) || safePage > 2147483647 ||
+      !Number.isSafeInteger(safeLimit) || safeLimit > 20) {
+    return Promise.reject(new TypeError('Invalid comment reply pagination'))
   }
 
   const key = batchKey({
