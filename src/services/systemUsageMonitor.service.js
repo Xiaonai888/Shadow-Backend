@@ -521,7 +521,11 @@ export function getSystemUsageCurrentSnapshot() {
   }
 }
 
-export function getSystemUsageSnapshot() {
+export function getSystemUsageSnapshot({
+  completedMinutesOnly = false,
+  from = -Infinity,
+  to = Infinity,
+} = {}) {
   rotateWindows()
 
   return {
@@ -537,10 +541,17 @@ export function getSystemUsageSnapshot() {
       live_history_size: liveHistory.length,
       minute_history_size: minuteHistory.length,
     },
-    live: summarize(liveWindow),
-    minute: summarize(minuteWindow),
-    recent_live: cloneHistory(liveHistory),
-    recent_minutes: cloneHistory(minuteHistory),
+        ...(!completedMinutesOnly ? {
+      live: summarize(liveWindow),
+      minute: summarize(minuteWindow),
+      recent_live: cloneHistory(liveHistory),
+    } : {}),
+    recent_minutes: cloneHistory(
+      minuteHistory.filter(
+        item => item.started_at >= from &&
+          item.started_at < to
+      )
+    ),
   }
 }
 
