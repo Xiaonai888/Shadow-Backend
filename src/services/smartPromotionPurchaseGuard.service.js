@@ -33,7 +33,7 @@ export async function authorizeSmartPromotionPurchase({
   const fetchOwned = sources.readOwned || readSmartPromotionOwnedCounts
   const [candidate, diamondRate, owned] = await Promise.all([
     fetchCandidate(id, token.language, { db }),
-    fetchRate({ db, now }),
+    fetchRate({ db, now, fresh: true }),
     fetchOwned(reader, [id], { db }),
   ])
   if (!candidate || candidate.promotion_eligible !== true ||
