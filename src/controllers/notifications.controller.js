@@ -103,21 +103,20 @@ async function countNotifications(userId, { type = '', unreadOnly = false } = {}
 }
 
 async function getNotificationCounts(userId) {
-  const [all, unread, community, updates, announcements] = await Promise.all([
-    countNotifications(userId),
-    countNotifications(userId, { unreadOnly: true }),
-    countNotifications(userId, { type: 'community', unreadOnly: true }),
-    countNotifications(userId, { type: 'updates', unreadOnly: true }),
-    countNotifications(userId, { type: 'announcements', unreadOnly: true }),
-  ])
+  const { data, error } = await supabase.rpc(
+    'shadow_notification_counts_v1',
+    { p_user_id: userId }
+  )
 
-  return {
-    all,
-    unread,
-    community,
-    updates,
-    announcements,
+  if (error) throw error
+
+  const keys = ['all', 'unread', 'community', 'updates', 'announcements']
+
+  if (keys.some(key => !Number.isSafeInteger(data?.[key]) || data[key] < 0)) {
+    throw new Error('Invalid notification counts')
   }
+
+  return data
 }
 
 export async function getMyNotifications(req, res) {
