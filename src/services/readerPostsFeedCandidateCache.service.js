@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 
 const CACHE_TTL_MS = 5 * 60 * 1000
 const FEED_SCAN_LIMIT = 120
+const MAX_CACHE_BYTES = 4 * 1024 * 1024
 
 let cache = null
 let cacheExpiresAt = 0
@@ -148,33 +149,50 @@ export function invalidateReaderPostsFeedCandidateCache() {
 export async function getReaderPostsFeedCandidates(
   snapshotAt = new Date().toISOString()
 ) {
-  const now = Date.now()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const now = Date.now()
 
-  if (cache && now < cacheExpiresAt) {
-    return cache
-  }
-
-  if (cacheRequest) {
-    return cacheRequest
-  }
-
-  const requestGeneration = cacheGeneration
-  const request = loadCandidates(snapshotAt)
-
-  cacheRequest = request
-
-  try {
-    const value = await request
-
-    if (requestGeneration === cacheGeneration) {
-      cache = value
-      cacheExpiresAt = Date.now() + CACHE_TTL_MS
+    if (cache && now < cacheExpiresAt) {
+      return cache
     }
 
-    return value
-  } finally {
-    if (cacheRequest === request) {
-      cacheRequest = null
+    cache = null
+    cacheExpiresAt = 0
+
+    const requestGeneration = cacheGeneration
+    let request = cacheRequest
+
+    if (!request) {
+      request = loadCandidates(snapshotAt).then((value) => {
+        if (
+          requestGeneration === cacheGeneration &&
+          Buffer.byteLength(JSON.stringify(value), 'utf8') <= MAX_CACHE_BYTES
+        ) {
+          cache = value
+          cacheExpiresAt = Date.now() + CACHE_TTL_MS
+        }
+        return value
+      }).finally(() => {
+        if (cacheRequest === request) {
+          cacheRequest = null
+        }
+      })
+
+      cacheRequest = request
+    }
+
+    try {
+      const value = await request
+
+      if (requestGeneration === cacheGeneration) {
+        return value
+      }
+    } catch (error) {
+      if (requestGeneration === cacheGeneration) {
+        throw error
+      }
     }
   }
+
+  throw new Error('Reader post feed changed during read')
 }
