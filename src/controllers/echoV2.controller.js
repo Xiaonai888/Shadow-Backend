@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { incrementAuthorPageAnalytics } from '../services/authorAnalytics.service.js'
 import { createAuthorStoryNotificationSafely } from '../services/authorStoryNotifications.service.js'
 import { invalidateReaderPostsFeedCandidateCache } from '../services/readerPostsFeedCandidateCache.service.js'
+import { readEchoV2Counts } from '../services/echoV2Counts.service.js'
 
 const SOURCE_TYPES = new Set([
   'story',
@@ -804,23 +805,11 @@ async function readSourceEchoCount(
   sourceType,
   sourceId
 ) {
-  const { data, error } = await supabase
-    .from('social_echoes_v2')
-    .select('share_count')
-    .eq('source_type', sourceType)
-    .eq('source_id', sourceId)
+  const rows = await readEchoV2Counts([
+    { type: sourceType, id: sourceId },
+  ])
 
-  if (error) throw error
-
-  return (data || []).reduce(
-    (total, item) =>
-      total +
-      Math.max(
-        1,
-        Number(item.share_count || 1)
-      ),
-    0
-  )
+  return rows[0]?.share_count || 0
 }
 
 async function readLinkedReaderPostId(
