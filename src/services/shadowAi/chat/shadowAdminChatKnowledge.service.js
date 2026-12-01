@@ -1,3 +1,4 @@
+import {answerChatLanguageIntent} from './shadowAdminChatLanguageIntent.js'
 const scopes=['general','discover','support','reader','author','account','diamonds','pdf']
 const basicKinds=new Set(['greeting','thanks'])
 const followupKinds=new Set(['recommendation','summary','search','support','payment_support'])
@@ -10,6 +11,8 @@ export function createShadowAdminChatKnowledge({qaCache,skillEngine,academyRunti
       try{intent=understand(input).intent}catch{return null}
       if(phase==='protected')return intent==='preorder'?{kind:'live'}:null
       if(phase==='basic'){
+        const languageAnswer=answerChatLanguageIntent(question,language)
+        if(languageAnswer)return languageAnswer
         if(!basicKinds.has(intent))return null
         const reply=skillEngine.respond(input)
         return reply?.kind===intent&&reply.requires_existing_handler===false&&reply.language===language?{kind:'answer',text:reply.text}:null
