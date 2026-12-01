@@ -14,6 +14,7 @@ import {
 import {
   markRequestDiagnostic,
 } from '../services/trafficDiagnostic.service.js'
+import { readEchoV2Counts } from '../services/echoV2Counts.service.js'
 
 const MAX_POST_LENGTH = 10000
 const MAX_POST_IMAGES = 5
@@ -1279,19 +1280,10 @@ async function attachProfileInteractionState(
 
     echoSourceIds.length &&
     echoSourceTypes.length
-      ? supabase
-          .from('social_echoes_v2')
-          .select(
-            'source_type, source_id, share_count'
-          )
-          .in(
-            'source_type',
-            echoSourceTypes
-          )
-          .in(
-            'source_id',
-            echoSourceIds
-          )
+      ? readEchoV2Counts(echoSources).then((data) => ({
+          data,
+          error: null,
+        }))
       : Promise.resolve({
           data: [],
           error: null,
