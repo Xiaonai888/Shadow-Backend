@@ -549,9 +549,14 @@ function unpackUsageSnapshotPayload(payload) {
 }
 
 function buildSnapshot(now = Date.now()) {
-  const source = getSystemUsageSnapshot()
   const windowEnd = alignedWindowEnd(now)
   const windowStart = windowEnd - SNAPSHOT_MS
+
+  const source = getSystemUsageSnapshot({
+    completedMinutesOnly: true,
+    from: windowStart,
+    to: windowEnd,
+  })
 
   const minutes = (source.recent_minutes || []).filter(
     (minute) =>
@@ -2093,6 +2098,9 @@ async function syncProvidersIfDue(
   providerSyncing = true
 
   try {
+    const reconciliationSource =
+      typeof source === 'function' ? source() : source
+
     await Promise.all([
       syncRenderProvider(now),
       syncSupabaseProvider(now),
@@ -2107,7 +2115,7 @@ async function syncProvidersIfDue(
         now + PROVIDER_SYNC_MS
       ).toISOString()
 
-        updateReconciliation(source, now)
+        updateReconciliation(reconciliationSource, now)
     try {
       await persistResourceCostProviderObservations(providerState, new Date(now))
     } catch (error) {
@@ -2351,10 +2359,22 @@ export async function persistSystemUsageSnapshot() {
 
   try {
     const now = Date.now()
-    const initial = buildSnapshot(now)
+    const windowEnd = alignedWindowEnd(now)
+
+    const initial = {
+      totals: summarizeMinutes(
+        getSystemUsageSnapshot({
+          completedMinutesOnly: true,
+          from: windowEnd - SNAPSHOT_MS,
+          to: windowEnd,
+        }).recent_minutes
+      ),
+    }
 
     await syncProvidersIfDue(
-      initial.source,
+      () => getSystemUsageSnapshot({
+        completedMinutesOnly: true,
+      }),
       now
     )
 
