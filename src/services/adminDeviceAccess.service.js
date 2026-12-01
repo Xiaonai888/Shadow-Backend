@@ -3,7 +3,7 @@ import { isIP } from 'node:net'
 import { supabase } from '../config/supabase.js'
 
 export const ADMIN_DEVICE_COOKIE = 'shadow_admin_device_access'
-export const MAX_ADMIN_ACTIVE_DEVICES = 2
+export const MAX_ADMIN_ACTIVE_DEVICES = 3
 const SESSION_DAYS = 7
 const SESSION_ACTIVITY_TOUCH_MS = 5 * 60 * 1000
 
@@ -455,7 +455,7 @@ export async function registerAdminDeviceSession({ req, res, admin }) {
           return {
             allowed: false,
             code: 'ADMIN_DEVICE_LIMIT_REACHED',
-            message: 'Device limit reached. Only 2 admin devices can be active. Revoke another device first.',
+            message: `Device limit reached. Only ${MAX_ADMIN_ACTIVE_DEVICES} admin devices can be active. Revoke another device first.`,
             active_devices: activeCount,
             max_devices: MAX_ADMIN_ACTIVE_DEVICES,
           }
@@ -486,7 +486,7 @@ export async function registerAdminDeviceSession({ req, res, admin }) {
           alert_type: 'new_device_blocked',
           severity: 'critical',
           title: 'New admin device blocked',
-          message: 'A new device tried to login after the 2-device limit was already full.',
+          message: `A new device tried to login after the ${MAX_ADMIN_ACTIVE_DEVICES}-device limit was already full.`,
           ip_address: ipAddress,
           user_agent: userAgent,
           metadata: { active_count: activeCount, max_devices: MAX_ADMIN_ACTIVE_DEVICES },
@@ -495,7 +495,7 @@ export async function registerAdminDeviceSession({ req, res, admin }) {
         return {
           allowed: false,
           code: 'ADMIN_DEVICE_LIMIT_REACHED',
-          message: 'Device limit reached. Only 2 admin devices can be active. Revoke another device first.',
+          message: `Device limit reached. Only ${MAX_ADMIN_ACTIVE_DEVICES} admin devices can be active. Revoke another device first.`,
           active_devices: activeCount,
           max_devices: MAX_ADMIN_ACTIVE_DEVICES,
         }
