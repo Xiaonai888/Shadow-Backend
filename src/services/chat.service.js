@@ -1,3 +1,4 @@
+import { readChatConversationSummaryBatch } from './chatConversationSummaryBatch.service.js'
 import { readChatDeletionSync } from './chatDeletionSync.service.js'
 import { supabase } from '../config/supabase.js'
 import { canStartReaderMessageRequest } from './readerMessagesRepliesSettings.service.js'
@@ -588,7 +589,8 @@ export async function buildConversationSummary(
   conversation,
   viewerParticipant,
   preloaded = null,
-  loadedLatestMessage = undefined
+  loadedLatestMessage = undefined,
+  loadedSummary = null
 ) {
   const isGroup =
     conversation.is_group === true
@@ -611,11 +613,17 @@ export async function buildConversationSummary(
         : getAuthorPage(conversation.author_page_id)
       : Promise.resolve(null),
     loadedLatestMessage !== undefined
-  ? Promise.resolve(loadedLatestMessage)
-  : getLatestMessage(conversation, viewerParticipant),
-    getUnreadCount(conversation, viewerParticipant),
+      ? Promise.resolve(loadedLatestMessage)
+      : loadedSummary
+        ? Promise.resolve(loadedSummary.latestMessage)
+        : getLatestMessage(conversation, viewerParticipant),
+    loadedSummary
+      ? Promise.resolve(loadedSummary.unreadCount)
+      : getUnreadCount(conversation, viewerParticipant),
     isGroup
-      ? getConversationParticipantCount(conversation.id)
+      ? loadedSummary
+        ? Promise.resolve(loadedSummary.memberCount)
+        : getConversationParticipantCount(conversation.id)
       : Promise.resolve(2),
   ])
 
@@ -1652,14 +1660,22 @@ export async function listMyConversations({
     users: new Map((usersResult.data || []).map((user) => [String(user.id), user])),
   }
 
+  const summaryParticipants = visibleConversations.map((conversation) =>
+    participantMap.get(conversation.id)
+  )
+  const summaries = await readChatConversationSummaryBatch(safeUserId, summaryParticipants)
+
   return Promise.all(
-    visibleConversations.map((conversation) =>
-      buildConversationSummary(
+    visibleConversations.map((conversation) => {
+      const participant = participantMap.get(conversation.id)
+      return buildConversationSummary(
         conversation,
-        participantMap.get(conversation.id),
-        preloaded
+        participant,
+        preloaded,
+        undefined,
+        summaries.get(String(participant.id))
       )
-    )
+    })
   )
 }
 
