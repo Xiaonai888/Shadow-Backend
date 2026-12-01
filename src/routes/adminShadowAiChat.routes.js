@@ -31,5 +31,6 @@ router.post('/conversations/:id/messages',writes,handle(async(req,id)=>{
   await observe({audience:'admin',requestId:result.messages[0].id,text:input.text,language:input.settings.language})
   return result
 }))
+router.delete('/conversations/:id/messages/:messageId',writes,handle((req,id)=>store.deleteMessage(id,uuid(req.params.id),uuid(req.params.messageId))))
 router.put('/conversations/:id/messages/:messageId/feedback',writes,handle((req,id)=>store.feedback(id,uuid(req.params.id),uuid(req.params.messageId),feedback(req.body))))
 export default router
