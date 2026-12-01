@@ -186,7 +186,7 @@ revoke all on function public.get_public_episode_read_context_v1(
   uuid,
   uuid,
   uuid
-) from public;
+) from public, anon, authenticated;
 
 grant execute on function public.get_public_episode_read_context_v1(
   uuid,
