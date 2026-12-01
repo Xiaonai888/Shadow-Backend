@@ -26,7 +26,10 @@ async function googleProbe(ids, key) {
     headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(6000),
   })
-  if (!response.ok) throw new Error(`YOUTUBE_DATA_API_${response.status}`)
+  if (!response.ok) {
+    try { await response.body?.cancel() } catch {}
+    throw new Error(`YOUTUBE_DATA_API_${response.status}`)
+  }
   const data = await response.json()
   if (!Array.isArray(data?.items)) throw new Error('YOUTUBE_DATA_API_INVALID_RESPONSE')
   const rows = new Map(data.items.map(item => [String(item?.id || ''), item]))
@@ -52,6 +55,7 @@ async function oembedProbe(id) {
       redirect: 'follow',
       signal: AbortSignal.timeout(5000),
     })
+    try { await response.body?.cancel() } catch {}
     if (response.ok) return 'live'
     if ([404, 410].includes(response.status)) return 'missing'
     return 'unknown'
