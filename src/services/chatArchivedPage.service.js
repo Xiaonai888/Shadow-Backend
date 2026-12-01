@@ -1,5 +1,6 @@
 import { supabase } from '../config/supabase.js'
 import { ChatServiceError, buildConversationSummary } from './chat.service.js'
+import { readChatConversationSummaryBatch } from './chatConversationSummaryBatch.service.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -58,13 +59,17 @@ export async function listArchivedChatPage({ userId, role, page = 1, limit = 10 
   }
 
   const byId = new Map((conversationRows || []).map((row) => [String(row.id), row]))
+  const summaryParticipants = participantRows.filter((participant) => byId.has(String(participant.conversation_id)))
+  const summaries = await readChatConversationSummaryBatch(safeUserId, summaryParticipants)
   const conversations = await Promise.all(
-    participantRows
-      .filter((participant) => byId.has(String(participant.conversation_id)))
+    summaryParticipants
       .map(async (participant) => ({
         ...await buildConversationSummary(
           byId.get(String(participant.conversation_id)),
-          participant
+          participant,
+          null,
+          undefined,
+          summaries.get(String(participant.id))
         ),
         is_muted: Boolean(participant.is_muted) && (
           !participant.muted_until || new Date(participant.muted_until).getTime() > Date.now()
