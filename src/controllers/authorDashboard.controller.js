@@ -1,5 +1,6 @@
 import { supabase } from '../config/supabase.js'
 import { serveAuthorCachedJson } from '../services/authorRequestCache.service.js'
+import { readAuthorDashboardSnapshot } from '../services/authorDashboardSnapshot.service.js'
 
 const PERIOD_DAYS = {
   today: 1,
@@ -129,82 +130,13 @@ async function getMyAuthorDashboardUncached(req, res) {
       })
     }
 
-    const [
-      summaryResult,
-      analyticsResult,
-      topStoriesResult,
-      latestPostResult,
-      recentCommentsResult,
-      notificationsResult,
-      unreadResult,
-      monthlyGiftsResult,
-    ] = await Promise.all([
-      supabase.rpc(
-        'get_author_dashboard_content_summary',
-        {
-          p_author_page_id: authorPage.id,
-        }
-      ),
-
-      supabase
-        .from('author_page_daily_analytics')
-        .select(
-          'stat_date, page_views, story_reads, interactions, new_followers, comments'
-        )
-        .eq('author_page_id', authorPage.id)
-        .gte('stat_date', range.startKey)
-        .lte('stat_date', range.endKey)
-        .order('stat_date', { ascending: true }),
-
-      supabase
-        .from('stories')
-        .select(
-          'id, title, cover_url, total_episodes, total_views, total_likes, total_comments, created_at, updated_at'
-        )
-        .eq('author_id', authorPage.id)
-        .eq('status', 'published')
-        .is('deleted_at', null)
-        .order('total_views', { ascending: false })
-        .order('total_likes', { ascending: false })
-        .order('total_comments', { ascending: false })
-        .limit(5),
-
-      supabase
-        .from('author_page_posts')
-        .select(
-          'id, content, image_urls, like_count, comment_count, echo_count, created_at, updated_at'
-        )
-        .eq('author_page_id', authorPage.id)
-        .eq('status', 'active')
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
-
-      supabase.rpc(
-        'get_author_dashboard_recent_comments',
-        {
-          p_author_page_id: authorPage.id,
-          p_limit: 3,
-        }
-      ),
-
-      supabase
-        .from('author_page_notifications')
-        .select(
-          'id, type, title, message, target_url, metadata, is_read, created_at'
-        )
-        .eq('author_page_id', authorPage.id)
-        .order('created_at', { ascending: false })
-        .limit(5),
-
-      supabase
-        .from('author_page_notifications')
-        .select('id', {
-          count: 'exact',
-          head: true,
-        })
-        .eq('author_page_id', authorPage.id)
-        .eq('is_read', false),
+    const [snapshotResults, monthlyGiftsResult] = await Promise.all([
+      readAuthorDashboardSnapshot({
+        userId,
+        authorPageId: authorPage.id,
+        startKey: range.startKey,
+        endKey: range.endKey,
+      }),
 
       supabase
         .from('author_story_notifications')
@@ -217,13 +149,16 @@ async function getMyAuthorDashboardUncached(req, res) {
         ),
     ])
 
-    if (summaryResult.error) throw summaryResult.error
-    if (analyticsResult.error) throw analyticsResult.error
-    if (topStoriesResult.error) throw topStoriesResult.error
-    if (latestPostResult.error) throw latestPostResult.error
-    if (recentCommentsResult.error) throw recentCommentsResult.error
-    if (notificationsResult.error) throw notificationsResult.error
-    if (unreadResult.error) throw unreadResult.error
+    const [
+      summaryResult,
+      analyticsResult,
+      topStoriesResult,
+      latestPostResult,
+      recentCommentsResult,
+      notificationsResult,
+      unreadResult,
+    ] = snapshotResults
+
     if (monthlyGiftsResult.error) throw monthlyGiftsResult.error
 
     const summary = summaryResult.data?.[0] || {}
