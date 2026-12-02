@@ -17,6 +17,12 @@ const PRODUCT_STATUSES = new Set(['draft', 'active', 'hidden'])
 import { handleCallbackQuery } from './telegramPayments.controller.js'
 import { applyDiscoverAuthorStoreCheckoutPrices, buildAuthorStoreCheckoutAttribution } from '../services/discoverAuthorStoreCheckoutPricing.service.js'
 import { enrichPurchasedPdfVersions } from '../services/authorStorePdfVersion.service.js'
+import {
+  applyAdminAuthorOrderFilter,
+  isAdminAuthorUnresolvedFilter,
+  adminAuthorOrderTransitionError,
+  constrainAdminAuthorOrderUpdate,
+} from '../services/authorStoreAdminOrderReview.service.js'
 
 function normalizePageUsername(username) {
   return String(username || '')
@@ -4332,21 +4338,22 @@ export async function getAdminAuthorStoreOrders(req, res) {
     const adminHistoryWindowStart = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString()
 
     let query = supabase
-      .from('author_store_orders')
-      .select('*, items:author_store_order_items(*)')
-      .gte('created_at', adminHistoryWindowStart)
+  .from('author_store_orders')
+  .select('*, items:author_store_order_items(*)')
 
-    if (status === 'all') {
-      query = query
-        .neq('status', 'waiting_payment')
-        .neq('status', 'expired')
-    } else if (AUTHOR_STORE_ADMIN_STATUSES.includes(status)) {
-      query = query.eq('status', status)
-    } else if (status === 'amount_mismatch') {
-      query = query.eq('status', 'amount_mismatch')
-    } else {
-      query = query.eq('status', 'under_review')
-    }
+const exactOrderId = /^a[a-z0-9]{8,19}$/i.test(q)
+
+if (exactOrderId) {
+  query = query.eq('order_id', q.toUpperCase())
+} else if (!isAdminAuthorUnresolvedFilter(status)) {
+  query = query.gte('created_at', adminHistoryWindowStart)
+}
+
+query = applyAdminAuthorOrderFilter(
+  query,
+  status,
+  AUTHOR_STORE_ADMIN_STATUSES
+)
 
     const { data, error } = await query
       .order('updated_at', { ascending: false })
@@ -4439,28 +4446,73 @@ export async function updateAdminAuthorStoreOrderStatus(req, res) {
       return res.status(400).json({ ok: false, message: 'Invalid order status' })
     }
 
-    const now = new Date().toISOString()
+    const { data: previous, error: previousError } = await supabase
+  .from('author_store_orders')
+  .select('*, items:author_store_order_items(*)')
+  .eq('order_id', orderId)
+  .maybeSingle()
 
-    const updatePayload = {
-      status,
-      order_status: status,
-      admin_note: adminNote,
-      updated_at: now,
-    }
+if (previousError) throw previousError
 
-    if (status === 'confirmed') {
-      updatePayload.payment_status = 'paid'
-      updatePayload.confirmed_at = now
-    }
+if (!previous) {
+  return res.status(404).json({
+    ok: false,
+    message: 'Order not found',
+  })
+}
 
-    const { data, error } = await supabase
-      .from('author_store_orders')
-      .update(updatePayload)
-      .eq('order_id', orderId)
-      .select('*, items:author_store_order_items(*)')
-      .single()
+const note = String(adminNote || '').trim()
 
-    if (error) throw error
+const transitionError = adminAuthorOrderTransitionError(
+  previous,
+  status,
+  note,
+  req.body.expected_updated_at
+)
+
+if (transitionError) {
+  return res.status(409).json({
+    ok: false,
+    message: transitionError,
+  })
+}
+
+const now = new Date().toISOString()
+
+const updatePayload = {
+  status,
+  order_status: status,
+  admin_note: note || null,
+  updated_at: now,
+}
+
+if (status === 'confirmed') {
+  updatePayload.payment_status = 'paid'
+  updatePayload.confirmed_at = now
+}
+
+let updateQuery = supabase
+  .from('author_store_orders')
+  .update(updatePayload)
+  .eq('order_id', orderId)
+
+updateQuery = constrainAdminAuthorOrderUpdate(
+  updateQuery,
+  previous
+)
+
+const { data, error } = await updateQuery
+  .select('*, items:author_store_order_items(*)')
+  .maybeSingle()
+
+if (error) throw error
+
+if (!data) {
+  return res.status(409).json({
+    ok: false,
+    message: 'Order changed during review. Refresh and verify bank records again.',
+  })
+}
 
     let pdfUnlockStatus = data.pdf_unlock_status || 'pending'
     let pdfUnlockedAt = data.pdf_unlocked_at || null
