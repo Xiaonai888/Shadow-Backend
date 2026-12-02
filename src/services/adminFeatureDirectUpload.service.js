@@ -4,6 +4,9 @@ import jwt from 'jsonwebtoken'
 // added here without duplicating the proof logic in mediaDirect.routes.js.
 export const ADMIN_FEATURE_DIRECT_CATEGORIES = Object.freeze({
   admin_task_center_cover: Object.freeze({ scope: 'admin', folder: 'task-center/covers/direct', maxBytes: 5 * 1024 * 1024 }),
+  admin_game_profile_spin: Object.freeze({ scope: 'admin', folder: 'game-profiles/spin/direct', maxBytes: 5 * 1024 * 1024 }),
+  admin_game_profile_test: Object.freeze({ scope: 'admin', folder: 'game-profiles/test/direct', maxBytes: 5 * 1024 * 1024 }),
+  admin_game_profile_shadow_realms: Object.freeze({ scope: 'admin', folder: 'game-profiles/shadow-realms/direct', maxBytes: 5 * 1024 * 1024 }),
 })
 
 const AUDIENCE = 'shadow-admin-feature-upload'
