@@ -3,12 +3,17 @@ import {autoPostError} from './authorAutoPostRpc.service.js'
 import {telegramTokenValid,telegramChatValid} from './authorAutoPostTelegramTransport.service.js'
 
 const digest=v=>createHash('sha256').update(v).digest('hex')
-const privateUser=m=>m?.chat?.type==='private'&&m.from?.is_bot===false&&Number.isSafeInteger(m.from.id)&&m.from.id>0&&m.chat.id===m.from.id?String(m.from.id):null
+const human=m=>m?.from?.is_bot===false&&!m.sender_chat&&Number.isSafeInteger(m.from.id)&&m.from.id>0?String(m.from.id):null
+const privateUser=m=>m?.chat?.type==='private'&&m.chat.id===m.from?.id?human(m):null
 const memberAdmin=m=>m?.status==='creator'||m?.status==='administrator'
 const notFound=e=>e?.code==='AUTHOR_AUTO_POST_NOT_FOUND'
 const ignored=e=>notFound(e)||e?.code==='AUTHOR_AUTO_POST_CONFLICT'
 const rights=channel=>({is_anonymous:false,can_manage_chat:true,can_delete_messages:false,can_manage_video_chats:false,can_restrict_members:false,can_promote_members:false,can_change_info:false,can_invite_users:false,can_post_stories:false,can_edit_stories:false,can_delete_stories:false,...(channel?{can_post_messages:true}:{can_pin_messages:false,can_manage_topics:false})})
 const publicStatus=r=>({phase:r.phase,expiresAt:r.expires_at,displayName:r.chat_name??null,connectionId:r.connection_id??null})
+const permissionError=e=>['AUTHOR_AUTO_POST_TELEGRAM_PERMISSION_REQUIRED','AUTHOR_AUTO_POST_TELEGRAM_CHAT_INVALID','AUTHOR_AUTO_POST_TELEGRAM_ACCESS_DENIED','AUTHOR_AUTO_POST_TELEGRAM_REJECTED'].includes(e?.code)
+// Two-character version marker plus 41 random URL-safe characters (246 bits).
+const challengeFor=kind=>({group:'g2',channel:'c2',legacy:'l2'}[kind])+randomBytes(31).toString('base64url').slice(0,41)
+const kindOf=challenge=>challenge.startsWith('g2')?'group':challenge.startsWith('c2')?'channel':'legacy'
 
 export function createAuthorAutoPostManagedTelegram({store,connections,vault,request,env=process.env,clock=Date.now}={}){
  if(![store?.issue,store?.bind,store?.lookup,store?.ready,store?.status,store?.confirm,store?.cancel,connections?.access,vault?.encrypt,request,clock].every(f=>typeof f==='function'))throw new TypeError('AUTHOR_AUTO_POST_TELEGRAM_LINK_DEPENDENCIES')
@@ -42,10 +47,15 @@ export function createAuthorAutoPostManagedTelegram({store,connections,vault,req
  const context=actor=>connections.access(actor,'telegram')
  async function send(user,text,markup){return call('sendMessage',{chat_id:Number(user),text,...(markup?{reply_markup:markup}:{})})}
  return {
-  async start(actor){
-   const c=await context(actor),b=await bot(),challenge=randomBytes(32).toString('base64url'),requestId=randomInt(1,1073741824)*2
+  async start(actor,kind='legacy'){
+   if(!['legacy','group','channel'].includes(kind))throw autoPostError('INVALID')
+   const c=await context(actor),b=await bot(),challenge=challengeFor(kind)
+   // Reserve the low bits to persist the requested kind without a new session column.
+   // request_id is always even; multiples of 4 are channel, 2 mod 4 are legacy/group.
+   const requestId=randomInt(1,536870911)*4+(kind==='channel'?0:2)
    const row=await store.issue(c,digest(challenge),requestId)
-   return {phase:row.phase,expiresAt:row.expires_at,authorizationUrl:`https://t.me/${b.username}?start=${challenge}`,appUrl:`tg://resolve?domain=${b.username}&start=${challenge}`}
+   const query=kind==='group'?`startgroup=${challenge}&admin=manage_chat`:`start=${challenge}`
+   return {phase:row.phase,expiresAt:row.expires_at,authorizationUrl:`https://t.me/${b.username}?${query}`,appUrl:`tg://resolve?domain=${b.username}&${query}`}
   },
   async status(actor){const c=await context(actor);try{return publicStatus(await store.status(c))}catch(e){if(notFound(e))return {phase:'expired'};throw e}},
   async cancel(actor){const c=await context(actor);try{await store.cancel(c)}catch(e){if(!notFound(e))throw e}return {phase:'cancelled'}},
@@ -59,27 +69,49 @@ export function createAuthorAutoPostManagedTelegram({store,connections,vault,req
    return publicStatus(await store.confirm(c,r,chat.title.trim(),cipher))
   },
   async handleVerifiedUpdate(update){
-   const m=update?.message,user=privateUser(m)
+   const m=update?.message,user=human(m)
    if(!user)return {handled:false}
-   const challenge=typeof m.text==='string'?m.text.match(/^\/start ([A-Za-z0-9_-]{43})$/)?.[1]:null
+   const command=typeof m.text==='string'?m.text.match(/^\/start(?:@([A-Za-z0-9_]{5,32}))? ([A-Za-z0-9_-]{43})$/):null
+   const challenge=command?.[2]
    if(challenge){
+    const kind=kindOf(challenge),isGroup=['group','supergroup'].includes(m.chat?.type)
+    if(command[1]&&command[1].toLowerCase()!==(await bot()).username.toLowerCase())return {handled:false}
+    if(isGroup){
+     if(kind!=='group'||!Number.isSafeInteger(m.chat.id)||m.chat.id>=0)return {handled:false}
+     const chatId=String(m.chat.id),hash=digest(challenge)
+     // A group start payload is visible to members. Verify the initiating
+     // Telegram admin and require the authenticated Shadow user to confirm.
+     let chat
+     try{chat=await verified(chatId,user)}catch(e){if(permissionError(e))return {handled:false};throw e}
+     if(!['group','supergroup'].includes(chat.type))return {handled:false}
+     try{
+      const row=await store.bind(hash,user)
+      if(row.request_id%4!==2)return {handled:false}
+      await store.ready(row.request_id+1,user,hash,chatId,chat.title.trim())
+     }catch(e){if(ignored(e))return {handled:false};throw e}
+     return {handled:true}
+    }
+    if(kind==='group'||!privateUser(m))return {handled:false}
     let row
     try{row=await store.bind(digest(challenge),user)}catch(e){if(ignored(e))return {handled:false};throw e}
-    const keyboard=[true,false].map(channel=>[{text:channel?'Choose Channel':'Choose Group',request_chat:{request_id:row.request_id+(channel?0:1),chat_is_channel:channel,user_administrator_rights:rights(channel),bot_administrator_rights:rights(channel),request_title:true}}])
-    await send(user,'Choose a channel or group to connect to Shadow. Then return to Shadow to confirm.',{keyboard,resize_keyboard:true,one_time_keyboard:true})
+    const choices=kind==='channel'?[true]:[true,false]
+    const keyboard=choices.map(channel=>[{text:channel?'Choose Channel':'Choose Group',request_chat:{request_id:row.request_id+(channel?0:1),chat_is_channel:channel,user_administrator_rights:rights(channel),bot_administrator_rights:rights(channel),request_title:true}}])
+    await send(user,kind==='channel'?'Choose your channel and allow Shadow to publish. Then return to Shadow.':'Choose a channel or group to connect to Shadow. Then return to Shadow to confirm.',{keyboard,resize_keyboard:true,one_time_keyboard:true})
     return {handled:true}
    }
+   if(!privateUser(m))return {handled:false}
    const shared=m.chat_shared
    if(!shared||!Number.isInteger(shared.request_id)||shared.request_id<2||!Number.isSafeInteger(shared.chat_id)||shared.chat_id>=0)return {handled:false}
    let row
    try{row=await store.lookup(shared.request_id,user)}catch(e){if(ignored(e))return {handled:false};throw e}
+   if(row.request_id%4===0&&shared.request_id%2!==0)return {handled:false}
    const chatId=String(shared.chat_id)
    if(row.phase==='ready'&&row.chat_id!==chatId)return {handled:false}
    let chat
-   try{chat=await verified(chatId,user)}catch(e){if(['AUTHOR_AUTO_POST_TELEGRAM_PERMISSION_REQUIRED','AUTHOR_AUTO_POST_TELEGRAM_CHAT_INVALID','AUTHOR_AUTO_POST_TELEGRAM_ACCESS_DENIED','AUTHOR_AUTO_POST_TELEGRAM_REJECTED'].includes(e.code)){await send(user,'Shadow could not verify posting permission. Check the chat permissions or start a new connection from Shadow.');return {handled:true}}throw e}
+   try{chat=await verified(chatId,user)}catch(e){if(permissionError(e)){await send(user,'Shadow could not verify posting permission. Check the chat permissions or start a new connection from Shadow.');return {handled:true}}throw e}
    if((shared.request_id%2===0)!==(chat.type==='channel'))return {handled:false}
    try{await store.ready(shared.request_id,user,row.challenge_hash,chatId,chat.title.trim())}catch(e){if(ignored(e))return {handled:false};throw e}
-   await send(user,'Selection verified. Return to Shadow to review and confirm your connection.',{remove_keyboard:true})
+   await send(user,'Selection verified. Return to Shadow to complete your connection.',{remove_keyboard:true})
    return {handled:true}
   }
  }
