@@ -24,6 +24,7 @@ import { assertAuthorCoverUploadAllowed } from '../controllers/authorCoverLibrar
 import { assertAuthorAvatarUploadAllowed } from '../controllers/authorProfilePhotoLibrary.controller.js' 
 import { createPresignedPutUrl } from '../services/storyVideoDirectUpload.service.js'
 import { rateLimit } from 'express-rate-limit'
+import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields } from '../services/adminFeatureDirectUpload.service.js'
 
 const router = express.Router()
 router.use(rateLimit({
@@ -59,6 +60,7 @@ const AUDIO_EXTENSIONS = Object.freeze({
   'audio/webm': 'webm',
 })
 const CATEGORIES = Object.freeze({
+  ...ADMIN_FEATURE_DIRECT_CATEGORIES,
   reader_story_image: { scope: 'user', folder: 'reader-stories/images', maxBytes: 5 * MB },
   author_story_image: { scope: 'author', folder: 'author-stories/images', maxBytes: 5 * MB },
   reader_post_image: { scope: 'user', folder: 'reader-posts/images', maxBytes: 5 * MB },
@@ -479,7 +481,7 @@ async function finalize(req, res, role, publishStory = false) {
         image_url: publicUrl,
         imageUrl: publicUrl,
       }),
-      file_url: publicUrl,
+      ...adminFeatureProofFields({ role, owner, category: claims.category, key: finalKey }),       file_url: publicUrl,
       fileUrl: publicUrl,
       asset,
             ...(['reader_story_image', 'author_story_image'].includes(claims.category) ? {
