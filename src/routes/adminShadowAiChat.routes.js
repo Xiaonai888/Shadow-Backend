@@ -26,7 +26,7 @@ router.delete('/conversations/:id',edge,requireAdminPermission('system_control.m
 router.get('/conversations/:id/messages',edge,requireAdminPermission('system_control.manage'),reads,handle((req,id)=>store.listMessages(id,uuid(req.params.id),pageQuery(req.query,'messages'))))
 router.post('/conversations/:id/messages',edge,requireAdminPermission('system_control.manage'),writes,handle(async(req,id)=>{
   const chatId=uuid(req.params.id),input=sendInput(req.body)
-  const result=await shadowAdminChatSend(id,chatId,input)
+  const result=await shadowAdminChatSend(id,chatId,input,{admin_id:id,role:req.admin.role})
   await observe({audience:'admin',requestId:result.messages[0].id,text:input.text,language:input.settings.language})
   return result
 }))
