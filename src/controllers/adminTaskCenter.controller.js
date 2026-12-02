@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { supabase } from '../config/supabase.js'
-import { uploadImageToR2AsWebP } from '../services/r2Storage.service.js'
+import { verifyAdminFeatureUpload } from '../services/adminFeatureDirectUpload.service.js'
 import { rotateTaskCenterAutoStories } from '../services/taskCenterAuto.service.js'
 import { rotateTaskCenterInternationalAutoStories } from '../services/taskCenterInternationalAuto.service.js'
 import { invalidateActiveSessionMissionsCache } from '../services/taskCenterMissionCache.service.js'
@@ -73,11 +73,6 @@ async function getSettingsRow() {
 
   return created
 }
-
-function isAllowedCover(file) {
-  return ['image/webp', 'image/jpeg', 'image/png'].includes(file?.mimetype)
-}
-
 
 export async function getPublicTaskCenterVersion(req, res) {
   try {
@@ -289,15 +284,10 @@ export async function updateAdminReadingTask(req, res) {
 
 export async function updateAdminTaskCenterCover(req, res) {
   try {
-    if (!req.file) {
-      return res.status(400).json({ ok: false, message: 'Cover image is required' })
+    if (req.file || req.files) {
+      return res.status(415).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Cloudflare direct upload is required.' })
     }
-
-    if (!isAllowedCover(req.file)) {
-      return res.status(400).json({ ok: false, message: 'Only WebP, JPG, or PNG cover images are allowed' })
-    }
-
-    const coverUrl = await uploadImageToR2AsWebP(req.file, 'task-center/covers', { width: 1600, quality: 82 })
+    const { url: coverUrl } = verifyAdminFeatureUpload(req, 'admin_task_center_cover')
     const now = new Date().toISOString()
 
     const { data, error } = await supabase
@@ -322,11 +312,10 @@ export async function updateAdminTaskCenterCover(req, res) {
     })
   } catch (error) {
     console.error('UPDATE ADMIN TASK CENTER COVER ERROR:', error)
-
-    return res.status(500).json({
+    const status = [400, 403, 503].includes(error.statusCode) ? error.statusCode : 500
+    return res.status(status).json({
       ok: false,
-      message: 'Failed to update task center cover',
-      error: error.message,
+      message: status === 500 ? 'Failed to update task center cover' : error.message,
     })
   }
 }
