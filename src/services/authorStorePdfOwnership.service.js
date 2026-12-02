@@ -42,6 +42,30 @@ function pdfPendingDeadline(order) {
   return Math.max(Number.isFinite(expiry) ? expiry : 0, Number.isFinite(minDeadline) ? minDeadline : 0)
 }
 
+function isSharedAbaOrder(order) {
+  return String(
+    order?.request_payload?.payment_method || ''
+  ).toLowerCase() === 'aba_payment_link'
+}
+
+function needsSharedAbaReview(order, now) {
+  if (!isSharedAbaOrder(order)) return false
+
+  const status = String(order?.status || '').toLowerCase()
+  const paymentStatus = String(
+    order?.payment_status || ''
+  ).toLowerCase()
+
+  if (paymentStatus !== 'pending') return false
+
+  if (status === 'expired') return true
+  if (status !== 'waiting_payment') return false
+
+  const deadline = pdfPendingDeadline(order)
+
+  return Number.isFinite(deadline) && deadline <= now
+}
+
 function isUnverifiedExpiredOrder(order, now) {
   if (String(order?.status || '').toLowerCase() !== 'waiting_payment' ||
       String(order?.payment_status || '').toLowerCase() !== 'pending') return false
@@ -143,16 +167,26 @@ export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
       })
     } else {
       const pending = itemOrders.find((order) => {
-        if (ENDED_STATUSES.has(String(order.status || '').toLowerCase())) return false
-        return !isUnverifiedExpiredOrder(order, now)
-      })
-      if (pending) {
-        state.set(id, {
-          ...state.get(id),
-          state: 'checking_payment',
-          ...normalizeOrder(pending),
-        })
-      }
+  if (needsSharedAbaReview(order, now)) return true
+
+  if (
+    ENDED_STATUSES.has(
+      String(order.status || '').toLowerCase()
+    )
+  ) return false
+
+  return !isUnverifiedExpiredOrder(order, now)
+})
+
+if (pending) {
+  state.set(id, {
+    ...state.get(id),
+    state: needsSharedAbaReview(pending, now)
+      ? 'payment_recheck_required'
+      : 'checking_payment',
+    ...normalizeOrder(pending),
+  })
+}
     }
   }
   return [...state.values()]
