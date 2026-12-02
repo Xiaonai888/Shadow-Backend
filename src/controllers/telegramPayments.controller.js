@@ -107,7 +107,10 @@ function parseAbaPaywayMessage(text) {
   if (trxLabel < 0) return null
   const outletWithPeriod = source.slice(outletStart, trxLabel).trim()
   if (!outletWithPeriod.endsWith('.')) return null
-  const outletName = outletWithPeriod.slice(0, -1).trim()
+  const outletName = outletWithPeriod
+  .slice(0, -1)
+  .replace(/\.\s*Remark\s*:[\s\S]*$/i, '')
+  .trim()
   if (!outletName) return null
 
   const idSection = source.slice(trxLabel + 'trx.'.length).trimStart()
