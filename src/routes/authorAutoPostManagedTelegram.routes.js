@@ -22,10 +22,16 @@ const reads = rateLimit({ ...common, limit: 30, keyGenerator })
 const writes = rateLimit({ ...common, limit: 8, keyGenerator })
 const wrap = (method, write = false) => autoPostHandler(async req => {
   const actor = authorAutoPostActor(req)
-  if (write && Object.keys(autoPostBody(req)).length !== 0) throw autoPostError('INVALID_BODY')
+  let kind = 'legacy'
+  if (write) {
+    const body = autoPostBody(req)
+    const keys = Object.keys(body)
+    if (method === 'start' && keys.length === 1 && keys[0] === 'kind' && ['channel','group'].includes(body.kind)) kind = body.kind
+    else if (keys.length !== 0) throw autoPostError('INVALID_BODY')
+  }
   const secret = process.env.SOCIAL_AUTHOR_TELEGRAM_WEBHOOK_SECRET
   if (process.env.AUTHOR_AUTO_POST_MANAGED_TELEGRAM_ENABLED !== 'true' || !validManagedTelegramSecret(secret, secret)) throw autoPostError('TELEGRAM_CONFIG_REQUIRED', 503)
-  return service[method](actor)
+  return method === 'start' ? service.start(actor, kind) : service[method](actor)
 }, { onError })
 router.post('/webhook', createManagedTelegramWebhook({ service: { handleVerifiedUpdate: update => {
   if (process.env.AUTHOR_AUTO_POST_MANAGED_TELEGRAM_ENABLED !== 'true') throw autoPostError('TELEGRAM_CONFIG_REQUIRED', 503)
