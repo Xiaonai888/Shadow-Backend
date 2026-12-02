@@ -3974,8 +3974,43 @@ const deliveryCompany = chosenCompany
       ),
     }
   : null
-    const cartSignature = createAuthorCartSignature(orderItems, deliveryCompany, authorPageId)
-    const activeWindowStart = new Date(Date.now() - 20 * 60 * 1000).toISOString()
+    const cartSignature = createAuthorCartSignature(
+  orderItems,
+  deliveryCompany,
+  authorPageId
+)
+
+if (needsDelivery) {
+  const { data: unresolvedOrder, error: unresolvedError } = await supabase
+    .from('author_store_orders')
+    .select('*')
+    .eq('buyer_id', userId)
+    .eq('cart_signature', cartSignature)
+    .eq('payment_status', 'pending')
+    .in('status', [
+      'waiting_payment',
+      'expired',
+      'under_review',
+      'amount_mismatch',
+    ])
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (unresolvedError) throw unresolvedError
+
+  if (unresolvedOrder) {
+    return res.status(200).json({
+      ok: true,
+      reused: true,
+      order: publicAuthorPaymentOrder(unresolvedOrder),
+    })
+  }
+}
+
+const activeWindowStart = new Date(
+  Date.now() - 20 * 60 * 1000
+).toISOString()
 
     const { data: currentOrder, error: currentOrderError } = await supabase
       .from('author_store_orders')
