@@ -26,7 +26,7 @@ export function createAuthorAutoPostPremiumService({db}={}){
     if(c.entitled&&!data.allowed_platforms.includes(c.platform))throw responseError()
     return {id:c.id,platform:c.platform,display_name:c.display_name,external_id:c.external_id,status:c.status,primary:c.primary,entitled:c.entitled,platform_enabled:c.platform_enabled,paused:c.paused,expires_at:c.expires_at}
    })
-   if(connections.filter(c=>c.entitled&&c.platform==='facebook').length>data.facebook_limit||[...platforms].filter(p=>p!=='facebook').some(p=>connections.filter(c=>c.entitled&&c.platform===p).length>1))throw responseError()
+   if(connections.filter(c=>c.entitled&&c.platform==='facebook').length>data.facebook_limit||[...platforms].filter(p=>p!=='facebook').some(p=>connections.filter(c=>c.entitled&&c.platform===p).length>(p==='telegram'?2:1)))throw responseError()
    return {...data,connections,remaining_days:active?Math.ceil((Date.parse(data.premium_expires_at)-Date.parse(data.server_time))/86400000):0}
   },
   async purchase(userId,{requestId,product,expectedDiamonds,expectedUnits}={}){
