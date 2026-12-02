@@ -5,13 +5,17 @@ const codes=/^[A-Z0-9_]{1,100}$/
 const platforms=new Set(AUTHOR_AUTO_POST_PLATFORMS)
 const states=new Set(['published','failed','cancelled','needs_review'])
 const groupStates=new Set(['published','partial','failed','cancelled','needs_review'])
+// Telegram now has two slots. Keep the old caps for the other platforms.
+const platformCap=p=>p==='facebook'?5:p==='telegram'?2:1
+const maxTargets=9 // Preserve the existing SQL finish contract.
+const withinCaps=rows=>Array.from(platforms).every(p=>rows.filter(x=>x?.platform===p).length<=platformCap(p))
 const invalid=()=>new TypeError('AUTHOR_AUTO_POST_QUEUE_INVALID')
 const responseError=()=>new Error('AUTHOR_AUTO_POST_QUEUE_RESPONSE_INVALID')
 const id=value=>{if(typeof value!=='string'||!uuid.test(value))throw invalid();return value.toLowerCase()}
 const validId=value=>typeof value==='string'&&uuid.test(value)
 
 export function normalizeAuthorAutoPostResultsV2(results){
-  if(!Array.isArray(results)||results.length<1||results.length>9)throw invalid()
+  if(!Array.isArray(results)||results.length<1||results.length>maxTargets||!withinCaps(results))throw invalid()
   const seen=new Set()
   return results.map(row=>{
     if(!row||typeof row!=='object'||!platforms.has(row.platform)||!validId(row.connection_id)||seen.has(row.connection_id.toLowerCase())||!states.has(row.status))throw invalid()
@@ -33,7 +37,7 @@ export function createAuthorAutoPostQueueV2({db}={}){
     async enqueue({authorId,storyId,episodeId,mode,slot}={}){
       if(!['update','promotion'].includes(mode)||typeof slot!=='string'||!Number.isFinite(Date.parse(slot)))throw invalid()
       const data=await call('author_auto_post_enqueue_v2',{p_author:id(authorId),p_story:id(storyId),p_episode:id(episodeId),p_mode:mode,p_slot:new Date(slot).toISOString()})
-      if(!['queued','existing','disabled','ineligible','no_connections','no_credit','invalid'].includes(data.state)||(['queued','existing'].includes(data.state)&&!validId(data.group_id))||(data.state==='queued'&&(!Number.isInteger(data.platform_count)||data.platform_count<1||data.platform_count>5||!Number.isInteger(data.target_count)||data.target_count<data.platform_count||data.target_count>9||!['weekly','purchased'].includes(data.credit_source))))throw responseError()
+      if(!['queued','existing','disabled','ineligible','no_connections','no_credit','invalid'].includes(data.state)||(['queued','existing'].includes(data.state)&&!validId(data.group_id))||(data.state==='queued'&&(!Number.isInteger(data.platform_count)||data.platform_count<1||data.platform_count>5||!Number.isInteger(data.target_count)||data.target_count<data.platform_count||data.target_count>maxTargets||!['weekly','purchased'].includes(data.credit_source))))throw responseError()
       return data
     },
     async claim(){
@@ -41,7 +45,7 @@ export function createAuthorAutoPostQueueV2({db}={}){
       if(['idle','busy'].includes(data.state))return data
       if(data.state==='cancelled'&&validId(data.group_id))return data
       const g=data.group,t=data.targets,c=data.content
-      if(data.state!=='claimed'||!validId(g?.id)||!validId(g?.claim_id)||!validId(g?.author_id)||!validId(g?.story_id)||!validId(g?.episode_id)||g.status!=='publishing'||!Number.isInteger(g.content_percent)||g.content_percent<10||g.content_percent>100||g.content_percent%10!==0||!Array.isArray(t)||t.length<1||t.length>9||new Set(t.map(x=>x?.connection_id?.toLowerCase())).size!==t.length||t.filter(x=>x?.platform==='facebook').length>5||[...platforms].some(p=>p!=='facebook'&&t.filter(x=>x?.platform===p).length>1)||!t.every(x=>platforms.has(x?.platform)&&validId(x.connection_id)&&typeof x.external_id==='string'&&x.external_id.length>0&&typeof x.token_ciphertext==='string'&&x.token_ciphertext.length>0&&typeof x.connection_revision==='string')||c?.story?.id!==g.story_id||c?.episode?.id!==g.episode_id)throw responseError()
+      if(data.state!=='claimed'||!validId(g?.id)||!validId(g?.claim_id)||!validId(g?.author_id)||!validId(g?.story_id)||!validId(g?.episode_id)||g.status!=='publishing'||!Number.isInteger(g.content_percent)||g.content_percent<10||g.content_percent>100||g.content_percent%10!==0||!Array.isArray(t)||t.length<1||t.length>maxTargets||!t.every(x=>platforms.has(x?.platform)&&validId(x.connection_id)&&typeof x.external_id==='string'&&x.external_id.length>0&&typeof x.token_ciphertext==='string'&&x.token_ciphertext.length>0&&typeof x.connection_revision==='string')||new Set(t.map(x=>x.connection_id.toLowerCase())).size!==t.length||!withinCaps(t)||c?.story?.id!==g.story_id||c?.episode?.id!==g.episode_id)throw responseError()
       return data
     },
     async finish(group,results){
