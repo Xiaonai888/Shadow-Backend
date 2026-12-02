@@ -19,7 +19,7 @@ export function createAuthorAutoPostReadService({db}={}){
     if(!c||!platformNames.includes(c.platform)||typeof c.display_name!=='string'||!['disabled','connected','reauth_required'].includes(c.status)||![c.primary,c.entitled,c.platform_enabled,c.paused].every(v=>typeof v==='boolean')||(c.entitled&&!m.allowed_platforms.includes(c.platform)))throw autoPostError('RESPONSE_INVALID',503)
     return {id:autoPostId(c.id,503),platform:c.platform,display_name:c.display_name,external_id:c.external_id,status:c.status,primary:c.primary,entitled:c.entitled,platform_enabled:c.platform_enabled,paused:c.paused,expires_at:c.expires_at}
    })
-   if(connections.filter(c=>c.entitled&&c.platform==='facebook').length>m.facebook_limit||platformNames.filter(p=>p!=='facebook').some(p=>connections.filter(c=>c.entitled&&c.platform===p).length>1))throw autoPostError('RESPONSE_INVALID',503)
+   if(connections.filter(c=>c.entitled&&c.platform==='facebook').length>m.facebook_limit||platformNames.filter(p=>p!=='facebook').some(p=>connections.filter(c=>c.entitled&&c.platform===p).length>(p==='telegram'?2:1)))throw autoPostError('RESPONSE_INVALID',503)
    return {state:'ok',snapshot:s,membership:{state:'ok',author_id:m.author_id,plan:m.plan,premium_expires_at:m.premium_expires_at,server_time:m.server_time,primary_facebook_connection_id:m.primary_facebook_connection_id,facebook_limit:m.facebook_limit,allowed_platforms:m.allowed_platforms,premium_offer:m.premium_offer,credit_offer:m.credit_offer,remaining_days:m.remaining_days,connections},summary}
   },
   stories(userId,page=1){return paged('author_auto_post_stories_v1',{p_user_id:user(userId),p_page:autoPostPage(page)})},
