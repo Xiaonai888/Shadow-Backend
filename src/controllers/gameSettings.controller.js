@@ -3,10 +3,8 @@ import {
   GAME_REGISTRY,
   getGameDefinition,
 } from '../config/gameRegistry.js'
-import {
-  deleteMediaLibraryObject,
-  uploadMediaLibraryObject,
-} from '../services/mediaLibraryR2.service.js'
+import { deleteMediaLibraryObject } from '../services/mediaLibraryR2.service.js'
+import { verifyAdminFeatureUpload } from '../services/adminFeatureDirectUpload.service.js'
 
 const TABLE = 'game_settings'
 
@@ -364,26 +362,46 @@ export async function updateAdminGame(req, res) {
   }
 }
 
+const DIRECT_GAME_PROFILE_CATEGORIES = Object.freeze({
+  spin: 'admin_game_profile_spin',
+  test: 'admin_game_profile_test',
+  'shadow-realms': 'admin_game_profile_shadow_realms',
+})
+
 export async function uploadAdminGameProfile(req, res) {
   const definition = getGameDefinition(req.params.gameKey)
 
-  if (!definition) {
+  if (
+    !definition ||
+    !Object.hasOwn(
+      DIRECT_GAME_PROFILE_CATEGORIES,
+      definition.gameKey
+    )
+  ) {
     return res.status(404).json({
       ok: false,
       message: 'Game not found',
     })
   }
 
-  if (!req.file) {
-    return res.status(400).json({
+  if (
+    req.file ||
+    req.files ||
+    !req.is('application/json')
+  ) {
+    return res.status(415).json({
       ok: false,
-      message: 'Profile image is required',
+      code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
+      message: 'Cloudflare direct upload is required.',
     })
   }
 
-  let uploaded = null
-
   try {
+    const { url, key } = verifyAdminFeatureUpload(
+      req,
+      DIRECT_GAME_PROFILE_CATEGORIES[definition.gameKey]
+    )
+
     const client = getSupabaseClient()
 
     if (!client) {
@@ -398,25 +416,19 @@ export async function uploadAdminGameProfile(req, res) {
       definition.gameKey
     )
 
-    uploaded = await uploadMediaLibraryObject({
-      file: req.file,
-      prefix: `game-profiles/${definition.gameKey}`,
-    })
-
     const saved = await saveRow(
       client,
       definition,
       current,
       {
-        profile_url: uploaded.image_url,
-        profile_storage_key: uploaded.storage_key,
+        profile_url: url,
+        profile_storage_key: key,
       }
     )
 
     if (
       current?.profile_storage_key &&
-      current.profile_storage_key !==
-        uploaded.storage_key
+      current.profile_storage_key !== saved.profile_storage_key
     ) {
       await deleteOwnedProfile(
         definition.gameKey,
@@ -429,18 +441,22 @@ export async function uploadAdminGameProfile(req, res) {
       game: serializeGame(definition, saved),
     })
   } catch (error) {
-    if (uploaded?.storage_key) {
-      await deleteMediaLibraryObject(
-        uploaded.storage_key
-      ).catch(() => {})
-    }
+    // Do not delete the new direct object on
+    // an ambiguous database failure.
+    console.error('SAVE DIRECT GAME PROFILE ERROR:', error)
 
-    console.error('UPLOAD GAME PROFILE ERROR:', error)
+    const status = [400, 403, 415, 503].includes(
+      error.statusCode
+    )
+      ? error.statusCode
+      : 500
 
-    return res.status(error.statusCode || 500).json({
+    return res.status(status).json({
       ok: false,
       message:
-        error.message || 'Failed to upload game profile',
+        status === 500
+          ? 'Failed to save game profile'
+          : error.message,
     })
   }
 }
