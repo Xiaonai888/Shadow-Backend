@@ -6,9 +6,9 @@ import {
 import {
   deleteMediaLibraryObject,
   deleteMediaLibraryObjects,
-  mediaLibraryFolderPrefix,
-  uploadMediaLibraryObject,
 } from '../services/mediaLibraryR2.service.js'
+
+import { verifyAdminFeatureUpload } from '../services/adminFeatureDirectUpload.service.js'
 
 const FOLDER_FIELDS = 'id, name, icon, description, cover_image_url, cover_storage_key, sort_order, is_active, created_at, updated_at'
 const IMAGE_FIELDS = 'id, folder_id, title, alt_text, image_url, storage_key, media_type, tags, sort_order, is_active, created_at, updated_at'
@@ -164,34 +164,87 @@ export async function updateMediaFolder(req, res) {
 }
 
 export async function uploadMediaFolderCover(req, res) {
-  let uploaded = null
+  if (req.file || req.files || !req.is('application/json')) {
+    return res.status(415).json({
+      ok: false,
+      code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
+      message: 'Cloudflare direct upload is required.'
+    })
+  }
 
   try {
-    if (!req.file) return res.status(400).json({ ok: false, message: 'Folder cover is required' })
-
     const existing = await findFolder(req.params.folderId)
-    if (!existing) return res.status(404).json({ ok: false, message: 'Folder not found' })
 
-    uploaded = await uploadMediaLibraryObject({
-      file: req.file,
-      prefix: mediaLibraryFolderPrefix(existing.id),
-    })
+    if (!existing) {
+      return res.status(404).json({
+        ok: false,
+        message: 'Folder not found'
+      })
+    }
 
-    const { data, error } = await supabase
+    const { key, url, issuedAt } = verifyAdminFeatureUpload(
+      req,
+      'admin_media_folder_cover',
+      String(existing.id)
+    )
+
+    if (existing.cover_storage_key === key) {
+      return res.status(200).json({
+        ok: true,
+        folder: existing,
+        cleanup_warning: null
+      })
+    }
+
+    const previousTime = Date.parse(existing.updated_at || '')
+
+    if (Number.isFinite(previousTime) && issuedAt <= previousTime) {
+      return res.status(409).json({
+        ok: false,
+        message: 'Folder has changed. Please upload the cover again.'
+      })
+    }
+
+    const updatedAt = new Date(
+      Math.max(
+        Date.now(),
+        issuedAt + 1,
+        Number.isFinite(previousTime) ? previousTime + 1 : 0
+      )
+    ).toISOString()
+
+    let query = supabase
       .from('media_folders')
       .update({
-        cover_image_url: uploaded.image_url,
-        cover_storage_key: uploaded.storage_key,
-        updated_at: new Date().toISOString(),
+        cover_image_url: url,
+        cover_storage_key: key,
+        updated_at: updatedAt,
       })
       .eq('id', existing.id)
+
+    query = existing.updated_at == null
+      ? query.is('updated_at', null)
+      : query.eq('updated_at', existing.updated_at)
+
+    const { data, error } = await query
       .select(FOLDER_FIELDS)
-      .single()
+      .maybeSingle()
 
     if (error) throw error
 
+    if (!data) {
+      return res.status(409).json({
+        ok: false,
+        message: 'Folder changed during upload. Please retry.'
+      })
+    }
+
     let cleanupWarning = null
-    if (existing.cover_storage_key && existing.cover_storage_key !== uploaded.storage_key) {
+
+    if (
+      existing.cover_storage_key &&
+      existing.cover_storage_key !== key
+    ) {
       try {
         await deleteMediaLibraryObject(existing.cover_storage_key)
       } catch (cleanupError) {
@@ -199,11 +252,24 @@ export async function uploadMediaFolderCover(req, res) {
       }
     }
 
-    return res.status(200).json({ ok: true, folder: data, cleanup_warning: cleanupWarning })
+    return res.status(200).json({
+      ok: true,
+      folder: data,
+      cleanup_warning: cleanupWarning
+    })
   } catch (error) {
-    if (uploaded?.storage_key) await deleteMediaLibraryObject(uploaded.storage_key).catch(() => {})
-    console.error('UPLOAD MEDIA FOLDER COVER ERROR:', error)
-    return res.status(500).json({ ok: false, message: error.message || 'Failed to upload folder cover' })
+    console.error('SAVE DIRECT MEDIA FOLDER COVER ERROR:', error)
+
+    const status = [400, 403, 415, 503].includes(error.statusCode)
+      ? error.statusCode
+      : 500
+
+    return res.status(status).json({
+      ok: false,
+      message: status === 500
+        ? 'Failed to save folder cover'
+        : error.message
+    })
   }
 }
 
