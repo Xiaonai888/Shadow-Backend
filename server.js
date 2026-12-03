@@ -188,6 +188,9 @@ import adminWorkRoutes from './src/routes/adminWork.routes.js'
 import adminSystemControlRoutes from './src/routes/adminSystemControl.routes.js'
 import adminResourceCostRoutes from './src/routes/adminResourceCost.routes.js'
 import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
+import paymentReceiptRoutes from './src/routes/paymentReceipt.routes.js'
+import paymentReceiptCampaignsRoutes from './src/routes/paymentReceiptCampaigns.routes.js'
+import paymentReceiptReviewRoutes from './src/routes/paymentReceiptReview.routes.js'
 import shadowAcademyReaderRoutes from './src/routes/shadowAcademyReader.routes.js'
 import adminShadowAiRoutes from './src/routes/adminShadowAi.routes.js'
 import adminShadowAiChatRoutes from './src/routes/adminShadowAiChat.routes.js'
@@ -526,6 +529,31 @@ app.use(apiRateLimiter)
 app.use(workKillSwitch)
 app.use(workDetector)
 app.use(ipsEnforcement)
+
+const receiptRouteNotFound = (req, res) =>
+  res.status(404).json({
+    ok: false,
+    code: 'RECEIPT_ROUTE_NOT_FOUND',
+  })
+
+app.use(
+  '/api/payment-receipts',
+  paymentReceiptRoutes,
+  receiptRouteNotFound
+)
+
+app.use(
+  '/api/payment-receipt-campaigns',
+  paymentReceiptCampaignsRoutes,
+  receiptRouteNotFound
+)
+
+app.use(
+  '/api/payment-receipt-review',
+  paymentReceiptReviewRoutes,
+  receiptRouteNotFound
+)
+
 app.use(express.json({ limit: '10mb' }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 app.use('/api', globalMediaUploadGuard)
