@@ -228,7 +228,38 @@ router.post(
   requireAdmin,
   uploadAdminAuthorStoreReceipt
 )
-router.get('/admin/withdrawals/:withdrawalId/receipt', requireAdmin, getAdminAuthorStoreReceipt)
+const storeReceiptDirectLimit = createIpLimiter({
+  key: 'store-withdrawal-receipt-direct',
+  windowMs: 60000,
+  max: 10,
+  identity: req => req.admin?.admin_id,
+})
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt/init',
+  requireAdmin,
+  storeReceiptDirectLimit,
+  initAdminAuthorStoreReceipt
+)
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt/finalize',
+  requireAdmin,
+  storeReceiptDirectLimit,
+  finalizeAdminAuthorStoreReceipt
+)
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt',
+  requireAdmin,
+  uploadAdminAuthorStoreReceipt
+)
+
+router.get(
+  '/admin/withdrawals/:withdrawalId/receipt',
+  requireAdmin,
+  getAdminAuthorStoreReceipt
+)
 router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
 
 const authorBookCountryGate = (req, res, next) =>
