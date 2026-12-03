@@ -429,6 +429,7 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'X-Story-Payout-Access',
     'X-Staff-Accounts-Unlock',
     'X-Admin-Name',
     'X-Admin-Actor',
