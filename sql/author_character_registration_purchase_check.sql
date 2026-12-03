@@ -11,7 +11,10 @@ with checks as (
  union all select 'Anonymous RPC denied',coalesce(not has_function_privilege('anon',to_regprocedure('public.author_character_purchase_slots_v1(text,uuid,integer,integer)'),'EXECUTE'),false)
  union all select 'Authenticated direct RPC denied',coalesce(not has_function_privilege('authenticated',to_regprocedure('public.author_character_purchase_slots_v1(text,uuid,integer,integer)'),'EXECUTE'),false)
  union all select 'Service role RPC allowed',coalesce(has_function_privilege('service_role',to_regprocedure('public.author_character_purchase_slots_v1(text,uuid,integer,integer)'),'EXECUTE'),false)
- union all select 'Media v1 register RPC expected by current JS',to_regprocedure('public.author_character_register_media_v1(text,text,text,text,integer)') is not null
- union all select 'Media v1 cleanup RPC expected by current JS',to_regprocedure('public.author_character_retire_media_v1(integer)') is not null
+ union all select 'Media v2 register RPC',to_regprocedure('public.author_character_register_media_v2(text,text,text,text,integer)') is not null
+ union all select 'Media cleanup claim RPC',to_regprocedure('public.author_character_claim_cleanup_v1(integer)') is not null
+ union all select 'Media cleanup finish RPC',to_regprocedure('public.author_character_finish_cleanup_v1(text,text,timestamp with time zone)') is not null
+ union all select 'Media cleanup lease column',exists(select 1 from information_schema.columns where table_schema='public' and table_name='author_character_media' and column_name='cleanup_after' and data_type='timestamp with time zone')
+ union all select 'Media RPC permissions',coalesce((select bool_and(not has_function_privilege('anon',p,'EXECUTE') and not has_function_privilege('authenticated',p,'EXECUTE') and has_function_privilege('service_role',p,'EXECUTE')) from unnest(array[to_regprocedure('public.author_character_register_media_v2(text,text,text,text,integer)'),to_regprocedure('public.author_character_claim_cleanup_v1(integer)'),to_regprocedure('public.author_character_finish_cleanup_v1(text,text,timestamp with time zone)')]) as t(p) having count(p)=3),false)
 )
 select check_name,case when passed then 'PASS' else 'MISS' end as result from checks order by check_name;
