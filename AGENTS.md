@@ -431,3 +431,19 @@ Preserve all existing working features. A successful build alone does not prove 
 The owner should not need to repeatedly instruct AI to inspect Git history, compare old and new code, investigate the original design, or verify the actual root cause.
 
 This rule supplements the existing Mandatory Change Isolation & Regression Gate and Regression and Rollback Protection rules.
+
+
+## Mandatory Environment & Secret Protection (2026-12-03)
+
+This rule applies to all AI-assisted development, maintenance, integrations, testing, and generated deliverables across Shadow repositories.
+
+- NEVER create, generate, modify, request, upload, or recommend committing `.env`, `.env.example`, `render.env.example`, environment templates, or equivalent environment configuration files to GitHub, even if they contain only empty values or placeholders.
+- NEVER include environment configuration files or private credentials in generated ZIP packages, replacement files, documentation, or deployment artifacts.
+- Inspect existing environment variable usage and reuse existing variables whenever possible. Do not introduce unnecessary or duplicate variables.
+- When a new environment variable is strictly necessary, provide its name, purpose, safe default, and the correct hosting dashboard directly to the owner. Never instruct the owner to store it in GitHub.
+- Keep all private credentials exclusively in trusted server environments. Never expose them through frontend code, logs, API responses, debugging output, or Git history.
+- Verify that existing secret-scanning workflows and `.gitignore` protections remain intact.
+- Before delivering any files, inspect the complete deliverable for environment files and accidental credential exposure.
+- If credential exposure is detected, stop immediately and report the security risk without reproducing the secret.
+
+Security takes priority over convenience, documentation, development speed, and automation. Never bypass this rule.
