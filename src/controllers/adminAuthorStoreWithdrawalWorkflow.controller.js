@@ -184,23 +184,4 @@ export async function verifySavedStoreWithdrawalReceipt(id, path, transferRefere
   }
 }
 
-export async function getAdminAuthorStoreReceipt(req, res) {
-  const id = ownerAndId(req, res)
-  if (!id) return
-  res.set('Cache-Control', 'private, no-store')
-  try {
-    const row = await loadWithdrawal(id)
-    if (!row) return res.status(404).json({ ok: false, message: 'Withdrawal not found' })
-    if (!storeReceiptPath(id, row.paid_proof_url)) return res.status(404).json({ ok: false, message: 'No uploaded receipt found' })
-    if (isDirectStoreReceiptPath(id, row.paid_proof_url)) {
-      const receiptUrl = await getSignedStoreReceiptUrl(id, row.paid_proof_url, row.paid_transaction_id)
-      return res.status(200).json({ ok: true, receipt_url: receiptUrl })
-    }
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(row.paid_proof_url, 60)
-    if (error || !data?.signedUrl) throw error || new Error('No signed URL')
-    return res.status(200).json({ ok: true, receipt_url: data.signedUrl })
-  } catch (error) {
-    console.error('AUTHOR STORE RECEIPT LINK ERROR:', error?.code || error?.name || 'UNKNOWN')
-    return res.status(error?.statusCode === 503 ? 503 : 500).json({ ok: false, message: 'Unable to open saved receipt' })
-  }
-}
+
