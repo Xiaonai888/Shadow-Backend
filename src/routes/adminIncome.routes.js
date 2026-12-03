@@ -1,4 +1,5 @@
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { createRateLimit } from '../middleware/rateLimit.middleware.js'
 import { supabase } from '../config/supabase.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
@@ -31,6 +32,23 @@ import { getAdminAuthorPageAuthors, getAdminAuthorPageAuthorTransactions } from 
 import { getAdminAuthorIncomeExportData } from '../controllers/adminAuthorIncomeExport.controller.js'
 import adminFinancialReportsRoutes from './adminFinancialReports.routes.js'
 const router = express.Router()
+
+// Shared IP budget before authentication; do not trust a user/admin identity here.
+const adminIncomePreAuthLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 600,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+})
+
+// Authenticated admin budget for routes without a dedicated receipt limiter.
+const adminIncomePostAuthLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 600,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.admin?.admin_id || req.admin?.id || req.admin?.sub || 'unknown-admin'),
+})
 
 const payoutReceiptInitLimit = createRateLimit({
   key: 'payout-receipt-init',
@@ -300,49 +318,50 @@ function invalidateIncomeSummaryCache(req, res, next) {
 }
 
 router.use('/financial-reports', adminFinancialReportsRoutes)
-router.get('/events', requireAdmin, streamAdminIncomeEvents)
-router.get('/summary', requireAdmin, getCachedAdminIncomeSummary)
-router.get('/episode-sales', requireAdmin, getAdminEpisodeSales)
-router.get('/author-income', requireAdmin, getAdminAuthorIncome)
-router.post('/author-income/reconcile', requireAdmin, invalidateIncomeSummaryCache, reconcileAdminAuthorIncome)
-router.get('/author-income/:authorId/transactions', requireAdmin, getAdminAuthorIncomeTransactions)
-router.get('/author-income/:authorId/export-data', requireAdmin, getAdminAuthorIncomeExportData)
-router.get('/diamond-gifts', requireAdmin, getAdminDiamondGifts)
-router.get('/author-page', requireAdmin, getAdminAuthorPageIncome)
-router.get('/author-page/authors', requireAdmin, getAdminAuthorPageAuthors)
-router.get('/author-page/authors/:authorId/transactions', requireAdmin, getAdminAuthorPageAuthorTransactions)
-router.get('/author-library', requireAdmin, getAdminAuthorLibrary)
-router.post('/author-library/:productId/download', requireAdmin, downloadAdminAuthorLibraryPdf)
-router.post('/author-library/:productId/read', requireAdmin, readAdminAuthorLibraryPdf)
-router.get('/shadow-mall', requireAdmin, getAdminShadowMallIncome)
-router.get('/auto-post', requireAdmin, getAdminAutoPostIncome)
-router.get('/payouts', requireAdmin, getAdminAuthorPayouts)
-router.get('/payouts/queue', requireAdmin, getAdminStoryPayoutQueue)
-router.get('/payouts/excel', requireAdmin, getAdminStoryPayoutExcel)
-router.get('/author-store-withdrawals/excel', requireAdmin, getAdminAuthorStoreWithdrawalExcel)
-router.post('/payouts/generate', requireAdmin, invalidateIncomeSummaryCache, generateAdminAuthorPayouts)
-router.post('/payouts/:id/transfer-record', requireAdmin, invalidateIncomeSummaryCache, recordAdminStoryPayoutTransfer)
-router.post(
-  '/payouts/:id/receipt/init',
+router.get('/events', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, streamAdminIncomeEvents)
+router.get('/summary', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getCachedAdminIncomeSummary)
+router.get('/episode-sales', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminEpisodeSales)
+router.get('/author-income', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorIncome)
+router.post('/author-income/reconcile', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, reconcileAdminAuthorIncome)
+router.get('/author-income/:authorId/transactions', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorIncomeTransactions)
+router.get('/author-income/:authorId/export-data', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorIncomeExportData)
+router.get('/diamond-gifts', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminDiamondGifts)
+router.get('/author-page', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorPageIncome)
+router.get('/author-page/authors', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorPageAuthors)
+router.get('/author-page/authors/:authorId/transactions', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorPageAuthorTransactions)
+router.get('/author-library', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorLibrary)
+router.post('/author-library/:productId/download', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, downloadAdminAuthorLibraryPdf)
+router.post('/author-library/:productId/read', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, readAdminAuthorLibraryPdf)
+router.get('/shadow-mall', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminShadowMallIncome)
+router.get('/auto-post', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAutoPostIncome)
+router.get('/payouts', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorPayouts)
+router.get('/payouts/queue', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminStoryPayoutQueue)
+router.get('/payouts/excel', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminStoryPayoutExcel)
+router.get('/author-store-withdrawals/excel', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorStoreWithdrawalExcel)
+router.post('/payouts/generate', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, generateAdminAuthorPayouts)
+router.post('/payouts/:id/transfer-record', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, recordAdminStoryPayoutTransfer)
+router.post('/payouts/:id/receipt/init',
+  adminIncomePreAuthLimit,
   requireAdmin,
   payoutReceiptInitLimit,
   initAdminStoryPayoutReceipt
 )
 
-router.post(
-  '/payouts/:id/receipt/finalize',
+router.post('/payouts/:id/receipt/finalize',
+  adminIncomePreAuthLimit,
   requireAdmin,
   payoutReceiptFinalizeLimit,
   invalidateIncomeSummaryCache,
   finalizeAdminStoryPayoutReceipt
 )
 
-router.post(
-  '/payouts/:id/receipt',
+router.post('/payouts/:id/receipt',
+  adminIncomePreAuthLimit,
   requireAdmin,
+  adminIncomePostAuthLimit,
   uploadAdminStoryPayoutReceipt
 )
-router.post('/payouts/:id/paid', requireAdmin, invalidateIncomeSummaryCache, markAdminStoryPayoutPaid)
+router.post('/payouts/:id/paid', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, markAdminStoryPayoutPaid)
 
 
 export default router
