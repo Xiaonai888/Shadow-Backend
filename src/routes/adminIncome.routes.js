@@ -1,4 +1,5 @@
 import express from 'express'
+import { createRateLimit } from '../middleware/rateLimit.middleware.js'
 import { supabase } from '../config/supabase.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import { getAdminStoryPayoutExcel } from '../controllers/adminStoryPayoutExcel.controller.js'
@@ -15,6 +16,8 @@ import { getAdminAuthorPageIncome } from '../controllers/adminAuthorPageIncome.c
 import {
   recordAdminStoryPayoutTransfer,
   uploadAdminStoryPayoutReceipt,
+  initAdminStoryPayoutReceipt,
+  finalizeAdminStoryPayoutReceipt,
   markAdminStoryPayoutPaid,
 } from '../controllers/adminStoryPayoutWorkflow.controller.js'
 import {
@@ -28,6 +31,20 @@ import { getAdminAuthorPageAuthors, getAdminAuthorPageAuthorTransactions } from 
 import { getAdminAuthorIncomeExportData } from '../controllers/adminAuthorIncomeExport.controller.js'
 import adminFinancialReportsRoutes from './adminFinancialReports.routes.js'
 const router = express.Router()
+
+const payoutReceiptInitLimit = createRateLimit({
+  key: 'payout-receipt-init',
+  windowMs: 60000,
+  max: 10,
+  identity: req => req.admin?.admin_id,
+})
+
+const payoutReceiptFinalizeLimit = createRateLimit({
+  key: 'payout-receipt-finalize',
+  windowMs: 60000,
+  max: 10,
+  identity: req => req.admin?.admin_id,
+})
 const SUMMARY_CACHE_MS = 30 * 1000
 const SUMMARY_CACHE_MAX_ENTRIES = 32
 const summaryCache = new Map()
@@ -305,7 +322,26 @@ router.get('/payouts/excel', requireAdmin, getAdminStoryPayoutExcel)
 router.get('/author-store-withdrawals/excel', requireAdmin, getAdminAuthorStoreWithdrawalExcel)
 router.post('/payouts/generate', requireAdmin, invalidateIncomeSummaryCache, generateAdminAuthorPayouts)
 router.post('/payouts/:id/transfer-record', requireAdmin, invalidateIncomeSummaryCache, recordAdminStoryPayoutTransfer)
-router.post('/payouts/:id/receipt', requireAdmin, invalidateIncomeSummaryCache, uploadAdminStoryPayoutReceipt)
+router.post(
+  '/payouts/:id/receipt/init',
+  requireAdmin,
+  payoutReceiptInitLimit,
+  initAdminStoryPayoutReceipt
+)
+
+router.post(
+  '/payouts/:id/receipt/finalize',
+  requireAdmin,
+  payoutReceiptFinalizeLimit,
+  invalidateIncomeSummaryCache,
+  finalizeAdminStoryPayoutReceipt
+)
+
+router.post(
+  '/payouts/:id/receipt',
+  requireAdmin,
+  uploadAdminStoryPayoutReceipt
+)
 router.post('/payouts/:id/paid', requireAdmin, invalidateIncomeSummaryCache, markAdminStoryPayoutPaid)
 
 
