@@ -364,29 +364,30 @@ router.post(
   unlockStoryPayoutPageV2
 )
 
-// All Story Payout routes below require page access.
-router.use(
+router.get(
   '/payouts',
   adminIncomePreAuthLimit,
   requireAdmin,
-  requireStoryPayoutPageV2
-)
-
-router.get(
-  '/payouts',
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   getAdminAuthorPayouts
 )
 
 router.get(
   '/payouts/queue',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   getAdminStoryPayoutQueue
 )
 
 router.get(
   '/payouts/excel',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   getAdminStoryPayoutExcel
 )
 
@@ -400,67 +401,96 @@ router.get(
 
 router.post(
   '/payouts/generate',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   invalidateIncomeSummaryCache,
   generateAdminAuthorPayouts
 )
 
 router.post(
   '/payouts/:id/transfer-record-v2',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   invalidateIncomeSummaryCache,
   recordStoryPayoutTransferV2
 )
 
 router.post(
   '/payouts/:id/receipt/init',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   payoutReceiptInitLimit,
+  requireStoryPayoutPageV2,
   initAdminStoryPayoutReceipt
 )
 
 router.post(
   '/payouts/:id/receipt/finalize',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   payoutReceiptFinalizeLimit,
+  requireStoryPayoutPageV2,
   invalidateIncomeSummaryCache,
   finalizeAdminStoryPayoutReceipt
 )
 
 router.post(
   '/payouts/:id/confirm-v2',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   invalidateIncomeSummaryCache,
   confirmStoryPayoutV2
 )
 
 router.get(
   '/payouts/:id/detail-v2',
+  adminIncomePreAuthLimit,
+  requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   getAdminStoryPayoutDetailV2
 )
 
-// Disable legacy payout mutation endpoints.
 function legacyStoryPayoutDisabled(req, res) {
   return res.status(410).json({
     ok: false,
     code: 'LEGACY_PAYOUT_DISABLED',
-    message: 'Use the new Story Payout workflow. Do not transfer money again.',
+    message:
+      'Use the new Story Payout workflow. Do not transfer money again.',
   })
 }
 
 router.post(
   '/payouts/:id/transfer-record',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   legacyStoryPayoutDisabled
 )
 
 router.post(
   '/payouts/:id/receipt',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   legacyStoryPayoutDisabled
 )
 
 router.post(
   '/payouts/:id/paid',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   legacyStoryPayoutDisabled
 )
-
 
 export default router
