@@ -3,15 +3,17 @@ import { verifyAdminPasskeyPin } from '../services/adminPasskeyPin.service.js'
 import {
   initStoreWithdrawalReceiptDirect,
   promoteStoreWithdrawalReceiptDirect,
-  isDirectStoreWithdrawalReceiptPath,
-  verifySavedStoreWithdrawalReceipt,
-  deleteUncommittedStoreWithdrawalReceipt,
-  cleanupStoreWithdrawalReceiptTemp,
-  getStoreWithdrawalReceiptReadUrl,
-} from '../services/adminStoreWithdrawalReceiptDirect.service.js'
+  isDirectStoreReceiptPath,
+  verifySavedStoreReceiptDirect,
+  getSignedStoreReceiptUrl,
+  deleteUncommittedStoreReceipt,
+  cleanupStoreReceiptTemp,
+} from '../services/storeWithdrawalReceiptDirect.service.js'
 
 const BUCKET = 'author-payout-receipts'
+const MAX_BYTES = 2 * 1024 * 1024
 const ID_PATTERN = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
+const FORMATS = new Set(['image/png', 'image/jpeg', 'image/webp'])
 
 function ownerAndId(req, res) {
   if (String(req.admin?.role || '').toLowerCase() !== 'owner') {
@@ -26,37 +28,19 @@ function ownerAndId(req, res) {
   return id
 }
 
-export function storeReceiptPath(id, path) {
+function legacyStoreReceiptPath(id, path) {
   const withdrawalId = String(id || '')
   if (!ID_PATTERN.test(withdrawalId)) return false
-  if (isDirectStoreWithdrawalReceiptPath(withdrawalId, path)) return true
-
   const prefix = `store-withdrawals/${withdrawalId}/`
   const value = String(path || '')
-
   return value.toLowerCase().startsWith(prefix.toLowerCase()) &&
     /^[a-f\d-]{36}\.(png|jpg|webp)$/i.test(value.slice(prefix.length))
 }
 
-export async function verifyStoreSavedReceipt(id, path) {
-  if (!storeReceiptPath(id, path)) return false
-
-  if (isDirectStoreWithdrawalReceiptPath(id, path)) {
-    await verifySavedStoreWithdrawalReceipt(id, path)
-    return true
-  }
-
-  // Old receipts remain read-only in Supabase Storage.
-  const { data: receipt, error } = await supabase.storage
-    .from(BUCKET)
-    .download(path)
-
-  return !error &&
-    !!receipt &&
-    ['image/png', 'image/jpeg', 'image/webp'].includes(receipt.type) &&
-    receipt.size >= 100 &&
-    receipt.size <= 2 * 1024 * 1024
+export function storeReceiptPath(id, path) {
+  return isDirectStoreReceiptPath(id, path) || legacyStoreReceiptPath(id, path)
 }
+
 async function loadWithdrawal(id) {
   const { data, error } = await supabase.from('author_store_withdrawal_requests')
     .select('id,status,deleted_at,amount_usd,payment_method_id,payment_method_snapshot,paid_transaction_id,paid_proof_url,paid_at')
@@ -109,278 +93,114 @@ export async function recordAdminAuthorStoreTransfer(req, res) {
   }
 }
 
-
-
 function receiptContext(req, res) {
   res.set('Cache-Control', 'private, no-store')
-  const withdrawalId = ownerAndId(req, res)
-  if (!withdrawalId) return null
-
-  const adminId = String(req.admin?.admin_id || req.admin?.id || '')
-
-  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(adminId)) {
-    res.status(403).json({
-      ok: false,
-      message: 'Invalid owner session'
-    })
+  const id = ownerAndId(req, res)
+  if (!id) return null
+  if (!req.is('application/json') || req.file || req.files || !req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    res.status(415).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'JSON direct upload required. Do not transfer again.' })
     return null
   }
-
-  return { withdrawalId, adminId }
+  return { withdrawalId: id, adminId: String(req.admin?.admin_id || '') }
 }
 
 async function eligibleReceipt(id, res) {
   const row = await loadWithdrawal(id)
-
-  if (!row) {
-    res.status(404).json({
-      ok: false,
-      message: 'Withdrawal not found'
-    })
-    return null
-  }
-
+  if (!row) { res.status(404).json({ ok: false, message: 'Withdrawal not found' }); return null }
   if (row.status !== 'approved' || !row.paid_transaction_id) {
-    res.status(409).json({
-      ok: false,
-      message: 'Record the completed transfer first. Do not transfer again.'
-    })
+    res.status(409).json({ ok: false, message: 'Record the completed transfer before uploading a receipt. Do not transfer again.' })
     return null
   }
-
   if (row.paid_proof_url && !storeReceiptPath(id, row.paid_proof_url)) {
-    res.status(409).json({
-      ok: false,
-      message: 'A legacy receipt is already on this request; review it before proceeding'
-    })
+    res.status(409).json({ ok: false, message: 'A legacy receipt is already on this request; review it before proceeding' })
     return null
   }
-
   return row
 }
 
 function receiptFailure(res, error) {
-  const status = Number(error?.statusCode)
-
-  if ([400, 403, 404, 409, 413, 415, 503].includes(status)) {
-    return res.status(status).json({
-      ok: false,
-      message: error.message
-    })
-  }
-
-  console.error(
-    'AUTHOR STORE DIRECT RECEIPT ERROR:',
-    error?.name || 'Error',
-    error?.code || ''
-  )
-
-  return res.status(503).json({
-    ok: false,
-    message: 'Unable to save the receipt. Check the request; do not send money again.'
-  })
+  if (error?.statusCode >= 400 && error.statusCode < 500) return res.status(error.statusCode).json({ ok: false, message: error.message })
+  console.error('DIRECT STORE WITHDRAWAL RECEIPT ERROR:', error?.code || error?.name || 'UNKNOWN')
+  return res.status(error?.statusCode === 503 ? 503 : 500).json({ ok: false, message: 'Unable to save the receipt. Check the request; do not send money again.' })
 }
 
 export async function initAdminAuthorStoreReceipt(req, res) {
   const ctx = receiptContext(req, res)
   if (!ctx) return
-
   try {
     const row = await eligibleReceipt(ctx.withdrawalId, res)
     if (!row) return
-
-    if (row.paid_proof_url) {
-      return res.json({
-        ok: true,
-        receipt_path: row.paid_proof_url,
-        already_saved: true
-      })
-    }
-
-    return res.status(201).json({
-      ok: true,
-      ...initStoreWithdrawalReceiptDirect({
-        ...ctx,
-        mimeType: req.body?.mime_type,
-        fileSize: req.body?.file_size,
-        fileName: req.body?.file_name
-      })
-    })
-  } catch (error) {
-    return receiptFailure(res, error)
-  }
+    if (row.paid_proof_url) return res.status(200).json({ ok: true, receipt_path: row.paid_proof_url, already_saved: true })
+    return res.status(201).json({ ok: true, ...initStoreWithdrawalReceiptDirect({ ...ctx, transferReference: row.paid_transaction_id, mimeType: req.body.mime_type, fileSize: req.body.file_size }) })
+  } catch (error) { return receiptFailure(res, error) }
 }
 
 export async function finalizeAdminAuthorStoreReceipt(req, res) {
   const ctx = receiptContext(req, res)
   if (!ctx) return
-
   const id = ctx.withdrawalId
-  const args = {
-    ...ctx,
-    uploadToken: req.body?.upload_token
-  }
-
   try {
     const row = await eligibleReceipt(id, res)
     if (!row) return
-
-    if (row.paid_proof_url) {
-      return res.json({
-        ok: true,
-        receipt_path: row.paid_proof_url,
-        already_saved: true
-      })
-    }
-
-    const {
-      receiptPath: path,
-      fileName
-    } = await promoteStoreWithdrawalReceiptDirect(args)
-
-    let query = supabase
-      .from('author_store_withdrawal_requests')
-      .update({
-        paid_proof_url: path,
-        paid_proof_file_name: fileName,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', id)
-      .eq('status', 'approved')
-      .eq('paid_transaction_id', row.paid_transaction_id)
-      .is('deleted_at', null)
-
-    query = row.paid_proof_url === null
-      ? query.is('paid_proof_url', null)
-      : query.eq('paid_proof_url', '')
-
-    const { data: saved, error } = await query
-      .select('id,paid_proof_url')
-      .maybeSingle()
-
-    // Do not delete a possibly committed receipt
-    // on ambiguous database failure.
-    if (error) throw error
-
+    if (row.paid_proof_url) return res.status(200).json({ ok: true, receipt_path: row.paid_proof_url, already_saved: true })
+    const originalName = String(req.body.original_file_name || '').split(/[\\/]/).at(-1).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 255)
+    if (!originalName) return res.status(400).json({ ok: false, message: 'Receipt filename is required' })
+    const args = { ...ctx, transferReference: row.paid_transaction_id, uploadToken: req.body.upload_token }
+    const path = await promoteStoreWithdrawalReceiptDirect(args)
+    let query = supabase.from('author_store_withdrawal_requests')
+      .update({ paid_proof_url: path, paid_proof_file_name: originalName, updated_at: new Date().toISOString() })
+      .eq('id', id).eq('status', 'approved').eq('paid_transaction_id', row.paid_transaction_id).is('deleted_at', null)
+    query = row.paid_proof_url === null ? query.is('paid_proof_url', null) : query.eq('paid_proof_url', '')
+    const { data: saved, error: saveError } = await query.select('id,paid_proof_url').maybeSingle()
+    // Do not delete the new private object on an ambiguous database failure.
+    if (saveError) throw saveError
     if (!saved) {
       const current = await loadWithdrawal(id)
-
-      if (current && current.paid_proof_url !== path) {
-        await deleteUncommittedStoreWithdrawalReceipt(
-          id,
-          path
-        ).catch(() => {})
+      if (current?.paid_proof_url !== path) await deleteUncommittedStoreReceipt(id, path).catch(() => {})
+      if (storeReceiptPath(id, current?.paid_proof_url) && current.paid_transaction_id === row.paid_transaction_id && ['approved', 'paid'].includes(current.status)) {
+        void cleanupStoreReceiptTemp(args).catch(() => {})
+        return res.status(200).json({ ok: true, receipt_path: current.paid_proof_url, already_saved: true })
       }
-
-      if (storeReceiptPath(id, current?.paid_proof_url)) {
-        void cleanupStoreWithdrawalReceiptTemp(args).catch(() => {})
-
-        return res.json({
-          ok: true,
-          receipt_path: current.paid_proof_url,
-          already_saved: true
-        })
-      }
-
-      return res.status(409).json({
-        ok: false,
-        message: 'Request changed. Verify its latest state; do not transfer money again.'
-      })
+      return res.status(409).json({ ok: false, message: 'Request changed. Verify its latest state; do not transfer money again.' })
     }
-
-    void cleanupStoreWithdrawalReceiptTemp(args).catch(() => {})
-
-    return res.status(201).json({
-      ok: true,
-      receipt_path: saved.paid_proof_url
-    })
-  } catch (error) {
-    return receiptFailure(res, error)
-  }
+    void cleanupStoreReceiptTemp(args).catch(() => {})
+    return res.status(201).json({ ok: true, receipt_path: saved.paid_proof_url })
+  } catch (error) { return receiptFailure(res, error) }
 }
 
 export function uploadAdminAuthorStoreReceipt(req, res) {
   if (!ownerAndId(req, res)) return
-
-  return res.status(410).json({
-    ok: false,
-    code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
-    message: 'Refresh the application to upload receipts directly to Cloudflare.'
-  })
+  res.set('Cache-Control', 'private, no-store')
+  return res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Refresh the Admin Dashboard to upload directly to Cloudflare. Do not transfer again.' })
 }
 
-export async function getAdminAuthorStoreReceipt(req, res) {
-  const id = ownerAndId(req, res)
-  if (!id) return
-
-  res.set('Cache-Control', 'private, no-store')
-
-  try {
-    const row = await loadWithdrawal(id)
-
-    if (!row) {
-      return res.status(404).json({
-        ok: false,
-        message: 'Withdrawal not found'
-      })
-    }
-
-    if (!storeReceiptPath(id, row.paid_proof_url)) {
-      return res.status(404).json({
-        ok: false,
-        message: 'No uploaded receipt found'
-      })
-    }
-
-    if (isDirectStoreWithdrawalReceiptPath(id, row.paid_proof_url)) {
-      return res.json({
-        ok: true,
-        receipt_url: await getStoreWithdrawalReceiptReadUrl(
-          id,
-          row.paid_proof_url
-        )
-      })
-    }
-
-    const { data, error } = await supabase.storage
-      .from(BUCKET)
-      .createSignedUrl(row.paid_proof_url, 60)
-
-    if (error || !data?.signedUrl) {
-      throw error || new Error('No signed URL')
-    }
-
-    return res.json({
-      ok: true,
-      receipt_url: data.signedUrl
-    })
-  } catch (error) {
-    console.error(
-      'AUTHOR STORE RECEIPT LINK ERROR:',
-      error?.name || 'Error'
-    )
-
-    return res.status(503).json({
-      ok: false,
-      message: 'Unable to open saved receipt'
-    })
+// Confirm Paid must verify the same recorded receipt, including older Supabase objects.
+export async function verifySavedStoreWithdrawalReceipt(id, path, transferReference) {
+  if (isDirectStoreReceiptPath(id, path)) return verifySavedStoreReceiptDirect(id, path, transferReference)
+  if (!legacyStoreReceiptPath(id, path)) throw Object.assign(new Error('Invalid receipt path'), { statusCode: 400 })
+  const { data: receipt, error } = await supabase.storage.from(BUCKET).download(path)
+  if (error || !receipt || !FORMATS.has(receipt.type) || receipt.size < 100 || receipt.size > MAX_BYTES) {
+    throw Object.assign(new Error('The saved bank receipt could not be verified'), { statusCode: 400 })
   }
 }
 
-
 export async function getAdminAuthorStoreReceipt(req, res) {
   const id = ownerAndId(req, res)
   if (!id) return
+  res.set('Cache-Control', 'private, no-store')
   try {
     const row = await loadWithdrawal(id)
     if (!row) return res.status(404).json({ ok: false, message: 'Withdrawal not found' })
     if (!storeReceiptPath(id, row.paid_proof_url)) return res.status(404).json({ ok: false, message: 'No uploaded receipt found' })
+    if (isDirectStoreReceiptPath(id, row.paid_proof_url)) {
+      const receiptUrl = await getSignedStoreReceiptUrl(id, row.paid_proof_url, row.paid_transaction_id)
+      return res.status(200).json({ ok: true, receipt_url: receiptUrl })
+    }
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(row.paid_proof_url, 60)
     if (error || !data?.signedUrl) throw error || new Error('No signed URL')
-    res.set('Cache-Control', 'private, no-store')
     return res.status(200).json({ ok: true, receipt_url: data.signedUrl })
   } catch (error) {
-    console.error('AUTHOR STORE RECEIPT LINK ERROR:', error)
-    return res.status(500).json({ ok: false, message: 'Unable to open saved receipt' })
+    console.error('AUTHOR STORE RECEIPT LINK ERROR:', error?.code || error?.name || 'UNKNOWN')
+    return res.status(error?.statusCode === 503 ? 503 : 500).json({ ok: false, message: 'Unable to open saved receipt' })
   }
 }
