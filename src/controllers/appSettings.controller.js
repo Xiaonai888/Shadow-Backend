@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import jwt from 'jsonwebtoken'
+import { verifyAdminFeatureUpload } from '../services/adminFeatureDirectUpload.service.js'
 import { getSupabaseClient } from '../config/supabase.js'
 import { APP_REGISTRY, getAppDefinition } from '../config/appRegistry.js'
 import {
@@ -362,6 +363,7 @@ export async function updateAdminApp(req, res) {
 }
 
 const DIRECT_APP_PROFILE_CATEGORIES = Object.freeze({
+  'shadow-studio': 'admin_app_profile_shadow_studio',
   'shadow-docs': 'admin_app_profile_shadow_docs',
   'shadow-fx': 'admin_app_profile_shadow_fx',
   'enhance-local': 'admin_app_profile_enhance_local',
@@ -425,7 +427,7 @@ export async function uploadAdminAppProfile(req, res) {
       definition.appKey
     )
 
-    if (directProfile && req.file) {
+    if (directProfile && (req.file || req.files || !req.is('application/json'))) {
       throw createHttpError('Cloudflare direct upload is required', 415)
     }
 
@@ -528,7 +530,94 @@ export async function removeAdminAppProfile(req, res) {
   }
 }
 
+const STUDIO_BRUSH_SELECT = 'id,app_key,name,source_type,file_url,thumbnail_url,original_file_name,mime_type,active,sort_order,version,settings,created_at,updated_at'
+const STUDIO_BRUSH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const STUDIO_BRUSH_MIME = Object.freeze({ jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', abr: 'application/octet-stream' })
+
+function readStudioProof(req, field, category, id) {
+  const proof = verifyAdminFeatureUpload({ admin: req.admin, body: { feature_proof: req.body?.[field] } }, category, id)
+  const extension = proof.key.split('.').at(-1).toLowerCase()
+  return { ...proof, mime: STUDIO_BRUSH_MIME[extension] }
+}
+
+async function saveStudioDirectBrush(req, res, mode) {
+  try {
+    if (!req.is('application/json') || req.file || req.files) {
+      throw createHttpError('Cloudflare direct upload is required.', 415)
+    }
+    const client = requireClient()
+    const body = req.body || {}
+    const id = String(mode === 'create' ? body.brush_id || '' : req.params.brushId || '')
+    if (!STUDIO_BRUSH_ID.test(id)) throw createHttpError('Valid brush id is required', 400)
+    const current = await readBrush(client, 'shadow-studio', id)
+    if (mode !== 'create' && !current) throw createHttpError('Brush not found', 404)
+
+    let file = null, thumb = null, sourceType = '', originalName = ''
+    if (mode !== 'thumbnail') {
+      sourceType = brushSourceType(body.sourceType)
+      file = readStudioProof(req, 'brush_proof', sourceType === 'abr' ? 'admin_studio_brush_abr' : 'admin_studio_brush_image', id)
+      originalName = String(body.original_file_name || '').split(/[\\/]/).at(-1).trim().slice(0, 255)
+      if (!originalName || (sourceType === 'abr' && !/\.abr$/i.test(originalName))) {
+        throw createHttpError('Valid original brush filename is required', 400)
+      }
+    }
+    if (mode === 'thumbnail' || (mode === 'create' && body.thumbnail_proof != null)) {
+      thumb = readStudioProof(req, 'thumbnail_proof', 'admin_studio_brush_thumbnail', id)
+    }
+    if (mode === 'create' && current) {
+      if (current.file_url === file.url && (current.thumbnail_url || null) === (thumb?.url || null)) {
+        return res.json({ ok: true, brush: serializeBrush(current) })
+      }
+      throw createHttpError('Brush id already exists', 409)
+    }
+    if (mode === 'file' && current.file_url === file.url || mode === 'thumbnail' && current.thumbnail_url === thumb.url) {
+      return res.json({ ok: true, brush: serializeBrush(current) })
+    }
+    const issued = [file?.issuedAt, thumb?.issuedAt].filter(Number.isSafeInteger)
+    if (!issued.length) throw createHttpError('Valid upload proof is required', 400)
+    const previousTime = Date.parse(current?.updated_at || '')
+    if (current && Number.isFinite(previousTime) && issued.some(time => time <= previousTime)) {
+      throw createHttpError('Brush changed. Please upload again.', 409)
+    }
+    const now = new Date(Math.max(Date.now(), ...issued.map(time => time + 1), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString()
+    let data, error
+    if (mode === 'create') {
+      const name = String(body.name || '').trim()
+      if (!name || name.length > 100) throw createHttpError('Brush name must be between 1 and 100 characters', 400)
+      ;({ data, error } = await client.from(BRUSH_TABLE).insert({
+        id, app_key: 'shadow-studio', name, source_type: sourceType, file_url: file.url,
+        thumbnail_url: thumb?.url || null, original_file_name: originalName, mime_type: file.mime,
+        active: parseBoolean(body.active, true), sort_order: clampInteger(body.sortOrder, -100000, 100000, 0),
+        version: 1, settings: settingsFromBody(body), created_at: now, updated_at: now,
+      }).select(STUDIO_BRUSH_SELECT).single())
+    } else {
+      const patch = mode === 'file'
+        ? { source_type: sourceType, file_url: file.url, original_file_name: originalName, mime_type: file.mime, version: Number(current.version || 1) + 1, updated_at: now }
+        : { thumbnail_url: thumb.url, updated_at: now }
+      let query = client.from(BRUSH_TABLE).update(patch).eq('app_key', 'shadow-studio').eq('id', id)
+      query = current.updated_at == null ? query.is('updated_at', null) : query.eq('updated_at', current.updated_at)
+      ;({ data, error } = await query.select(STUDIO_BRUSH_SELECT).maybeSingle())
+    }
+    if (error) throw error
+    if (!data) throw createHttpError('Brush changed during save. Please retry.', 409)
+    // Never remove a newly finalized object on ambiguous DB failures.
+    // Old file cleanup happens only after a confirmed database replacement.
+    if (mode === 'file' && current.file_url && current.file_url !== file.url) {
+      await deleteR2ObjectByUrl(current.file_url).catch(() => {})
+    }
+    if (mode === 'thumbnail' && current.thumbnail_url && current.thumbnail_url !== thumb.url) {
+      await deleteR2ObjectByUrl(current.thumbnail_url).catch(() => {})
+    }
+    return res.status(mode === 'create' ? 201 : 200).json({ ok: true, brush: serializeBrush(data) })
+  } catch (error) {
+    console.error('SAVE DIRECT STUDIO BRUSH ERROR:', error)
+    const status = [400, 403, 404, 409, 415, 503].includes(error.statusCode) ? error.statusCode : 500
+    return res.status(status).json({ ok: false, message: status === 500 ? 'Failed to save brush' : error.message })
+  }
+}
+
 export async function createAdminBrush(req, res) {
+  if (String(req.params.appKey || '').trim() === 'shadow-studio') return saveStudioDirectBrush(req, res, 'create')
   let fileUrl = ''
   let thumbnailUrl = ''
 
@@ -724,6 +813,7 @@ export async function updateAdminBrush(req, res) {
 }
 
 export async function replaceAdminBrushFile(req, res) {
+  if (String(req.params.appKey || '').trim() === 'shadow-studio') return saveStudioDirectBrush(req, res, 'file')
   let uploadedUrl = ''
 
   try {
@@ -797,6 +887,7 @@ export async function replaceAdminBrushFile(req, res) {
 }
 
 export async function replaceAdminBrushThumbnail(req, res) {
+  if (String(req.params.appKey || '').trim() === 'shadow-studio') return saveStudioDirectBrush(req, res, 'thumbnail')
   let uploadedUrl = ''
 
   try {
