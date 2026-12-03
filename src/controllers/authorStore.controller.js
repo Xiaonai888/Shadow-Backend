@@ -4,7 +4,7 @@ import { supabase } from '../config/supabase.js'
 import {
   verifyStoreOwnerPin,
   storeReceiptPath,
-  verifyStoreSavedReceipt,
+  verifySavedStoreWithdrawalReceipt,
 } from './adminAuthorStoreWithdrawalWorkflow.controller.js'
 import {
   createAuthorStorePaidNotificationsSafely,
@@ -1747,15 +1747,18 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
       if (!storeReceiptPath(withdrawalId, currentWithdrawal.paid_proof_url) || paidProofUrl !== currentWithdrawal.paid_proof_url) {
         return res.status(409).json({ ok: false, message: 'Upload and save the actual receipt image for this request before confirming Paid' })
       }
-      const receiptVerified = await verifyStoreSavedReceipt(
-        withdrawalId,
-        currentWithdrawal.paid_proof_url
-      ).catch(() => false)
-
-      if (!receiptVerified) {
-        return res.status(409).json({
+      try {
+        await verifySavedStoreWithdrawalReceipt(
+          withdrawalId,
+          currentWithdrawal.paid_proof_url,
+          currentWithdrawal.paid_transaction_id
+        )
+      } catch (error) {
+        return res.status(
+          error?.statusCode === 503 ? 503 : 409
+        ).json({
           ok: false,
-          message: 'The saved bank receipt could not be verified. Recheck before confirming Paid.'
+          message: 'The saved bank receipt could not be verified. Recheck before confirming Paid. Do not transfer money again.'
         })
       }
 
