@@ -1758,7 +1758,6 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
           message: 'The saved bank receipt could not be verified. Recheck before confirming Paid.'
         })
       }
-      }
       if (!await verifyStoreOwnerPin(req, res, withdrawalId)) return
     }
 
