@@ -24,7 +24,8 @@ import { assertAuthorCoverUploadAllowed } from '../controllers/authorCoverLibrar
 import { assertAuthorAvatarUploadAllowed } from '../controllers/authorProfilePhotoLibrary.controller.js' 
 import { createPresignedPutUrl } from '../services/storyVideoDirectUpload.service.js'
 import { rateLimit } from 'express-rate-limit'
-import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields } from '../services/adminFeatureDirectUpload.service.js'
+import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields, isAdminFeatureTarget } from '../services/adminFeatureDirectUpload.service.js'
+import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput, buildCharacterMediaUrl } from '../services/authorCharacterMediaPolicy.service.js'
 import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
 
@@ -309,7 +310,11 @@ function verifyToken(token, owner, role) {
   if (claims?.v !== 1 || claims?.owner !== owner || claims?.role !== role) {
     throw fail(403, 'DIRECT_UPLOAD_OWNER_MISMATCH', 'Upload does not belong to this account')
   }
-  const { category, policy } = categoryFor(role, claims.category)
+    const { category, policy } = categoryFor(role, claims.category)
+
+  if (policy.folderScoped && !isAdminFeatureTarget(claims.feature_target)) {
+    throw fail(400, 'DIRECT_UPLOAD_TARGET_INVALID', 'Invalid folder upload session')
+  }
     if (policy.characterMedia) assertCharacterMediaInput(category, claims.mime, claims.size)
   const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[claims.mime]
   if (!extension || !Number.isSafeInteger(claims.size) || claims.size < 16 || claims.size > policy.maxBytes) {
@@ -346,6 +351,12 @@ async function initiate(req, res, role) {
   const owner = actor(req, role)
   const input = normalizeInput(req, role)
   const { category, policy, mimeType, extension, fileSize } = input
+
+  const featureTarget = policy.folderScoped ? req.body?.feature_target : ''
+
+  if (policy.folderScoped && !isAdminFeatureTarget(featureTarget)) {
+    throw fail(400, 'DIRECT_UPLOAD_TARGET_INVALID', 'Valid folder id is required')
+  }
   let authorPage = null
   if (policy.scope === 'author') {
     authorPage = await authorPageFor(owner)
@@ -367,6 +378,7 @@ async function initiate(req, res, role) {
     size: fileSize,
     key,
     author_page_id: authorPage?.id || null,
+    ...(policy.folderScoped ? { feature_target: featureTarget } : {}),
     ...(policy.audio ? { story_id: input.storyId, duration: input.duration } : {}),
   }, process.env.JWT_SECRET, {
     expiresIn: FINALIZE_SECONDS,
@@ -422,7 +434,7 @@ async function finalize(req, res, role, publishStory = false) {
           claims.key,
           claims.mime,
           claims.size,
-          (publishStory || claims.policy.characterMedia) ? head.ETag : null
+          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped) ? head.ETag : null
         )
       }
     } catch (error) {
@@ -447,13 +459,15 @@ async function finalize(req, res, role, publishStory = false) {
         })
       : null
     const storageOwner = claims.category === 'author_payment_qr' ? owner : authorPage?.id || owner
-    finalKey = `${claims.policy.folder}/${storageOwner}/${Date.now()}-${randomUUID()}.${claims.extension}`
+    const featureFolder = claims.policy.folderScoped ? `${claims.feature_target}/` : ''
+
+    finalKey = `${claims.policy.folder}/${storageOwner}/${featureFolder}${Date.now()}-${randomUUID()}.${claims.extension}`
     const source = `${encodeURIComponent(c.bucket)}/${claims.key.split('/').map(encodeURIComponent).join('/')}`
     await r2().send(new CopyObjectCommand({
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
-      ...((claims.policy.audio || publishStory || claims.policy.characterMedia) ? { CopySourceIfMatch: head.ETag } : {}),
+      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped) ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
       CacheControl: ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
@@ -515,7 +529,13 @@ async function finalize(req, res, role, publishStory = false) {
         image_url: publicUrl,
         imageUrl: publicUrl,
       }),
-      ...adminFeatureProofFields({ role, owner, category: claims.category, key: finalKey }), 
+            ...adminFeatureProofFields({
+        role,
+        owner,
+        category: claims.category,
+        key: finalKey,
+        target: claims.feature_target
+      }), 
       file_url: publicUrl,
       fileUrl: publicUrl,
       ...(role === 'admin' && claims.category.startsWith('admin_app_profile_') ? {
@@ -576,9 +596,47 @@ router.post(
   mediaDirectRateLimit,
   safeHandler((req, res, role) => finalize(req, res, role, true), 'user')
 )
-router.post('/admin/init', requireAdmin, mediaDirectRateLimit, safeHandler(initiate, 'admin'))
-router.post('/admin/finalize', requireAdmin, mediaDirectRateLimit, safeHandler(finalize, 'admin'))
+const requireMediaFolderManage = requireAdminPermission('media_library.manage')
 
+function guardFolderCoverInit(req, res, next) {
+  if (String(req.body?.category || '').trim() === 'admin_media_folder_cover') {
+    return requireMediaFolderManage(req, res, next)
+  }
+
+  return next()
+}
+
+function guardFolderCoverFinalize(req, res, next) {
+  let category = ''
+
+  try {
+    category = jwt.decode(
+      String(req.body?.upload_token || '')
+    )?.category || ''
+  } catch {}
+
+  if (category === 'admin_media_folder_cover') {
+    return requireMediaFolderManage(req, res, next)
+  }
+
+  return next()
+}
+
+router.post(
+  '/admin/init',
+  requireAdmin,
+  mediaDirectRateLimit,
+  guardFolderCoverInit,
+  safeHandler(initiate, 'admin')
+)
+
+router.post(
+  '/admin/finalize',
+  requireAdmin,
+  mediaDirectRateLimit,
+  guardFolderCoverFinalize,
+  safeHandler(finalize, 'admin')
+)
 
 export default router
 
