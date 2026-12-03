@@ -66,7 +66,7 @@ test('Google API error releases body and falls back to oEmbed for feed', async t
   let canceled = 0, calls = 0
   t.mock.method(globalThis, 'fetch', async url => {
     calls++
-    const google = url.includes('googleapis.com')
+    const google = new URL(url).origin === 'https://www.googleapis.com'
     return {ok: !google, status: google ? 429 : 200, body: {async cancel(){canceled++}}}
   })
   assert.equal(await isLiveYoutubeReel(row(500).video_url),true)
