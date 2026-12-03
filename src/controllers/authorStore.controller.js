@@ -1747,7 +1747,7 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
       if (!storeReceiptPath(withdrawalId, currentWithdrawal.paid_proof_url) || paidProofUrl !== currentWithdrawal.paid_proof_url) {
         return res.status(409).json({ ok: false, message: 'Upload and save the actual receipt image for this request before confirming Paid' })
       }
-           const receiptVerified = await verifyStoreSavedReceipt(
+      const receiptVerified = await verifyStoreSavedReceipt(
         withdrawalId,
         currentWithdrawal.paid_proof_url
       ).catch(() => false)
@@ -1758,6 +1758,7 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
           message: 'The saved bank receipt could not be verified. Recheck before confirming Paid.'
         })
       }
+
       if (!await verifyStoreOwnerPin(req, res, withdrawalId)) return
     }
 
