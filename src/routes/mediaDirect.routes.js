@@ -68,6 +68,7 @@ const CATEGORIES = Object.freeze({
   author_story_image: { scope: 'author', folder: 'author-stories/images', maxBytes: 5 * MB },
   reader_post_image: { scope: 'user', folder: 'reader-posts/images', maxBytes: 5 * MB },
   reader_avatar: { scope: 'user', folder: 'reader-profiles/avatars', maxBytes: 2 * MB },
+  fast_thumbnail: { scope: 'user', folder: 'fast/thumbnails', maxBytes: 300 * 1024 },
   story_cover: { scope: 'author', folder: 'story-covers', maxBytes: 5 * MB },
   story_landscape_thumbnail: { scope: 'author', folder: 'story-landscape-thumbnails', maxBytes: 5 * MB },
   story_slide: { scope: 'author', folder: 'story-slides', maxBytes: 5 * MB },
@@ -160,6 +161,14 @@ function normalizeInput(req, role) {
   const mimeType = String(req.body?.mime_type || '').trim().toLowerCase()
   const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[mimeType]
   const fileSize = Number(req.body?.file_size)
+
+  if (category === 'fast_thumbnail' && mimeType !== 'image/webp') {
+    throw fail(
+      415,
+      'DIRECT_UPLOAD_TYPE_INVALID',
+      'Fast thumbnail must be WebP'
+    )
+  }
   if (policy.characterMedia) assertCharacterMediaInput(category, mimeType, fileSize)
   if (!extension) throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', policy.audio ? 'Choose MP3, M4A, AAC, WAV, or WebM audio' : 'Only JPEG, PNG, or WebP images are allowed')
   if (category === 'author_store_delivery_logo' && !['image/jpeg', 'image/webp'].includes(mimeType)) {
