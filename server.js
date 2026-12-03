@@ -51,6 +51,8 @@ import adminReaderMailsRoutes from './src/routes/adminReaderMails.routes.js'
 import authorMediaRoutes from './src/routes/authorMedia.routes.js'
 import authorStoreRoutes from './src/routes/authorStore.routes.js'
 import authorPreOrderRoutes from './src/routes/authorPreOrder.routes.js'
+import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
+import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
 import authorPreOrderReportsRoutes from './src/routes/authorPreOrderReports.routes.js'
 import adminIncomeRoutes from './src/routes/adminIncome.routes.js'
 import adminBalanceRoutes from './src/routes/adminBalance.routes.js'
@@ -1020,6 +1022,7 @@ app.use('/api/books', publicReadSpamGuard, booksRoutes)
 app.use('/api/users', accountAccessSpamGuard, usersRoutes)
 app.use('/api/authors/media', mediaUploadRouteSpamGuard, authorMediaRoutes)
 app.use('/api/authors', authorRouteSpamGuard, authorsRoutes)
+app.use('/api/author-characters', authorCharacterRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
 app.use('/api/stories', storyManagementSpamGuard, storiesRoutes)
 app.use('/api/story-media', mediaUploadRouteSpamGuard, storyMediaRoutes)
@@ -1254,6 +1257,7 @@ app.listen(PORT, () => {
   if (process.env.BOOST_ANALYTICS_RETENTION_ENABLED === 'true') startBoostAnalyticsRetention()
   console.log(`Shadow Backend running on port ${PORT}`)
   startAuthorStoriesCleanup()
+  startAuthorCharacterMediaCleanup()
   startReaderStoriesCleanup()
   startAuthorCommentCleanup()
   startAuthorPostCleanup()
