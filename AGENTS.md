@@ -388,4 +388,46 @@ Do not claim a Missing rate limiting alert is fixed just because a limiter varia
 - Verify affected routes, controllers, services, and database operations before marking changes complete.
 - Never deploy unverified changes directly to production.
 
+### Mandatory Root Cause Investigation (RCA)
 
+This rule applies to every bug report, unexpected behavior, regression, performance issue, and failed workflow.
+
+AI must proactively investigate the root cause without waiting for the owner to request historical analysis.
+
+Before proposing or implementing a fix:
+
+1. Understand the original feature, expected behavior, actual behavior, and business requirements.
+2. Trace the complete affected execution flow, including relevant UI, event handlers, state, navigation, API, backend, database, cache, and storage.
+3. Inspect the latest source code and all directly related files and consumers.
+4. For existing functionality that previously worked, inspect Git history, commit diffs, and the last known-good implementation.
+5. Inspect recent changes to shared components, dependencies, package.json, lockfiles, configuration, infrastructure, and deployment behavior when relevant.
+6. Identify the exact failure mechanism and the earliest responsible change when evidence permits. Do not assume the most recently edited file caused the bug.
+7. Distinguish confirmed findings, probable causes, and unverified hypotheses.
+8. Compare restoring the old implementation, repairing the current implementation, and introducing a safer modern implementation.
+9. Select the smallest reliable solution that preserves the original user experience, business logic, security, and data integrity.
+10. Do not introduce speculative fixes, temporary workarounds, unnecessary dependencies, or unrelated refactoring.
+11. Assess risks such as stale state, race conditions, duplicate requests, data loss, and accidental overwriting of existing records.
+12. Verify the complete diff and test the affected workflow repeatedly, including relevant edge cases and related existing functionality.
+
+Mandatory investigation report:
+
+- Expected behavior
+- Actual behavior
+- Confirmed or suspected root cause
+- Responsible file, function, and relevant lines
+- Relevant commit SHA and date, when available
+- Evidence from old and current implementations
+- Recommended solution and why it is preferable
+- Affected files and regression risks
+- Actual verification and test results
+- Remaining uncertainty and rollback point
+
+Never invent a root cause, commit, date, or test result.
+
+If historical evidence or runtime testing is unavailable, explicitly report the limitation.
+
+Preserve all existing working features. A successful build alone does not prove that a bug is fixed.
+
+The owner should not need to repeatedly instruct AI to inspect Git history, compare old and new code, investigate the original design, or verify the actual root cause.
+
+This rule supplements the existing Mandatory Change Isolation & Regression Gate and Regression and Rollback Protection rules.
