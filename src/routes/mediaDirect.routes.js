@@ -91,6 +91,10 @@ const CATEGORIES = Object.freeze({
   admin_advertisement: { scope: 'admin', folder: 'advertisements', maxBytes: 5 * MB },
   admin_shadow_mall: { scope: 'admin', folder: 'shadow-mall/media', maxBytes: 5 * MB },
   admin_music_image: { scope: 'admin', folder: 'music/images', maxBytes: 5 * MB },
+  admin_app_profile_shadow_docs: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-docs/direct', maxBytes: 4 * MB },
+  admin_app_profile_shadow_fx: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-fx/direct', maxBytes: 4 * MB },
+  admin_app_profile_enhance_local: { scope: 'admin', folder: 'shadow-studio/app-profile/enhance-local/direct', maxBytes: 4 * MB },
+  admin_app_profile_pic_to_art: { scope: 'admin', folder: 'shadow-studio/app-profile/pic-to-art/direct', maxBytes: 4 * MB },
   admin_chat_gallery: { scope: 'admin', folder: 'chat-story/gallery', maxBytes: 5 * MB },
 })
 
@@ -511,8 +515,22 @@ async function finalize(req, res, role, publishStory = false) {
         image_url: publicUrl,
         imageUrl: publicUrl,
       }),
-      ...adminFeatureProofFields({ role, owner, category: claims.category, key: finalKey }),       file_url: publicUrl,
+      ...adminFeatureProofFields({ role, owner, category: claims.category, key: finalKey }), 
+      file_url: publicUrl,
       fileUrl: publicUrl,
+      ...(role === 'admin' && claims.category.startsWith('admin_app_profile_') ? {
+        profile_proof: jwt.sign({
+          purpose: 'admin-app-profile',
+          owner,
+          category: claims.category,
+          key: finalKey,
+        }, process.env.JWT_SECRET, {
+          audience: 'shadow-admin-app-profile',
+          issuer: 'shadow-backend',
+          expiresIn: '15m',
+          algorithm: 'HS256',
+        }),
+      } : {}),
       asset,
             ...(['reader_story_image', 'author_story_image'].includes(claims.category) ? {
         story_image_proof: jwt.sign({
