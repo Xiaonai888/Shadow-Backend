@@ -37,11 +37,11 @@ async function listWithWallet(req) {
   return { ...result, quota }
 }
 
-router.use(noStore, preAuthIpLimiter, requireUser, userLimiter)
-router.get('/me', handle(listWithWallet))
-router.post('/me/slots/purchase', writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
-router.post('/me', writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
-router.put('/me/:id', writeLimiter, handle(req => updateCharacter(req.user?.user_id, req.params.id, req.body)))
-router.delete('/me/:id', writeLimiter, handle(req => deleteCharacter(req.user?.user_id, req.params.id)))
+router.use(noStore)
+router.get('/me', preAuthIpLimiter, requireUser, userLimiter, handle(listWithWallet))
+router.post('/me/slots/purchase', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
+router.post('/me', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
+router.put('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => updateCharacter(req.user?.user_id, req.params.id, req.body)))
+router.delete('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => deleteCharacter(req.user?.user_id, req.params.id)))
 
 export default router
