@@ -153,7 +153,19 @@ router.post(
   '/:appKey/profile',
   adminAppSettingsWriteLimit,
   requireAdmin,
-  runSingle('profile'),
+  (req, res, next) => {
+    if (['shadow-docs', 'shadow-fx', 'enhance-local', 'pic-to-art'].includes(String(req.params.appKey || '').trim())) {
+      if (!req.is('application/json')) {
+        return res.status(415).json({
+          ok: false,
+          code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
+          message: 'Cloudflare direct upload is required.'
+        })
+      }
+      return next()
+    }
+    return runSingle('profile')(req, res, next)
+  },
   cleanupTempFiles,
   guardDiskBackedUploads,
   uploadAdminAppProfile
