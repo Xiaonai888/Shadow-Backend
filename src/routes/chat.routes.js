@@ -65,6 +65,17 @@ const chatPresenceRateLimit =
 router.use(authorStoreBookChatNoticesRoutes)
 router.use(authorStoreBookChatRoutes)
 router.use(requireUser)
+
+router.post(
+  '/conversations/:conversationId/attachments',
+  (req, res) => {
+    return res.status(410).json({
+      ok: false,
+      code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
+      message: 'Legacy chat attachment upload is disabled',
+    })
+  }
+)
 router.use(chatArchivedPageRoutes)
 router.use(chatConversationManagementRoutes)
 router.use(chatMessageActionsRoutes)
