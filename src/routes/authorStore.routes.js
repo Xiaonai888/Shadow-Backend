@@ -6,6 +6,7 @@ import { getMyAuthorStoreBookPending, confirmMyAuthorStoreBookReceived } from '.
 import { submitMyAuthorStoreBookEvidence, getMyAuthorStoreBuyerBookHoldStatuses, getAdminAuthorStoreBookHolds } from '../controllers/authorStoreBookWorkflow.controller.js'
 import { approveAdminAuthorStoreBookHold } from '../controllers/adminAuthorStoreBookApproval.controller.js'
 import express from 'express'
+import { createRateLimit as createStoreReceiptRateLimit } from '../middleware/rateLimit.middleware.js'
 import multer from 'multer'
 import os from 'node:os'
 import { unlink } from 'node:fs/promises'
@@ -54,6 +55,8 @@ import {
 import {
   recordAdminAuthorStoreTransfer,
   uploadAdminAuthorStoreReceipt,
+  initAdminAuthorStoreReceipt,
+  finalizeAdminAuthorStoreReceipt,
   getAdminAuthorStoreReceipt,
 } from '../controllers/adminAuthorStoreWithdrawalWorkflow.controller.js'
 import {
@@ -182,7 +185,49 @@ router.patch('/admin/orders/:orderId/status', requireAdmin, updateAdminAuthorSto
 router.get('/admin/withdrawals', requireAdmin, getAdminAuthorStoreWithdrawals)
 router.get('/admin/withdrawal-notifications', requireAdmin, getAdminAuthorStoreWithdrawalNotifications)
 router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, recordAdminAuthorStoreTransfer)
-router.post('/admin/withdrawals/:withdrawalId/receipt', requireAdmin, uploadAdminAuthorStoreReceipt)
+const storeReceiptInitLimit = createStoreReceiptRateLimit({
+  key: 'store-receipt-init',
+  windowMs: 60000,
+  max: 10,
+  identity: req => req.admin?.admin_id || req.admin?.id
+})
+
+const storeReceiptFinalizeLimit = createStoreReceiptRateLimit({
+  key: 'store-receipt-finalize',
+  windowMs: 60000,
+  max: 10,
+  identity: req => req.admin?.admin_id || req.admin?.id
+})
+
+const requireStoreReceiptJson = (req, res, next) =>
+  req.is('application/json')
+    ? next()
+    : res.status(415).json({
+        ok: false,
+        message: 'JSON required for direct upload'
+      })
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt/init',
+  requireAdmin,
+  storeReceiptInitLimit,
+  requireStoreReceiptJson,
+  initAdminAuthorStoreReceipt
+)
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt/finalize',
+  requireAdmin,
+  storeReceiptFinalizeLimit,
+  requireStoreReceiptJson,
+  finalizeAdminAuthorStoreReceipt
+)
+
+router.post(
+  '/admin/withdrawals/:withdrawalId/receipt',
+  requireAdmin,
+  uploadAdminAuthorStoreReceipt
+)
 router.get('/admin/withdrawals/:withdrawalId/receipt', requireAdmin, getAdminAuthorStoreReceipt)
 router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
 
