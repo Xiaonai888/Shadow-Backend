@@ -25,6 +25,8 @@ import { assertAuthorAvatarUploadAllowed } from '../controllers/authorProfilePho
 import { createPresignedPutUrl } from '../services/storyVideoDirectUpload.service.js'
 import { rateLimit } from 'express-rate-limit'
 import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields } from '../services/adminFeatureDirectUpload.service.js'
+import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput, buildCharacterMediaUrl } from '../services/authorCharacterMediaPolicy.service.js'
+import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
 
 const router = express.Router()
 router.use(rateLimit({
@@ -61,6 +63,7 @@ const AUDIO_EXTENSIONS = Object.freeze({
 })
 const CATEGORIES = Object.freeze({
   ...ADMIN_FEATURE_DIRECT_CATEGORIES,
+  ...CHARACTER_MEDIA_POLICIES,
   reader_story_image: { scope: 'user', folder: 'reader-stories/images', maxBytes: 5 * MB },
   author_story_image: { scope: 'author', folder: 'author-stories/images', maxBytes: 5 * MB },
   reader_post_image: { scope: 'user', folder: 'reader-posts/images', maxBytes: 5 * MB },
@@ -145,7 +148,7 @@ function actor(req, role) {
 
 function categoryFor(role, name) {
   const category = String(name || '').trim()
-  const policy = CATEGORIES[category]
+  const policy = Object.hasOwn(CATEGORIES, category) ? CATEGORIES[category] : null
   if (!policy || (role === 'admin' ? policy.scope !== 'admin' : policy.scope === 'admin')) {
     throw fail(403, 'DIRECT_UPLOAD_CATEGORY_DENIED', 'Upload category is not permitted')
   }
@@ -157,6 +160,7 @@ function normalizeInput(req, role) {
   const mimeType = String(req.body?.mime_type || '').trim().toLowerCase()
   const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[mimeType]
   const fileSize = Number(req.body?.file_size)
+  if (policy.characterMedia) assertCharacterMediaInput(category, mimeType, fileSize)
   if (!extension) throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', policy.audio ? 'Choose MP3, M4A, AAC, WAV, or WebM audio' : 'Only JPEG, PNG, or WebP images are allowed')
   if (category === 'author_store_delivery_logo' && !['image/jpeg', 'image/webp'].includes(mimeType)) {
     throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', 'Company logo must be JPEG or WebP')
@@ -293,6 +297,7 @@ function verifyToken(token, owner, role) {
     throw fail(403, 'DIRECT_UPLOAD_OWNER_MISMATCH', 'Upload does not belong to this account')
   }
   const { category, policy } = categoryFor(role, claims.category)
+    if (policy.characterMedia) assertCharacterMediaInput(category, claims.mime, claims.size)
   const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[claims.mime]
   if (!extension || !Number.isSafeInteger(claims.size) || claims.size < 16 || claims.size > policy.maxBytes) {
     throw fail(400, 'DIRECT_UPLOAD_TOKEN_INVALID', 'Invalid uploaded media information')
@@ -334,6 +339,7 @@ async function initiate(req, res, role) {
     if (category === 'author_page_cover') await assertAuthorCoverUploadAllowed(authorPage.id)
     if (category === 'author_page_avatar') await assertAuthorAvatarUploadAllowed(authorPage.id)
     if (policy.trackQuota) await assertAuthorStorageAvailable(authorPage.id, fileSize)
+    if (policy.characterMedia) await assertCharacterStagingAvailable(authorPage.id)
   }
   if (policy.audio) await assertOwnedAudioStory(input.storyId, owner)
   enforceRate(owner, role, category)
@@ -396,14 +402,14 @@ async function finalize(req, res, role, publishStory = false) {
         if (!head.ETag) throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Upload could not be verified; retry the upload')
         await verifyAudioHeader(claims.key, claims.mime, claims.size, head.ETag)
       } else {
-        if (publishStory && !head.ETag) {
+        if ((publishStory || claims.policy.characterMedia) && !head.ETag) {
           throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Image could not be verified')
         }
         await verifyImageHeader(
           claims.key,
           claims.mime,
           claims.size,
-          publishStory ? head.ETag : null
+          (publishStory || claims.policy.characterMedia) ? head.ETag : null
         )
       }
     } catch (error) {
@@ -417,6 +423,7 @@ async function finalize(req, res, role, publishStory = false) {
       if (claims.category === 'author_page_cover') await assertAuthorCoverUploadAllowed(authorPage.id)
       if (claims.category === 'author_page_avatar') await assertAuthorAvatarUploadAllowed(authorPage.id)
       if (claims.policy.trackQuota) await assertAuthorStorageAvailable(authorPage.id, claims.size)
+      if (claims.policy.characterMedia) await assertCharacterStagingAvailable(authorPage.id)
     }
     const preparedStory = publishStory
       ? await prepareDirectStoryImagePublish({
@@ -433,13 +440,15 @@ async function finalize(req, res, role, publishStory = false) {
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
-      ...((claims.policy.audio || publishStory) ? { CopySourceIfMatch: head.ETag } : {}),
+      ...((claims.policy.audio || publishStory || claims.policy.characterMedia) ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
       CacheControl: ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
     }))
     copied = true
-    const publicUrl = `${c.publicUrl}/${finalKey}`
+       const publicUrl = claims.policy.characterMedia
+      ? buildCharacterMediaUrl(c.publicUrl, finalKey)
+      : `${c.publicUrl}/${finalKey}`
     if (preparedStory) {
       const story = await publishDirectStoryImage({
         prepared: preparedStory,
@@ -450,7 +459,19 @@ async function finalize(req, res, role, publishStory = false) {
       await deleteObject(claims.key).catch(() => {})
       return res.status(201).json({ ok: true, story })
     }
-    let asset = null
+       let asset = null
+    if (claims.policy.characterMedia) {
+      await finalizeCharacterMedia({
+        authorId: authorPage.id,
+        category: claims.category,
+        mime: claims.mime,
+        bytes: claims.size,
+        objectKey: finalKey,
+        url: publicUrl,
+      })
+      // The database owns this object after successful registration.
+      copied = false
+    }
     if (claims.policy.trackQuota && authorPage) {
       asset = await recordAuthorR2Asset({
         authorId: authorPage.id,
@@ -492,7 +513,7 @@ async function finalize(req, res, role, publishStory = false) {
       } : {}),
     })
   } catch (error) {
-    if (copied && finalKey && !error?.preserveStoryImage) {
+    if (copied && finalKey && !error?.preserveStoryImage && !error?.preserveCharacterMedia) {
       await deleteObject(finalKey).catch(() => {})
     }
     if (error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404) {
