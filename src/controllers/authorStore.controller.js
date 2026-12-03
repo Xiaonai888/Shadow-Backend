@@ -1,7 +1,11 @@
 import crypto from 'crypto'
 import { orderPaymentReportIdentityLines } from '../services/telegram.service.js'
 import { supabase } from '../config/supabase.js'
-import { verifyStoreOwnerPin, storeReceiptPath } from './adminAuthorStoreWithdrawalWorkflow.controller.js'
+import {
+  verifyStoreOwnerPin,
+  storeReceiptPath,
+  verifyStoreSavedReceipt,
+} from './adminAuthorStoreWithdrawalWorkflow.controller.js'
 import {
   createAuthorStorePaidNotificationsSafely,
 } from '../services/authorStorePageNotifications.service.js'
@@ -1743,9 +1747,17 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
       if (!storeReceiptPath(withdrawalId, currentWithdrawal.paid_proof_url) || paidProofUrl !== currentWithdrawal.paid_proof_url) {
         return res.status(409).json({ ok: false, message: 'Upload and save the actual receipt image for this request before confirming Paid' })
       }
-      const { data: receipt, error: receiptError } = await supabase.storage.from('author-payout-receipts').download(currentWithdrawal.paid_proof_url)
-      if (receiptError || !receipt || !['image/png', 'image/jpeg', 'image/webp'].includes(receipt.type) || receipt.size < 100 || receipt.size > 2 * 1024 * 1024) {
-        return res.status(409).json({ ok: false, message: 'The saved bank receipt could not be verified. Recheck before confirming Paid.' })
+           const receiptVerified = await verifyStoreSavedReceipt(
+        withdrawalId,
+        currentWithdrawal.paid_proof_url
+      ).catch(() => false)
+
+      if (!receiptVerified) {
+        return res.status(409).json({
+          ok: false,
+          message: 'The saved bank receipt could not be verified. Recheck before confirming Paid.'
+        })
+      }
       }
       if (!await verifyStoreOwnerPin(req, res, withdrawalId)) return
     }
