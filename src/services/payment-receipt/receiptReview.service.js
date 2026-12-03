@@ -44,5 +44,18 @@ export function createReceiptReview({db,r2,expectedOutlet=''}){
   async function authorList(actor,conversation,page){const s=await authorScope(actor,conversation);return list(base(SUMMARY).eq('author_id',s.author).eq('conversation_id',s.chat),page)}
   async function authorDetail(actor,conversation,submission){const s=await authorScope(actor,conversation);const row=await detailRow(base(DETAIL).eq('author_id',s.author).eq('conversation_id',s.chat),submission);return {receipt:safe(row),paymentApproved:false}}
   async function authorImage(actor,conversation,submission){const s=await authorScope(actor,conversation);const row=await detailRow(base(DETAIL).eq('author_id',s.author).eq('conversation_id',s.chat),submission);return {imageUrl:await r2().readUrl(row),expiresIn:60}}
-  return {adminList,adminDetail,adminImage,adminReview,authorList,authorDetail,authorImage}
+  // Historical evidence is scoped to its submitting reader, even if the campaign
+  // is now closed. Neither reader nor author can query the bank ledger.
+  async function readerScope(actor,conversation){
+    const user=id(actor),chat=id(conversation)
+    const c=await read(db.from('chat_conversations').select('id,author_page_id,conversation_type,is_group').eq('id',chat).maybeSingle())
+    if(!c||c.conversation_type!=='reader_author'||c.is_group!==false||!UUID.test(c.author_page_id??''))throw err('RECEIPT_NOT_FOUND',404)
+    const participant=await read(db.from('chat_participants').select('user_id').eq('conversation_id',chat).eq('user_id',user).eq('participant_role','reader').is('deleted_at',null).maybeSingle())
+    if(!participant)throw err('RECEIPT_NOT_FOUND',404)
+    return {chat,user,author:c.author_page_id}
+  }
+  async function readerList(actor,conversation,page){const s=await readerScope(actor,conversation);return list(base(SUMMARY).eq('reader_id',s.user).eq('author_id',s.author).eq('conversation_id',s.chat),page)}
+  async function readerDetail(actor,conversation,submission){const s=await readerScope(actor,conversation);const row=await detailRow(base(DETAIL).eq('reader_id',s.user).eq('author_id',s.author).eq('conversation_id',s.chat),submission);return {receipt:safe(row),paymentApproved:false}}
+  async function readerImage(actor,conversation,submission){const s=await readerScope(actor,conversation);const row=await detailRow(base(DETAIL).eq('reader_id',s.user).eq('author_id',s.author).eq('conversation_id',s.chat),submission);return {imageUrl:await r2().readUrl(row),expiresIn:60}}
+  return {adminList,adminDetail,adminImage,adminReview,authorList,authorDetail,authorImage,readerList,readerDetail,readerImage}
 }
