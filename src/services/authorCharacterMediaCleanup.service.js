@@ -18,15 +18,16 @@ export async function cleanupAuthorCharacterMedia() {
   running = true
   let deleted = 0, failed = 0
   try {
-    const { data, error } = await supabase.rpc('author_character_retire_media_v1',{p_limit:50})
+    const { data, error } = await supabase.rpc('author_character_claim_cleanup_v1',{p_limit:50})
     if (error) throw error
     for (const row of data || []) {
       try {
-        if (!validCharacterObjectKey(row.object_key,row.author_id,row.kind)) throw new Error('Unsafe object key')
+        if (!row.lease || !Number.isFinite(Date.parse(row.lease)) || !validCharacterObjectKey(row.object_key,row.author_id,row.kind)) throw new Error('Unsafe object key')
         await deleteCharacterObject(row.object_key)
-        const result = await supabase.from('author_character_media').delete().eq('url',row.url).eq('object_key',row.object_key).eq('state','retired')
+        const result = await supabase.rpc('author_character_finish_cleanup_v1',{p_url:row.url,p_object_key:row.object_key,p_lease:row.lease})
         if (result.error) throw result.error
-        deleted++
+        if (result.data === true) deleted++
+        else { failed++; console.warn('[character-media-cleanup] cleanup lease no longer owned') }
       } catch (error) { failed++; console.error('[character-media-cleanup]',error.code||error.name||'ERROR') }
     }
     return { deleted,failed }
