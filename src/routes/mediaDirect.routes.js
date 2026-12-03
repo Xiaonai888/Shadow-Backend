@@ -30,12 +30,12 @@ import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput, buildCharacterMedi
 import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
 
 const router = express.Router()
-router.use(rateLimit({
+const mediaDirectIpRateLimit = rateLimit({
   windowMs: 60 * 1000,
   limit: 1200,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-}))
+})
 const mediaDirectRateLimit = rateLimit({
   windowMs: 60 * 1000,
   limit: 300,
@@ -590,10 +590,10 @@ function safeHandler(handler, role) {
 }
 
 
-router.post('/user/init', requireUser, mediaDirectRateLimit, safeHandler(initiate, 'user'))
-router.post('/user/finalize', requireUser, mediaDirectRateLimit, safeHandler(finalize, 'user'))
-router.post(
-  '/user/story/finalize',
+router.post('/user/init', mediaDirectIpRateLimit, requireUser, mediaDirectRateLimit, safeHandler(initiate, 'user'))
+router.post('/user/finalize', mediaDirectIpRateLimit, requireUser, mediaDirectRateLimit, safeHandler(finalize, 'user'))
+router.post('/user/story/finalize',
+  mediaDirectIpRateLimit,
   requireUser,
   mediaDirectRateLimit,
   safeHandler((req, res, role) => finalize(req, res, role, true), 'user')
@@ -624,16 +624,16 @@ function guardFolderCoverFinalize(req, res, next) {
   return next()
 }
 
-router.post(
-  '/admin/init',
+router.post('/admin/init',
+  mediaDirectIpRateLimit,
   requireAdmin,
   mediaDirectRateLimit,
   guardFolderCoverInit,
   safeHandler(initiate, 'admin')
 )
 
-router.post(
-  '/admin/finalize',
+router.post('/admin/finalize',
+  mediaDirectIpRateLimit,
   requireAdmin,
   mediaDirectRateLimit,
   guardFolderCoverFinalize,
