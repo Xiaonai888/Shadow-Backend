@@ -21,6 +21,13 @@ const supportScreenshotLimit = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
 })
+// Shared IP-based protection before user authentication.
+const supportUserPreAuthLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 180,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+})
 const supportReadLimit = rateLimit({
   windowMs: 60 * 1000,
   limit: 120,
@@ -74,10 +81,10 @@ function requireJson(req, res, next) {
 }
 
 router.get('/screenshot/:requestId', supportScreenshotLimit, streamSupportScreenshot)
-router.post('/requests/screenshot/init', requireUser, supportInitLimit, requireJson, initSupportRequestScreenshot)
-router.post('/requests', requireUser, supportCreateLimit, requireJson, createSupportRequest)
-router.get('/requests', requireUser, supportReadLimit, listMySupportRequests)
-router.get('/requests/:requestId', requireUser, supportReadLimit, getMySupportRequest)
+router.post('/requests/screenshot/init', supportUserPreAuthLimit, requireUser, supportInitLimit, requireJson, initSupportRequestScreenshot)
+router.post('/requests', supportUserPreAuthLimit, requireUser, supportCreateLimit, requireJson, createSupportRequest)
+router.get('/requests', supportUserPreAuthLimit, requireUser, supportReadLimit, listMySupportRequests)
+router.get('/requests/:requestId', supportUserPreAuthLimit, requireUser, supportReadLimit, getMySupportRequest)
 router.get('/admin/requests', supportAdminPreAuthLimit, requireAdmin, supportAdminReadLimit, listAdminSupportRequests)
 router.get('/admin/requests/:requestId', supportAdminPreAuthLimit, requireAdmin, supportAdminReadLimit, getAdminSupportRequest)
 router.patch('/admin/requests/:requestId', supportAdminPreAuthLimit, requireAdmin, supportAdminWriteLimit, updateAdminSupportRequest)
