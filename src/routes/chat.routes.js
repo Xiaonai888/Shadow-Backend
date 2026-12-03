@@ -4,6 +4,7 @@ import chatArchivedPageRoutes from './chatArchivedPage.routes.js'
 import authorStoreBookChatRoutes from './authorStoreBookChat.routes.js'
 import authorStoreBookChatNoticesRoutes from './authorStoreBookChatNotices.routes.js'
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { supabase } from '../config/supabase.js'
 import {
   createReaderAuthorRequestController,
@@ -62,12 +63,25 @@ const chatPresenceRateLimit =
       req.user?.user_id,
   })
 
-router.use(authorStoreBookChatNoticesRoutes)
-router.use(authorStoreBookChatRoutes)
-router.use(requireUser)
+// Reject legacy attachment requests before the shared authentication routers.
+const chatAttachmentIpLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+})
+const chatAttachmentUserLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user?.user_id || req.user?.id || 'unknown-user'),
+})
 
-router.post(
-  '/conversations/:conversationId/attachments',
+router.post('/conversations/:conversationId/attachments',
+  chatAttachmentIpLimit,
+  requireUser,
+  chatAttachmentUserLimit,
   (req, res) => {
     return res.status(410).json({
       ok: false,
@@ -76,6 +90,10 @@ router.post(
     })
   }
 )
+
+router.use(authorStoreBookChatNoticesRoutes)
+router.use(authorStoreBookChatRoutes)
+router.use(requireUser)
 router.use(chatArchivedPageRoutes)
 router.use(chatConversationManagementRoutes)
 router.use(chatMessageActionsRoutes)
