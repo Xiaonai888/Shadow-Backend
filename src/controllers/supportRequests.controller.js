@@ -8,8 +8,13 @@ import {
 import {
   deleteSupportScreenshotFromR2,
   getSupportScreenshotFromR2,
-  uploadSupportScreenshotToR2,
 } from '../services/supportScreenshotR2.service.js'
+import {
+  initSupportScreenshotDirect,
+  verifySupportScreenshotDirect,
+  promoteSupportScreenshotDirect,
+  cleanupSupportScreenshotDirect,
+} from '../services/supportScreenshotDirect.service.js'
 
 const LEGACY_BUCKET = 'support-screenshots'
 const R2_PREFIX = 'r2:'
@@ -269,43 +274,155 @@ export async function streamSupportScreenshot(req, res) {
   }
 }
 
+
+export async function initSupportRequestScreenshot(req, res) {
+  res.set('Cache-Control', 'no-store')
+  try {
+    const result = initSupportScreenshotDirect({
+      userId: userId(req),
+      mimeType: req.body?.mime_type,
+      fileSize: req.body?.file_size,
+      fileName: req.body?.file_name,
+    })
+    return res.status(201).json({ ok: true, ...result })
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        ok: false,
+        message: error.message
+      })
+    }
+    return errorResponse(res, error, 'Screenshot upload is unavailable')
+  }
+}
+
+const activeSupportSubmissions = new Set()
+
+async function findDirectSupportRequest(requestId, readerId) {
+  const { data, error } = await supabase.from('support_requests')
+    .select(REQUEST_FIELDS)
+    .eq('id', requestId)
+    .eq('user_id', readerId)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
 export async function createSupportRequest(req, res) {
   const readerId = userId(req)
-  const topic = text(req.body.topic, 40)
-  const subject = text(req.body.subject, 140)
-  const description = text(req.body.description, 3000)
-  const sourceUrl = text(req.body.source_url, 1000) || null
+  const topic = text(req.body?.topic, 40)
+  const subject = text(req.body?.subject, 140)
+  const description = text(req.body?.description, 3000)
+  const sourceUrl = text(req.body?.source_url, 1000) || null
+  const uploadToken = req.body?.screenshot_upload_token ?? null
 
   if (!readerId) {
-    return res.status(401).json({ ok: false, message: 'Login required' })
+    return res.status(401).json({
+      ok: false,
+      message: 'Login required'
+    })
   }
 
   if (!TOPICS.has(topic)) {
-    return res.status(400).json({ ok: false, message: 'Please select a valid topic' })
+    return res.status(400).json({
+      ok: false,
+      message: 'Please select a valid topic'
+    })
   }
 
   if (subject.length < 3) {
-    return res.status(400).json({ ok: false, message: 'Subject must be at least 3 characters' })
+    return res.status(400).json({
+      ok: false,
+      message: 'Subject must be at least 3 characters'
+    })
   }
 
   if (description.length < 10) {
-    return res.status(400).json({ ok: false, message: 'Description must be at least 10 characters' })
+    return res.status(400).json({
+      ok: false,
+      message: 'Description must be at least 10 characters'
+    })
   }
 
-  const requestId = randomUUID()
+  if (
+    uploadToken !== null &&
+    (
+      typeof uploadToken !== 'string' ||
+      !uploadToken ||
+      uploadToken.length > 4096
+    )
+  ) {
+    return res.status(400).json({
+      ok: false,
+      message: 'Invalid screenshot upload session'
+    })
+  }
+
+  if (req.file || req.body?.screenshot || req.body?.screenshot_path) {
+    return res.status(415).json({
+      ok: false,
+      code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
+      message: 'Direct screenshot upload is required'
+    })
+  }
+
+  let requestId = randomUUID()
+  let lockId = ''
   let screenshotPath = null
+  let uploaded = null
+
+  const sameRequest = item =>
+    item.topic === topic &&
+    item.subject === subject &&
+    item.description === description &&
+    (item.source_url || null) === sourceUrl
+
+  const sendExisting = async item => {
+    if (!sameRequest(item)) {
+      return res.status(409).json({
+        ok: false,
+        message: 'Screenshot session already belongs to a different request'
+      })
+    }
+
+    return res.status(200).json({
+      ok: true,
+      message: 'Support request submitted',
+      request: await serializeRequest(item, false, req)
+    })
+  }
 
   try {
-    if (req.file) {
-      const uploaded =
-        await uploadSupportScreenshotToR2({
-          userId: readerId,
-          requestId,
-          file: req.file,
-        })
+    if (uploadToken) {
+      requestId = verifySupportScreenshotDirect({
+        userId: readerId,
+        uploadToken
+      }).requestId
 
-      screenshotPath =
-        `${R2_PREFIX}${uploaded.storageKey}`
+      if (activeSupportSubmissions.has(requestId)) {
+        return res.status(409).json({
+          ok: false,
+          message: 'Request is already being submitted. Please retry.'
+        })
+      }
+
+      activeSupportSubmissions.add(requestId)
+      lockId = requestId
+
+      const existing = await findDirectSupportRequest(
+        requestId,
+        readerId
+      )
+
+      if (existing) return await sendExisting(existing)
+
+      uploaded = await promoteSupportScreenshotDirect({
+        userId: readerId,
+        uploadToken
+      })
+
+      screenshotPath = `${R2_PREFIX}${uploaded.storageKey}`
     }
 
     const { data, error } = await supabase
@@ -317,29 +434,84 @@ export async function createSupportRequest(req, res) {
         subject,
         description,
         screenshot_path: screenshotPath,
-        screenshot_name: req.file?.originalname || null,
-        screenshot_type: req.file?.mimetype || null,
-        screenshot_size: req.file?.size || null,
+        screenshot_name: uploaded?.fileName || null,
+        screenshot_type: uploaded?.mimeType || null,
+        screenshot_size: uploaded?.fileSize || null,
         source_url: sourceUrl,
       })
       .select(REQUEST_FIELDS)
       .single()
 
     if (error) {
-      await removeScreenshot(screenshotPath)
-      return errorResponse(res, error, 'Could not submit support request')
+      // Never delete media belonging to a committed request.
+      if (uploadToken) {
+        const existing = await findDirectSupportRequest(
+          requestId,
+          readerId
+        )
+
+        if (existing) {
+          if (
+            screenshotPath &&
+            existing.screenshot_path !== screenshotPath
+          ) {
+            await removeScreenshot(screenshotPath)
+          }
+
+          if (sameRequest(existing)) {
+            void cleanupSupportScreenshotDirect({
+              userId: readerId,
+              uploadToken
+            }).catch(() => {})
+          }
+
+          return await sendExisting(existing)
+        }
+
+        // Only definite constraint or validation errors permit cleanup.
+        if (/^(22|23)/.test(String(error.code || ''))) {
+          await removeScreenshot(screenshotPath)
+        }
+      }
+
+      return errorResponse(
+        res,
+        error,
+        'Could not submit support request'
+      )
+    }
+
+    if (uploadToken) {
+      void cleanupSupportScreenshotDirect({
+        userId: readerId,
+        uploadToken
+      }).catch(() => {})
     }
 
     return res.status(201).json({
       ok: true,
       message: 'Support request submitted',
-      request: await serializeRequest(data, false, req),
+      request: await serializeRequest(data, false, req)
     })
   } catch (error) {
-    await removeScreenshot(screenshotPath)
-    return errorResponse(res, error, 'Could not submit support request')
+    // Preserve media when the database result is uncertain.
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({
+        ok: false,
+        message: error.message
+      })
+    }
+
+    return errorResponse(
+      res,
+      error,
+      'Could not submit support request'
+    )
+  } finally {
+    if (lockId) activeSupportSubmissions.delete(lockId)
   }
 }
+
 
 export async function listMySupportRequests(req, res) {
   const readerId = userId(req)
