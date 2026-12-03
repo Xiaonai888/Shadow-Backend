@@ -280,6 +280,8 @@ router.get(
   getAdminAuthorStoreReceipt
 )
 
+router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
+
 const authorBookCountryGate = (req, res, next) =>
   isReaderClassificationCountryPolicyEnabled()
     ? requireAuthorStorePhysicalBookCountry(req, res, next)
