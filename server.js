@@ -52,6 +52,7 @@ import authorMediaRoutes from './src/routes/authorMedia.routes.js'
 import authorStoreRoutes from './src/routes/authorStore.routes.js'
 import authorPreOrderRoutes from './src/routes/authorPreOrder.routes.js'
 import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
+import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistration.routes.js'
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
 import authorPreOrderReportsRoutes from './src/routes/authorPreOrderReports.routes.js'
 import adminIncomeRoutes from './src/routes/adminIncome.routes.js'
@@ -1023,6 +1024,7 @@ app.use('/api/users', accountAccessSpamGuard, usersRoutes)
 app.use('/api/authors/media', mediaUploadRouteSpamGuard, authorMediaRoutes)
 app.use('/api/authors', authorRouteSpamGuard, authorsRoutes)
 app.use('/api/author-characters', authorCharacterRoutes)
+app.use('/api/admin/author-characters', adminCharacterRegistrationRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
 app.use('/api/stories', storyManagementSpamGuard, storiesRoutes)
 app.use('/api/story-media', mediaUploadRouteSpamGuard, storyMediaRoutes)
