@@ -1,6 +1,6 @@
 import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
-import { requireAdmin } from '../middleware/auth.middleware.js'
+import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { getAdminCharacterRegistrationOverview } from '../services/adminCharacterRegistration.service.js'
 
 const router = express.Router()
@@ -10,7 +10,7 @@ const ipLimit = rateLimit({ ...common, limit: 120 })
 const adminLimit = rateLimit({ ...common, limit: 30,
   keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || req.admin?.user_id || ipKeyGenerator(req.ip)) })
 
-router.get('/', ipLimit, requireAdmin, adminLimit, async (req,res) => {
+router.get('/', ipLimit, requireAdminPermission('income.view'), adminLimit, async (req,res) => {
   res.set('Cache-Control','private, no-store')
   try {
     return res.json(await getAdminCharacterRegistrationOverview(req.query))
