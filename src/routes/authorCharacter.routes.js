@@ -1,26 +1,47 @@
 import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
-import { listCharacters,createCharacter,updateCharacter,deleteCharacter } from '../services/authorCharacter.service.js'
+import { listCharacters, createCharacter, updateCharacter, deleteCharacter } from '../services/authorCharacter.service.js'
+import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/authorCharacterPurchase.service.js'
 
-const router=express.Router()
-const rateLimitMessage={ok:false,code:'CHARACTER_RATE_LIMITED',message:'Too many requests. Please retry shortly.'}
+const router = express.Router()
+const rateLimitMessage = { ok: false, code: 'CHARACTER_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' }
+const common = { windowMs: 60000, standardHeaders: 'draft-8', legacyHeaders: false, message: rateLimitMessage }
+const keyGenerator = req => String(req.user?.user_id || ipKeyGenerator(req.ip))
+const preAuthIpLimiter = rateLimit({ ...common, limit: 120 })
+const userLimiter = rateLimit({ ...common, limit: 60, keyGenerator })
+const writeLimiter = rateLimit({ ...common, limit: 10, keyGenerator })
+const noStore = (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next() }
+const handle = fn => async (req, res) => {
+  try { res.json(await fn(req)) }
+  catch (error) {
+    const value = Number(error?.statusCode)
+    const status = Number.isInteger(value) && value >= 400 && value <= 599 ? value : 500
+    if (status >= 500) console.error('[author-character-route]', error?.code || 'UNKNOWN')
+    res.status(status).json({ ok: false, code: error?.code || 'CHARACTER_SERVICE_ERROR', message: status === 500 ? 'Character request failed.' : error.message })
+  }
+}
 
-// Shared IP budget for all character endpoints, including unauthenticated requests.
-// Use express-rate-limit's default IP key generator (including IPv6 handling).
-const preAuthIpLimiter=rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false,message:rateLimitMessage})
+async function listWithWallet(req) {
+  const userId = req.user?.user_id
+  // First authorize the active author page using the existing owner-only RPC.
+  const result = await listCharacters(userId, req.query)
+  const quota = { ...result.quota }
+  delete quota.unit_price_cents
+  // Wallet outage must not prevent the author managing existing characters.
+  try { Object.assign(quota, await getCharacterPurchaseInfo(userId)) }
+  catch (error) {
+    if (error?.code !== 'CHARACTER_WALLET_UNAVAILABLE') throw error
+    Object.assign(quota, { unit_price_diamonds: 10, diamond_balance: null, purchase_enabled: false, wallet_unavailable: true })
+  }
+  return { ...result, quota }
+}
 
-// Preserve the existing shared authenticated-user and write-specific budgets.
-const userLimiter=rateLimit({windowMs:60000,limit:60,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>String(req.user?.user_id||ipKeyGenerator(req.ip)),message:rateLimitMessage})
-const writeLimiter=rateLimit({windowMs:60000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>String(req.user?.user_id||ipKeyGenerator(req.ip)),message:rateLimitMessage})
-
-const noStore=(req,res,next)=>{res.set('Cache-Control','private, no-store');next()}
-const handle=fn=>async(req,res)=>{try{res.json(await fn(req))}catch(error){const status=Number(error.statusCode)||500;if(status>=500)console.error('[author-character-route]',error.code||'UNKNOWN');res.status(status).json({ok:false,code:error.code||'CHARACTER_SERVICE_ERROR',message:status===500?'Character request failed.':error.message})}}
-
-router.get('/me',preAuthIpLimiter,requireUser,userLimiter,noStore,handle(req=>listCharacters(req.user?.user_id,req.query)))
-router.post('/me',preAuthIpLimiter,requireUser,userLimiter,noStore,writeLimiter,handle(req=>createCharacter(req.user?.user_id,req.body)))
-router.put('/me/:id',preAuthIpLimiter,requireUser,userLimiter,noStore,writeLimiter,handle(req=>updateCharacter(req.user?.user_id,req.params.id,req.body)))
-router.delete('/me/:id',preAuthIpLimiter,requireUser,userLimiter,noStore,writeLimiter,handle(req=>deleteCharacter(req.user?.user_id,req.params.id)))
-router.post('/me/slots/purchase',preAuthIpLimiter,requireUser,userLimiter,noStore,writeLimiter,(_req,res)=>res.status(503).json({ok:false,code:'CHARACTER_PURCHASE_NOT_READY',message:'Character slot purchases are not enabled yet.'}))
+router.use(noStore, preAuthIpLimiter, requireUser, userLimiter)
+router.get('/me', handle(listWithWallet))
+router.post('/me/slots/purchase', writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
+router.post('/me', writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
+router.put('/me/:id', writeLimiter, handle(req => updateCharacter(req.user?.user_id, req.params.id, req.body)))
+router.delete('/me/:id', writeLimiter, handle(req => deleteCharacter(req.user?.user_id, req.params.id)))
 
 export default router
