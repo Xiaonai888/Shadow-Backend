@@ -1,6 +1,25 @@
 -- Batch 03 / 5: synthetic rules + schema/privilege checks. No real payment writes.
 -- Run after Batch 02 and 06-09. All test fixtures are rolled back.
 begin;
+-- Fail early with a useful migration hint instead of an undefined-function error.
+do $$
+begin
+ if to_regprocedure('public.shadow_receipt_normalize_name_v1(text)') is null
+    or to_regprocedure('public.shadow_receipt_name_match_v1(text,text)') is null then
+  raise exception 'SQL 06 missing: run 06_receipt_name_matching.sql successfully first';
+ end if;
+ if to_regclass('public.shadow_receipt_transaction_claims_v1') is null
+    or to_regprocedure('public.shadow_receipt_transaction_conflict_v1(text)') is null then
+  raise exception 'SQL 07 missing: run 07_receipt_transaction_guard.sql first';
+ end if;
+ if to_regprocedure('public.shadow_receipt_compare_aba_v1(jsonb,jsonb,text,boolean)') is null then
+  raise exception 'SQL 08 missing: run 08_receipt_match_rules.sql first';
+ end if;
+ if to_regprocedure('public.shadow_receipt_match_aba_v1(uuid,text)') is null then
+  raise exception 'SQL 09 missing: run 09_receipt_match_rpc.sql first';
+ end if;
+end;
+$$;
 create temp table shadow_receipt_match_tests(test text,passed boolean) on commit drop;
 do $$
 declare f jsonb:='{"transactionId":"00012345","senderName":"RA LEYLEY","amountMinor":1200,"currency":"USD"}';
