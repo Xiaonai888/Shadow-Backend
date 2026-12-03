@@ -341,6 +341,13 @@ router.get('/me/quest', requireUser, getMyAuthorQuest)
 router.get('/me/income', requireUser, getMyAuthorIncome)
 router.get('/me/story-payout-status', requireUser, getMyAuthorStoryPayoutStatus)
 
+const storyPayoutHistoryIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+})
+
 const storyPayoutHistoryReadLimit = rateLimit({
   windowMs: 60000,
   limit: 60,
@@ -352,6 +359,7 @@ const storyPayoutHistoryReadLimit = rateLimit({
 
 router.get(
   '/me/story-payouts/history-v2',
+  storyPayoutHistoryIpLimit,
   requireUser,
   storyPayoutHistoryReadLimit,
   getMyStoryPayoutHistoryV2
@@ -359,6 +367,7 @@ router.get(
 
 router.get(
   '/me/story-payouts/history-v2/:id',
+  storyPayoutHistoryIpLimit,
   requireUser,
   storyPayoutHistoryReadLimit,
   getMyStoryPayoutDetailV2
