@@ -28,7 +28,7 @@
   },
   "overrides": {
     "body-parser": "1.20.9",
-    "ws": "8.21.3",
+    "ws": "8.23.0",
     "proxy-addr": "2.0.8"
   }
 }
