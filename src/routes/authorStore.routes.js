@@ -185,6 +185,7 @@ router.patch('/admin/orders/:orderId/status', requireAdmin, updateAdminAuthorSto
 router.get('/admin/withdrawals', requireAdmin, getAdminAuthorStoreWithdrawals)
 router.get('/admin/withdrawal-notifications', requireAdmin, getAdminAuthorStoreWithdrawalNotifications)
 router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, recordAdminAuthorStoreTransfer)
+
 const storeReceiptInitLimit = createStoreReceiptRateLimit({
   key: 'store-receipt-init',
   windowMs: 60000,
@@ -205,25 +206,21 @@ const requireStoreReceiptJson = (req, res, next) =>
     : res.status(415).json({
         ok: false,
         message: 'JSON required for direct upload'
-
-const storeReceiptDirectLimit = createIpLimiter({
-  key: 'store-withdrawal-receipt-direct',
-  windowMs: 60000,
-  max: 10,
-  identity: req => req.admin?.admin_id,
-})
+      })
 
 router.post(
   '/admin/withdrawals/:withdrawalId/receipt/init',
   requireAdmin,
-  storeReceiptDirectLimit,
+  storeReceiptInitLimit,
+  requireStoreReceiptJson,
   initAdminAuthorStoreReceipt
 )
 
 router.post(
   '/admin/withdrawals/:withdrawalId/receipt/finalize',
   requireAdmin,
-  storeReceiptDirectLimit,
+  storeReceiptFinalizeLimit,
+  requireStoreReceiptJson,
   finalizeAdminAuthorStoreReceipt
 )
 
@@ -238,7 +235,6 @@ router.get(
   requireAdmin,
   getAdminAuthorStoreReceipt
 )
-router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
 
 const authorBookCountryGate = (req, res, next) =>
   isReaderClassificationCountryPolicyEnabled()
