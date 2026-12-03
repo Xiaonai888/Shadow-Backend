@@ -146,6 +146,17 @@ function runBrushFiles(req, res, next) {
   })
 }
 
+// Preserve non-Studio clients until their own migration is complete.
+function studioDirectOrLegacy(legacy) {
+  return (req, res, next) => {
+    if (String(req.params.appKey || '').trim() !== 'shadow-studio') return legacy(req, res, next)
+    if (!req.is('application/json')) {
+      return res.status(415).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Cloudflare direct upload is required.' })
+    }
+    return next()
+  }
+}
+
 router.get('/:appKey', adminAppSettingsReadLimit, requireAdmin, getAdminApp)
 router.patch('/:appKey', adminAppSettingsWriteLimit, requireAdmin, updateAdminApp)
 
@@ -154,7 +165,7 @@ router.post(
   adminAppSettingsWriteLimit,
   requireAdmin,
   (req, res, next) => {
-    if (['shadow-docs', 'shadow-fx', 'enhance-local', 'pic-to-art'].includes(String(req.params.appKey || '').trim())) {
+    if (['shadow-studio', 'shadow-docs', 'shadow-fx', 'enhance-local', 'pic-to-art'].includes(String(req.params.appKey || '').trim())) {
       if (!req.is('application/json')) {
         return res.status(415).json({
           ok: false,
@@ -182,7 +193,7 @@ router.post(
   '/:appKey/brushes',
   adminAppSettingsWriteLimit,
   requireAdmin,
-  runBrushFiles,
+  studioDirectOrLegacy(runBrushFiles),
   cleanupTempFiles,
   guardDiskBackedUploads,
   createAdminBrush
@@ -199,7 +210,7 @@ router.post(
   '/:appKey/brushes/:brushId/file',
   adminAppSettingsWriteLimit,
   requireAdmin,
-  runBrushFiles,
+  studioDirectOrLegacy(runBrushFiles),
   cleanupTempFiles,
   guardDiskBackedUploads,
   replaceAdminBrushFile
@@ -209,7 +220,7 @@ router.post(
   '/:appKey/brushes/:brushId/thumbnail',
   adminAppSettingsWriteLimit,
   requireAdmin,
-  runSingle('thumbnail'),
+  studioDirectOrLegacy(runSingle('thumbnail')),
   cleanupTempFiles,
   guardDiskBackedUploads,
   replaceAdminBrushThumbnail
