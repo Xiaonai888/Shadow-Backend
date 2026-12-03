@@ -205,29 +205,7 @@ const requireStoreReceiptJson = (req, res, next) =>
     : res.status(415).json({
         ok: false,
         message: 'JSON required for direct upload'
-      })
 
-router.post(
-  '/admin/withdrawals/:withdrawalId/receipt/init',
-  requireAdmin,
-  storeReceiptInitLimit,
-  requireStoreReceiptJson,
-  initAdminAuthorStoreReceipt
-)
-
-router.post(
-  '/admin/withdrawals/:withdrawalId/receipt/finalize',
-  requireAdmin,
-  storeReceiptFinalizeLimit,
-  requireStoreReceiptJson,
-  finalizeAdminAuthorStoreReceipt
-)
-
-router.post(
-  '/admin/withdrawals/:withdrawalId/receipt',
-  requireAdmin,
-  uploadAdminAuthorStoreReceipt
-)
 const storeReceiptDirectLimit = createIpLimiter({
   key: 'store-withdrawal-receipt-direct',
   windowMs: 60000,
