@@ -33,7 +33,10 @@ export async function getMyAuthorStoryPayoutStatus(req, res) {
     if (!page) return res.status(403).json({ ok: false, message: 'Author page required' })
 
     const [balanceResult, methodResult, payoutResult] = await Promise.all([
-      supabase.rpc('get_author_story_payout_balance', { p_author_id: page.id }),
+      supabase.rpc(
+  'get_author_story_payout_display_balance_v2',
+  { p_author_id: page.id }
+),
       supabase.from('author_payment_methods')
         .select('id,method_type,display_name,bank_name,account_name,qr_image_url,binance_uid,binance_pay_id')
         .eq('author_id', page.id).eq('is_primary', true).eq('status', 'active')
@@ -71,7 +74,15 @@ export async function getMyAuthorStoryPayoutStatus(req, res) {
 
     return res.status(200).json({
       ok: true,
-      balance: { unpaid_usd: unpaidUsd, ready_usd: readyUsd, minimum_payout_usd: minimumUsd },
+      balance: {
+  unpaid_usd: unpaidUsd,
+  ready_usd: readyUsd,
+  minimum_payout_usd: minimumUsd,
+  reserved_usd: Number(balance.reserved_usd || 0),
+  total_unpaid_usd: Number(
+    balance.total_unpaid_usd ?? unpaidUsd
+  ),
+},
       status,
       payment_method: method ? { ...method, connected: true } : { connected: false },
       latest_payout: latest,
