@@ -79,7 +79,12 @@ async function verifiedHead(c,key,mime,size) {
   return head
 }
 export function isDirectStoreWithdrawalReceiptPath(withdrawalId,path) {
-  return UUID.test(String(withdrawalId||''))&&new RegExp(`^store-withdrawals/${withdrawalId}/r2-[a-f0-9-]{36}\\.(jpg|png|webp)$`,'i').test(String(path||''))
+  const id = String(withdrawalId || '')
+  if (!UUID.test(id)) return false
+  const prefix = `store-withdrawals/${id}/`
+  const value = String(path || '')
+  return value.toLowerCase().startsWith(prefix.toLowerCase()) &&
+    /^r2-[a-f0-9-]{36}\.(jpg|png|webp)$/i.test(value.slice(prefix.length))
 }
 export async function promoteStoreWithdrawalReceiptDirect(args) {
   const {c,p}=verify(args)
