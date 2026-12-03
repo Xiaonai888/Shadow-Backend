@@ -68,7 +68,6 @@ function send(c, command) {
   return client.send(command, { abortSignal: AbortSignal.timeout(15000) })
 }
 function tempKey(owner, id, ext) { return `support-screenshot-direct-temp/${owner}/${id}.${ext}` }
-function finalKey(owner, id, name) { return `support-screenshots/${owner}/${id}/direct-${name}` }
 
 export function initSupportScreenshotDirect({ userId, mimeType, fileSize, fileName }) {
   const c = config()
@@ -89,7 +88,7 @@ export function verifySupportScreenshotDirect({ userId, uploadToken }) {
   try { p = jwt.verify(String(uploadToken || ''), c.secret, { audience: AUDIENCE, issuer: ISSUER, algorithms: ['HS256'] }) } catch { throw fail(400, 'Screenshot upload session is invalid or expired') }
   if (p?.v !== 1 || p.owner !== owner || !UUID.test(p.id || '') || !validInput(p.mime, p.size) ||
       p.key !== tempKey(owner, p.id, TYPES[p.mime]) || p.name !== safeName(p.name, TYPES[p.mime])) throw fail(403, 'Screenshot upload does not belong to this account')
-  return { requestId: p.id, storageKey: finalKey(owner, p.id, p.name) }
+  return { requestId: p.id }
 }
 
 export function matchesSupportScreenshotHeader(bytes, mime, size) {
@@ -102,12 +101,14 @@ export function matchesSupportScreenshotHeader(bytes, mime, size) {
   return false
 }
 
-// Caller must serialize creation by requestId and check the DB for an existing ticket
-// before promotion. The temporary object remains available for a safe retry until cleanup.
+// Check for an existing ticket before promotion. Every promotion uses a unique key,
+// so concurrent requests cannot replace a committed ticket screenshot.
+// The temporary object remains available for safe retry until commit or lifecycle cleanup.
 export async function promoteSupportScreenshotDirect({ userId, uploadToken }) {
   const c = config()
-  const { requestId, storageKey } = verifySupportScreenshotDirect({ userId, uploadToken })
+  const { requestId } = verifySupportScreenshotDirect({ userId, uploadToken })
   const p = jwt.verify(String(uploadToken), c.secret, { audience: AUDIENCE, issuer: ISSUER, algorithms: ['HS256'] })
+  const storageKey = `support-screenshots/${p.owner}/${requestId}/direct-${randomUUID()}-${p.name}`
   const head = await send(c, new HeadObjectCommand({ Bucket: c.bucket, Key: p.key }))
   if (!head.ETag || Number(head.ContentLength) !== p.size || head.ContentType !== p.mime) throw fail(400, 'Uploaded screenshot does not match the selected file')
   const object = await send(c, new GetObjectCommand({ Bucket: c.bucket, Key: p.key, Range: 'bytes=0-31', IfMatch: head.ETag }))
