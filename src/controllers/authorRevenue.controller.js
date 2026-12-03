@@ -18,6 +18,11 @@ import {
   isR2PublicUrl,
   isSupabaseStorageUrl,
 } from '../services/mediaStoragePolicy.service.js'
+import {
+  syncSavedStoryBankQrV2,
+} from '../services/storyPayoutSettlementV2.service.js'
+
+
 const BOOST_REQUIRED_REQUIREMENTS = {
   total_published_episodes: 100,
   total_words: 100000,
@@ -2815,6 +2820,21 @@ export async function saveMyAuthorPaymentMethod(req, res) {
       const saveConflict = new Error('Payment method changed. Refresh and try again.')
       saveConflict.statusCode = 409
       throw saveConflict
+    }
+
+    if (
+      methodType === 'bank_qr' &&
+      data.is_primary === true &&
+      data.status === 'active'
+    ) {
+      try {
+        await syncSavedStoryBankQrV2(authorPage.id)
+      } catch (syncError) {
+        console.error(
+          'STORY PAYOUT BANK QR SYNC ERROR:',
+          syncError.code || syncError.message
+        )
+      }
     }
 
     return res.status(201).json({
