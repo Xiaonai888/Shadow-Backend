@@ -7,7 +7,8 @@ export function authorInstagramEnvironment(env=process.env){
  const redirect=env.SOCIAL_META_AUTHOR_INSTAGRAM_OAUTH_REDIRECT_URI||'https://shadowerabook.site/author/auto-post/instagram/callback'
 
 const config=env.SOCIAL_META_AUTHOR_INSTAGRAM_LOGIN_CONFIG_ID||env.SOCIAL_META_AUTHOR_LOGIN_CONFIG_ID||env.SOCIAL_META_LOGIN_CONFIG_ID
- try{const u=new URL(redirect);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||u.pathname==='/'||u.href!==redirect||[env.SOCIAL_META_OAUTH_REDIRECT_URI,env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI].includes(redirect)||!/^\d{1,40}$/.test(config||''))throw new Error()}catch{throw autoPostError('IG_CONFIG_REQUIRED',503)}
+ // Compare complete callback URLs, not URL substrings; keep Instagram's callback separate.
+ try{const u=new URL(redirect);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||u.pathname==='/'||u.href!==redirect||redirect===env.SOCIAL_META_OAUTH_REDIRECT_URI||redirect===env.SOCIAL_META_AUTHOR_OAUTH_REDIRECT_URI||!/^\d{1,40}$/.test(config||''))throw new Error()}catch{throw autoPostError('IG_CONFIG_REQUIRED',503)}
  return {...env,SOCIAL_META_OAUTH_REDIRECT_URI:redirect,SOCIAL_META_LOGIN_CONFIG_ID:config}
 }
 export function createAuthorAutoPostInstagramOAuth({connections,selection,stateStore,facebook,grantedPermissions,clock=Date.now}={}){
