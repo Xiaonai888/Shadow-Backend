@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import jwt from 'jsonwebtoken'
 import { getSupabaseClient } from '../config/supabase.js'
 import { APP_REGISTRY, getAppDefinition } from '../config/appRegistry.js'
 import {
@@ -360,30 +361,94 @@ export async function updateAdminApp(req, res) {
   }
 }
 
+const DIRECT_APP_PROFILE_CATEGORIES = Object.freeze({
+  'shadow-docs': 'admin_app_profile_shadow_docs',
+  'shadow-fx': 'admin_app_profile_shadow_fx',
+  'enhance-local': 'admin_app_profile_enhance_local',
+  'pic-to-art': 'admin_app_profile_pic_to_art',
+})
+
+function verifiedDirectAppProfile(req, appKey) {
+  const owner = String(req.admin?.admin_id || '').trim()
+  const proof = req.body?.profile_proof
+  const publicBase = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '')
+
+  if (!publicBase || !process.env.JWT_SECRET) {
+    throw createHttpError('Media upload is unavailable', 503)
+  }
+
+  if (
+    !/^[a-zA-Z0-9_-]{4,128}$/.test(owner) ||
+    typeof proof !== 'string' ||
+    proof.length > 4096
+  ) {
+    throw createHttpError('Valid Cloudflare upload proof is required', 400)
+  }
+
+  let claims
+
+  try {
+    claims = jwt.verify(proof, process.env.JWT_SECRET, {
+      audience: 'shadow-admin-app-profile',
+      issuer: 'shadow-backend',
+      algorithms: ['HS256'],
+    })
+  } catch {
+    throw createHttpError('Upload proof is invalid or expired', 400)
+  }
+
+  const prefix = `shadow-studio/app-profile/${appKey}/direct/${owner}/`
+  const key = String(claims.key || '')
+
+  if (
+    claims.purpose !== 'admin-app-profile' ||
+    claims.owner !== owner ||
+    claims.category !== DIRECT_APP_PROFILE_CATEGORIES[appKey] ||
+    !key.startsWith(prefix) ||
+    !/^\d+-[0-9a-f-]{36}\.(webp|png|jpg)$/.test(key.slice(prefix.length))
+  ) {
+    throw createHttpError('Upload proof does not match this app or admin', 403)
+  }
+
+  return `${publicBase}/${key}`
+}
+
 export async function uploadAdminAppProfile(req, res) {
   let uploadedUrl = ''
+  let directProfile = false
 
   try {
     const definition = requireDefinition(req.params.appKey)
 
-    if (!req.file) {
+    directProfile = Object.hasOwn(
+      DIRECT_APP_PROFILE_CATEGORIES,
+      definition.appKey
+    )
+
+    if (directProfile && req.file) {
+      throw createHttpError('Cloudflare direct upload is required', 415)
+    }
+
+    if (!directProfile && !req.file) {
       throw createHttpError('Profile image is required', 400)
     }
 
     const client = requireClient()
     const current = await readAppRow(client, definition.appKey)
 
-    uploadedUrl = await uploadImageToR2AsWebP(
-      req.file,
-      `shadow-studio/app-profile/${definition.appKey}`,
-      {
-        width: 1024,
-        height: 1024,
-        fit: 'cover',
-        quality: 90,
-        maxBytes: 4 * 1024 * 1024,
-      }
-    )
+    uploadedUrl = directProfile
+      ? verifiedDirectAppProfile(req, definition.appKey)
+      : await uploadImageToR2AsWebP(
+          req.file,
+          `shadow-studio/app-profile/${definition.appKey}`,
+          {
+            width: 1024,
+            height: 1024,
+            fit: 'cover',
+            quality: 90,
+            maxBytes: 4 * 1024 * 1024
+          }
+        )
 
     const saved = await saveAppRow(
       client,
@@ -404,7 +469,7 @@ export async function uploadAdminAppProfile(req, res) {
       app: serializeApp(definition, saved),
     })
   } catch (error) {
-    if (uploadedUrl) {
+    if (uploadedUrl && !directProfile) {
       await deleteR2ObjectByUrl(uploadedUrl).catch(() => {})
     }
 
