@@ -31,6 +31,21 @@ import { getAdminStoryPayoutQueue } from '../controllers/adminStoryPayoutQueue.c
 import { getAdminAuthorPageAuthors, getAdminAuthorPageAuthorTransactions } from '../controllers/adminAuthorPageAuthorSummary.controller.js'
 import { getAdminAuthorIncomeExportData } from '../controllers/adminAuthorIncomeExport.controller.js'
 import adminFinancialReportsRoutes from './adminFinancialReports.routes.js'
+import {
+  unlockStoryPayoutPageV2,
+  requireStoryPayoutPageV2,
+} from '../services/storyPayoutPageAccessV2.service.js'
+
+import {
+  recordStoryPayoutTransferV2,
+  confirmStoryPayoutV2,
+} from '../controllers/adminStoryPayoutV2.controller.js'
+
+import {
+  getAdminStoryPayoutDetailV2,
+} from '../controllers/authorStoryPayoutHistoryV2.controller.js'
+
+
 const router = express.Router()
 
 // Shared IP budget before authentication; do not trust a user/admin identity here.
@@ -334,34 +349,118 @@ router.post('/author-library/:productId/download', adminIncomePreAuthLimit, requ
 router.post('/author-library/:productId/read', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, readAdminAuthorLibraryPdf)
 router.get('/shadow-mall', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminShadowMallIncome)
 router.get('/auto-post', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAutoPostIncome)
-router.get('/payouts', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorPayouts)
-router.get('/payouts/queue', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminStoryPayoutQueue)
-router.get('/payouts/excel', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminStoryPayoutExcel)
-router.get('/author-store-withdrawals/excel', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAuthorStoreWithdrawalExcel)
-router.post('/payouts/generate', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, generateAdminAuthorPayouts)
-router.post('/payouts/:id/transfer-record', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, recordAdminStoryPayoutTransfer)
-router.post('/payouts/:id/receipt/init',
+const payoutPageUnlockLimit = createRateLimit({
+  key: 'story-payout-page-unlock',
+  windowMs: 60000,
+  max: 5,
+  identity: req => req.admin?.admin_id,
+})
+
+router.post(
+  '/payouts/v2/unlock',
   adminIncomePreAuthLimit,
   requireAdmin,
+  payoutPageUnlockLimit,
+  unlockStoryPayoutPageV2
+)
+
+// All Story Payout routes below require page access.
+router.use(
+  '/payouts',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  requireStoryPayoutPageV2
+)
+
+router.get(
+  '/payouts',
+  adminIncomePostAuthLimit,
+  getAdminAuthorPayouts
+)
+
+router.get(
+  '/payouts/queue',
+  adminIncomePostAuthLimit,
+  getAdminStoryPayoutQueue
+)
+
+router.get(
+  '/payouts/excel',
+  adminIncomePostAuthLimit,
+  getAdminStoryPayoutExcel
+)
+
+router.get(
+  '/author-store-withdrawals/excel',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  adminIncomePostAuthLimit,
+  getAdminAuthorStoreWithdrawalExcel
+)
+
+router.post(
+  '/payouts/generate',
+  adminIncomePostAuthLimit,
+  invalidateIncomeSummaryCache,
+  generateAdminAuthorPayouts
+)
+
+router.post(
+  '/payouts/:id/transfer-record-v2',
+  adminIncomePostAuthLimit,
+  invalidateIncomeSummaryCache,
+  recordStoryPayoutTransferV2
+)
+
+router.post(
+  '/payouts/:id/receipt/init',
   payoutReceiptInitLimit,
   initAdminStoryPayoutReceipt
 )
 
-router.post('/payouts/:id/receipt/finalize',
-  adminIncomePreAuthLimit,
-  requireAdmin,
+router.post(
+  '/payouts/:id/receipt/finalize',
   payoutReceiptFinalizeLimit,
   invalidateIncomeSummaryCache,
   finalizeAdminStoryPayoutReceipt
 )
 
-router.post('/payouts/:id/receipt',
-  adminIncomePreAuthLimit,
-  requireAdmin,
+router.post(
+  '/payouts/:id/confirm-v2',
   adminIncomePostAuthLimit,
-  uploadAdminStoryPayoutReceipt
+  invalidateIncomeSummaryCache,
+  confirmStoryPayoutV2
 )
-router.post('/payouts/:id/paid', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, invalidateIncomeSummaryCache, markAdminStoryPayoutPaid)
+
+router.get(
+  '/payouts/:id/detail-v2',
+  adminIncomePostAuthLimit,
+  getAdminStoryPayoutDetailV2
+)
+
+// Disable legacy payout mutation endpoints.
+function legacyStoryPayoutDisabled(req, res) {
+  return res.status(410).json({
+    ok: false,
+    code: 'LEGACY_PAYOUT_DISABLED',
+    message: 'Use the new Story Payout workflow. Do not transfer money again.',
+  })
+}
+
+router.post(
+  '/payouts/:id/transfer-record',
+  legacyStoryPayoutDisabled
+)
+
+router.post(
+  '/payouts/:id/receipt',
+  legacyStoryPayoutDisabled
+)
+
+router.post(
+  '/payouts/:id/paid',
+  legacyStoryPayoutDisabled
+)
 
 
 export default router
