@@ -24,7 +24,7 @@ import { assertAuthorCoverUploadAllowed } from '../controllers/authorCoverLibrar
 import { assertAuthorAvatarUploadAllowed } from '../controllers/authorProfilePhotoLibrary.controller.js' 
 import { createPresignedPutUrl } from '../services/storyVideoDirectUpload.service.js'
 import { rateLimit } from 'express-rate-limit'
-import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields, isAdminFeatureTarget } from '../services/adminFeatureDirectUpload.service.js'
+import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields, isAdminFeatureTarget, studioBrushExtension, studioBrushExtraHeaderMatches } from '../services/adminFeatureDirectUpload.service.js'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput, buildCharacterMediaUrl } from '../services/authorCharacterMediaPolicy.service.js'
 import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
@@ -92,6 +92,7 @@ const CATEGORIES = Object.freeze({
   admin_advertisement: { scope: 'admin', folder: 'advertisements', maxBytes: 5 * MB },
   admin_shadow_mall: { scope: 'admin', folder: 'shadow-mall/media', maxBytes: 5 * MB },
   admin_music_image: { scope: 'admin', folder: 'music/images', maxBytes: 5 * MB },
+  admin_app_profile_shadow_studio: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-studio/direct', maxBytes: 4 * MB },
   admin_app_profile_shadow_docs: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-docs/direct', maxBytes: 4 * MB },
   admin_app_profile_shadow_fx: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-fx/direct', maxBytes: 4 * MB },
   admin_app_profile_enhance_local: { scope: 'admin', folder: 'shadow-studio/app-profile/enhance-local/direct', maxBytes: 4 * MB },
@@ -164,7 +165,7 @@ function categoryFor(role, name) {
 function normalizeInput(req, role) {
   const { category, policy } = categoryFor(role, req.body?.category)
   const mimeType = String(req.body?.mime_type || '').trim().toLowerCase()
-  const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[mimeType]
+  const extension = policy.studioBrush ? studioBrushExtension(policy, mimeType) : (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[mimeType]
   const fileSize = Number(req.body?.file_size)
 
   if (category === 'fast_thumbnail' && mimeType !== 'image/webp') {
@@ -175,11 +176,11 @@ function normalizeInput(req, role) {
     )
   }
   if (policy.characterMedia) assertCharacterMediaInput(category, mimeType, fileSize)
-  if (!extension) throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', policy.audio ? 'Choose MP3, M4A, AAC, WAV, or WebM audio' : 'Only JPEG, PNG, or WebP images are allowed')
+  if (!extension) throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', policy.studioBrush ? 'Unsupported Studio brush file type' : policy.audio ? 'Choose MP3, M4A, AAC, WAV, or WebM audio' : 'Only JPEG, PNG, or WebP images are allowed')
   if (category === 'author_store_delivery_logo' && !['image/jpeg', 'image/webp'].includes(mimeType)) {
     throw fail(415, 'DIRECT_UPLOAD_TYPE_INVALID', 'Company logo must be JPEG or WebP')
   }
-  if (!Number.isSafeInteger(fileSize) || fileSize < 16 || fileSize > Math.min(policy.maxBytes, MAX_FILE_BYTES)) {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 16 || fileSize > (policy.studioBrush ? policy.maxBytes : Math.min(policy.maxBytes, MAX_FILE_BYTES))) {
     throw fail(413, 'DIRECT_UPLOAD_SIZE_INVALID', 'Image size is invalid or exceeds its limit')
   }
   const duration = policy.audio ? Number(req.body?.duration_seconds) : null
@@ -316,7 +317,7 @@ function verifyToken(token, owner, role) {
     throw fail(400, 'DIRECT_UPLOAD_TARGET_INVALID', 'Invalid folder upload session')
   }
     if (policy.characterMedia) assertCharacterMediaInput(category, claims.mime, claims.size)
-  const extension = (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[claims.mime]
+  const extension = policy.studioBrush ? studioBrushExtension(policy, claims.mime) : (policy.audio ? AUDIO_EXTENSIONS : MIME_EXTENSIONS)[claims.mime]
   if (!extension || !Number.isSafeInteger(claims.size) || claims.size < 16 || claims.size > policy.maxBytes) {
     throw fail(400, 'DIRECT_UPLOAD_TOKEN_INVALID', 'Invalid uploaded media information')
   }
@@ -330,18 +331,18 @@ function verifyToken(token, owner, role) {
   return { ...claims, category, policy, extension }
 }
 
-async function verifyImageHeader(key, mime, expectedSize, etag = null) {
+async function verifyImageHeader(key, mime, expectedSize, etag = null, studioBrush = false) {
   const response = await r2().send(new GetObjectCommand({
     Bucket: config().bucket,
     Key: key,
-    Range: 'bytes=0-31',
+    Range: studioBrush ? 'bytes=0-255' : 'bytes=0-31',
     ...(etag ? { IfMatch: etag } : {}),
   }))
   const bytes = Buffer.from(await response.Body.transformToByteArray())
   const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
   const isPng = bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && bytes.readUInt32BE(8) === 13 && bytes.toString('ascii', 12, 16) === 'IHDR' && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0
   const isWebp = bytes.length >= 20 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' && bytes.readUInt32LE(4) === expectedSize - 8 && ['VP8 ', 'VP8L', 'VP8X'].includes(bytes.toString('ascii', 12, 16))
-  if (!({ 'image/jpeg': isJpeg, 'image/png': isPng, 'image/webp': isWebp }[mime])) {
+  if (!({ 'image/jpeg': isJpeg, 'image/png': isPng, 'image/webp': isWebp }[mime]) && !(studioBrush && studioBrushExtraHeaderMatches(bytes, mime, expectedSize))) {
     throw fail(415, 'DIRECT_UPLOAD_IMAGE_INVALID', 'Image format does not match the selected file')
   }
 }
@@ -427,14 +428,15 @@ async function finalize(req, res, role, publishStory = false) {
         if (!head.ETag) throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Upload could not be verified; retry the upload')
         await verifyAudioHeader(claims.key, claims.mime, claims.size, head.ETag)
       } else {
-        if ((publishStory || claims.policy.characterMedia) && !head.ETag) {
+        if ((publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') && !head.ETag) {
           throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Image could not be verified')
         }
         await verifyImageHeader(
           claims.key,
           claims.mime,
           claims.size,
-          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped) ? head.ETag : null
+          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') ? head.ETag : null,
+          Boolean(claims.policy.studioBrush)
         )
       }
     } catch (error) {
@@ -467,7 +469,7 @@ async function finalize(req, res, role, publishStory = false) {
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
-      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped) ? { CopySourceIfMatch: head.ETag } : {}),
+      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
       CacheControl: ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
