@@ -167,6 +167,12 @@ import {
 } from '../controllers/authorPagePhotoInteractions.controller.js'
 import { rateLimit } from 'express-rate-limit'
 
+import {
+  getMyStoryPayoutHistoryV2,
+  getMyStoryPayoutDetailV2,
+} from '../controllers/authorStoryPayoutHistoryV2.controller.js'
+
+
 const router = express.Router()
 
 
@@ -334,6 +340,29 @@ router.get('/me', rateLimit({ windowMs: 60000, limit: 1200, standardHeaders: 'dr
 router.get('/me/quest', requireUser, getMyAuthorQuest)
 router.get('/me/income', requireUser, getMyAuthorIncome)
 router.get('/me/story-payout-status', requireUser, getMyAuthorStoryPayoutStatus)
+
+const storyPayoutHistoryReadLimit = rateLimit({
+  windowMs: 60000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req =>
+    String(req.user?.user_id || 'unauthorized'),
+})
+
+router.get(
+  '/me/story-payouts/history-v2',
+  requireUser,
+  storyPayoutHistoryReadLimit,
+  getMyStoryPayoutHistoryV2
+)
+
+router.get(
+  '/me/story-payouts/history-v2/:id',
+  requireUser,
+  storyPayoutHistoryReadLimit,
+  getMyStoryPayoutDetailV2
+)
 router.get('/me/recent-earnings', requireUser, getMyAuthorRecentEarnings)
 router.get('/me/income-report/export-data', requireUser, getMyAuthorIncomeReportExport)
 router.get('/me/top-supporters', requireUser, getMyAuthorTopSupporters)
