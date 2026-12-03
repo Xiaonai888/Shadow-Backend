@@ -6,6 +6,7 @@ import { getMyAuthorStoreBookPending, confirmMyAuthorStoreBookReceived } from '.
 import { submitMyAuthorStoreBookEvidence, getMyAuthorStoreBuyerBookHoldStatuses, getAdminAuthorStoreBookHolds } from '../controllers/authorStoreBookWorkflow.controller.js'
 import { approveAdminAuthorStoreBookHold } from '../controllers/adminAuthorStoreBookApproval.controller.js'
 import express from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { createRateLimit as createStoreReceiptRateLimit } from '../middleware/rateLimit.middleware.js'
 import multer from 'multer'
 import os from 'node:os'
@@ -186,6 +187,43 @@ router.get('/admin/withdrawals', requireAdmin, getAdminAuthorStoreWithdrawals)
 router.get('/admin/withdrawal-notifications', requireAdmin, getAdminAuthorStoreWithdrawalNotifications)
 router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, recordAdminAuthorStoreTransfer)
 
+// Bound receipt requests by IP before authentication, independent of withdrawal ID.
+// Separate the write budget from receipt reads so normal viewing does not block uploads.
+const storeReceiptWriteIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+const storeReceiptReadIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+// These account budgets run only after requireAdmin has authenticated the request.
+const storeReceiptLegacyLimit = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+const storeReceiptReadLimit = rateLimit({
+  windowMs: 60000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
 const storeReceiptInitLimit = createStoreReceiptRateLimit({
   key: 'store-receipt-init',
   windowMs: 60000,
@@ -210,6 +248,7 @@ const requireStoreReceiptJson = (req, res, next) =>
 
 router.post(
   '/admin/withdrawals/:withdrawalId/receipt/init',
+  storeReceiptWriteIpLimit,
   requireAdmin,
   storeReceiptInitLimit,
   requireStoreReceiptJson,
@@ -218,6 +257,7 @@ router.post(
 
 router.post(
   '/admin/withdrawals/:withdrawalId/receipt/finalize',
+  storeReceiptWriteIpLimit,
   requireAdmin,
   storeReceiptFinalizeLimit,
   requireStoreReceiptJson,
@@ -226,13 +266,17 @@ router.post(
 
 router.post(
   '/admin/withdrawals/:withdrawalId/receipt',
+  storeReceiptWriteIpLimit,
   requireAdmin,
+  storeReceiptLegacyLimit,
   uploadAdminAuthorStoreReceipt
 )
 
 router.get(
   '/admin/withdrawals/:withdrawalId/receipt',
+  storeReceiptReadIpLimit,
   requireAdmin,
+  storeReceiptReadLimit,
   getAdminAuthorStoreReceipt
 )
 
