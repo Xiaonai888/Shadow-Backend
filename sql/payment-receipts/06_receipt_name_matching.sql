@@ -23,7 +23,11 @@ begin
   end loop;
   prev:=curr;
  end loop;
- if prev[m+1]<=case when greatest(n,m)>=12 then 2 else 1 end then return 'similar'; end if;
+ if prev[m+1] <= 1
+   or (greatest(n,m) >= 12 and prev[m+1] <= 2)
+then
+  return 'similar';
+end if;
  return 'different';
 end;
 $$;
