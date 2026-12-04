@@ -1,44 +1,27 @@
-import { eventBotKey,safeEventError } from './queue.service.js'
-
-export function createEventWorker({queue,token,send,onError=()=>{}}) {
-  if (!queue?.claim || !queue?.finish || typeof send!=='function') throw new TypeError('Missing event worker dependencies')
-  const report=(code,job,error)=>{try {onError({code,job_id:job?.id||null,language:job?.language||null,message:safeEventError(error)})} catch {}}
-  async function finish(job,state,options) {
-    if (!await queue.finish(job,state,options)) {
-      report('EVENT_LEASE_LOST',job,'Delivery outcome requires review')
-      return {state:'uncertain',id:job.id}
-    }
-    return {state,id:job.id}
-  }
-  return {
-    async run() {
-      const secret=String(typeof token==='function'?token():token||'').trim()
-      if (!/^\d+:[A-Za-z0-9_-]+$/.test(secret)) return {state:'disabled'}
-      const job=await queue.claim()
-      if (!job) return {state:'idle'}
-      const botKey=eventBotKey(secret)
-      const fileId=job.image_url && job.photo_bot_key===botKey?job.photo_file_id:null
-      let sent
-      try {
-        try {sent=await send({token:secret,job,fileId})}
-        catch(error) {
-          if (!fileId || error?.uncertain || error?.status!==400 || error?.code!=='INVALID_FILE_ID') throw error
-          sent=await send({token:secret,job,fileId:null})
-        }
-      } catch(error) {
-        report('EVENT_SEND_FAILED',job,error)
-        const status=Number(error?.status)
-        const code=`TELEGRAM_${Number.isInteger(status)&&status>0?status:'UNKNOWN'}`
-        if (error?.uncertain || !status || status>=500) return finish(job,'uncertain',{code,error})
-        if (status===429) {
-          const delay=Number(error.retryAfter)
-          const retrySeconds=Number.isFinite(delay)&&delay>0?Math.min(86400,Math.max(1,Math.ceil(delay))):60
-          return finish(job,'retry',{code,error,retrySeconds})
-        }
-        return finish(job,'failed',{code,error})
+import { AutoPostError } from './validation.service.js'
+// Durable DB claim precedes each external send. Only a confirmed failure may be retried.
+const safeCode=(e,fallback)=>typeof e?.code==='string'&&/^AAP_[A-Z0-9_]{1,90}$/.test(e.code)?e.code:fallback
+export function createAdminAutoPostWorker({store,credentials,publish,enabled=()=>false,onError=()=>{}}={}){
+  if(!store?.claim||!store?.finish||!store?.expireClaims||![credentials,publish,enabled,onError].every(x=>typeof x==='function'))throw new TypeError('AAP_WORKER_DEPENDENCIES')
+  let running=false
+  const report=code=>{try{onError(code)}catch{}}
+  return Object.freeze({async tick(){
+    if(running||enabled()!==true)return false;running=true
+    try{
+      await store.expireClaims();if(enabled()!==true)return false
+      const job=await store.claim();if(!job)return false
+      let outcome,creds,entered=false
+      const check=async()=>{if(enabled()!==true)throw new AutoPostError('AAP_PUBLISHING_UNAVAILABLE',409)}
+      try{await check();creds=await credentials(job);await check();entered=true
+        const remoteId=await publish(job,creds,{check});outcome={outcome:'published',remoteId}
+      }catch(e){
+        // Known local rejection or explicit provider 4xx only. Unknown exceptions are not replayable.
+        const definite=!entered||e instanceof AutoPostError||e?.definite===true||(e?.uncertain===false&&[400,401,403,404].includes(e?.status))
+        outcome=definite?{outcome:'failed',errorCode:safeCode(e,'AAP_PROVIDER_REJECTED')}:{outcome:'unknown',errorCode:'AAP_SEND_UNCONFIRMED'}
       }
-      if (!Number.isSafeInteger(sent?.messageId) || sent.messageId<=0) return finish(job,'uncertain',{code:'INVALID_TELEGRAM_RESPONSE',error:'No confirmed message ID'})
-      return finish(job,'sent',{messageId:sent.messageId,fileId:job.image_url&&typeof sent.fileId==='string'&&sent.fileId.length<=1024?sent.fileId:null,botKey})
-    }
-  }
+      // Never call publish again if saving confirmation fails. Claim expiry handles reconciliation.
+      try{await store.finish(job,outcome)}catch{report('AAP_FINISH_FAILED');return false}
+      return true
+    }catch{report('AAP_WORKER_FAILED');return false}finally{running=false}
+  }})
 }
