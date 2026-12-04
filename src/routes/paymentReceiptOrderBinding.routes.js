@@ -25,4 +25,12 @@ router.post('/:submissionId/orders/:orderId',edge,guard,requireUser,actor,async(
     return res.status(known?e.statusCode:503).json({ok:false,code:known?e.code:'RECEIPT_BINDING_UNAVAILABLE'})
   }
 })
+router.get('/:submissionId/orders',edge,guard,requireUser,actor,async(req,res)=>{
+  try{return res.json({ok:true,...await service.list(req.user.user_id,req.params.submissionId,Number(req.query.page??1))})}
+  catch(e){
+    const known=/^RECEIPT_[A-Z0-9_]+$/.test(e?.code??'')&&Number.isInteger(e?.statusCode)&&e.statusCode>=400&&e.statusCode<600
+    if(!known)console.error('RECEIPT_ORDER_CANDIDATES_FAILED',String(e?.name??'Error'))
+    return res.status(known?e.statusCode:503).json({ok:false,code:known?e.code:'RECEIPT_BINDING_UNAVAILABLE'})
+  }
+})
 export default router
