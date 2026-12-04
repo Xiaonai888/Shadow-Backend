@@ -280,7 +280,25 @@ router.get(
   getAdminAuthorStoreReceipt
 )
 
-router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
+// Keep withdrawal status changes on a separate budget from receipt uploads.
+const withdrawalStatusIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+const withdrawalStatusAdminLimit = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || req.admin?.sub || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+router.patch('/admin/withdrawals/:withdrawalId/status', withdrawalStatusIpLimit, requireAdmin, withdrawalStatusAdminLimit, updateAdminAuthorStoreWithdrawalStatus)
 
 const authorBookCountryGate = (req, res, next) =>
   isReaderClassificationCountryPolicyEnabled()
