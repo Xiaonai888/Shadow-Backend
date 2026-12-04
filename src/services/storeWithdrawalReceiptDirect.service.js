@@ -99,8 +99,12 @@ async function verifiedHead(c, key, mime, size) {
   return head
 }
 export function isDirectStoreReceiptPath(withdrawalId, path) {
-  if (!UUID.test(String(withdrawalId || ''))) return false
-  return new RegExp(`^store-withdrawals/${withdrawalId}/r2-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\\.(jpg|png|webp)$`, 'i').test(String(path || ''))
+  const id = String(withdrawalId || '')
+  if (!UUID.test(id)) return false
+  // Validate the full key with a fixed pattern; never interpolate a supplied ID into a regex.
+  const key = String(path || '')
+  const match = /^store-withdrawals\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\/r2-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.(jpg|png|webp)$/i.exec(key)
+  return match !== null && match[0] === key && match[1].toLowerCase() === id.toLowerCase()
 }
 export async function promoteStoreWithdrawalReceiptDirect(args) {
   const { c, p } = verify(args)
