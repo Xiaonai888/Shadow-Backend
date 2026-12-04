@@ -17,7 +17,7 @@ function guard(req,res,next){
   if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0) return res.status(415).json({ok:false,code:'RECEIPT_BODY_NOT_ALLOWED'})
   return next()
 }
-router.post('/:submissionId/orders/:orderId',guard,edge,requireUser,actor,async(req,res)=>{
+router.post('/:submissionId/orders/:orderId',edge,guard,requireUser,actor,async(req,res)=>{
   try{return res.json({ok:true,...await service.bind(req.user.user_id,req.params.submissionId,req.params.orderId)})}
   catch(e){
     const known=/^RECEIPT_[A-Z0-9_]+$/.test(e?.code??'')&&Number.isInteger(e?.statusCode)&&e.statusCode>=400&&e.statusCode<600
