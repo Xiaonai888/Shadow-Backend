@@ -15,7 +15,7 @@ function guard(req,res,next){
  if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)!==0)return res.status(415).json({ok:false,code:'RECEIPT_BODY_NOT_ALLOWED'})
  return next()
 }
-router.get('/admin/:submissionId',guard,edge,requireAdmin,admin,async(req,res)=>{
+router.get('/admin/:submissionId',edge,guard,requireAdmin,admin,async(req,res)=>{
  try{return res.json({ok:true,...await inspect(req.params.submissionId)})}
  catch(e){const known=/^RECEIPT_[A-Z0-9_]+$/.test(e?.code??'')&&Number.isInteger(e?.statusCode)&&e.statusCode>=400&&e.statusCode<600
   if(!known)console.error('RECEIPT_APPROVAL_READINESS_FAILED',String(e?.name??'Error'))
