@@ -25,9 +25,9 @@ export function createShadowQaAdminHandlers({management}={}){
     batch:wrap(req=>management.batch(req.body)),
     academyPreview:wrap(req=>management.academyPreview(req.body)),
     wordPreview:wrap(req=>{
-      const body=req.body, file=req.file
-      if(!body||Object.keys(body).length!==3||!['scope','language','expected_version'].every(k=>Object.hasOwn(body,k))||!file||file.fieldname!=='file'||!Buffer.isBuffer(file.buffer))throw invalid()
-      return management.wordPreview({filename:file.originalname,mime:file.mimetype,buffer:file.buffer,scope:body.scope,language:body.language,expected_version:integer(body.expected_version,1,2147483647)})
+      const body=req.body
+      if(req.file||req.files||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==4||!['text','scope','language','expected_version'].every(k=>Object.hasOwn(body,k)))throw invalid()
+      return management.wordPreview(body)
     }),
   })
 }
