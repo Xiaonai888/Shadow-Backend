@@ -5,6 +5,8 @@ import { supabase } from '../config/supabase.js'
 import { createReceiptAccess } from '../services/payment-receipt/receiptAccess.service.js'
 import { createReceiptR2 } from '../services/payment-receipt/receiptR2.service.js'
 import { createReceiptApi } from '../services/payment-receipt/receiptApi.service.js'
+import { createReceiptChatNotice } from '../services/payment-receipt/receiptChatNotice.service.js'
+import { sendChatPush } from '../services/chatPush.service.js'
 
 // Mount later at /api/payment-receipts. No multer, multipart, buffer or image route.
 const router=express.Router()
@@ -12,7 +14,7 @@ const limits={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,messa
 const edge=rateLimit({...limits,limit:30})
 const actor=rateLimit({...limits,limit:8,keyGenerator:req=>String(req.user.user_id)})
 let api
-function getApi(){return api??=createReceiptApi({db:supabase,access:createReceiptAccess({db:supabase}),r2:createReceiptR2()})}
+function getApi(){return api??=createReceiptApi({db:supabase,access:createReceiptAccess({db:supabase}),r2:createReceiptR2(),notifySubmitted:createReceiptChatNotice({db:supabase,sendPush:sendChatPush})})}
 router.use((req,res,next)=>{
   res.set('Cache-Control','private, no-store')
   if(process.env.PAYMENT_RECEIPT_ENABLED!=='true')return res.status(404).json({ok:false,code:'RECEIPT_DISABLED'})
