@@ -191,6 +191,8 @@ import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
 import paymentReceiptRoutes from './src/routes/paymentReceipt.routes.js'
 import paymentReceiptCampaignsRoutes from './src/routes/paymentReceiptCampaigns.routes.js'
 import paymentReceiptReviewRoutes from './src/routes/paymentReceiptReview.routes.js'
+import paymentReceiptOrderBindingRoutes from './src/routes/paymentReceiptOrderBinding.routes.js'
+import paymentReceiptApprovalReadinessRoutes from './src/routes/paymentReceiptApprovalReadiness.routes.js'
 import shadowAcademyReaderRoutes from './src/routes/shadowAcademyReader.routes.js'
 import adminShadowAiRoutes from './src/routes/adminShadowAi.routes.js'
 import adminShadowAiChatRoutes from './src/routes/adminShadowAiChat.routes.js'
@@ -551,6 +553,18 @@ app.use(
 app.use(
   '/api/payment-receipt-review',
   paymentReceiptReviewRoutes,
+  receiptRouteNotFound
+)
+
+app.use(
+  '/api/payment-receipt-order-binding',
+  paymentReceiptOrderBindingRoutes,
+  receiptRouteNotFound
+)
+
+app.use(
+  '/api/payment-receipt-approval-readiness',
+  paymentReceiptApprovalReadinessRoutes,
   receiptRouteNotFound
 )
 
