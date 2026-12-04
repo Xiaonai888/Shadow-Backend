@@ -1,27 +1,22 @@
-import test from 'node:test'
-import assert from 'node:assert/strict'
-import {createAdminAutoPostDestinations} from '../src/services/adminAutoPost/destinations.service.js'
-import {createAdminAutoPostRequests} from '../src/services/adminAutoPost/requests.service.js'
-const uuid=i=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`
-const fb=i=>({id:uuid(i),external_id:String(i),display_name:`Page ${i}`,status:'connected',token_expires_at:null,promotion_language:'km',owner_type:'admin',owner_id:'shadow',platform:'facebook'})
-function db(rows){return {from(name){assert.equal(name,'social_media_connections');let items=[...rows],opt={},start=0,end=Infinity;return {select(fields,options){assert.ok(!fields.includes('ciphertext'));opt=options||{};return this},eq(k,v){items=items.filter(r=>r[k]===v);return this},ilike(k,v){items=items.filter(r=>r[k].toLowerCase().includes(v.slice(1,-1).toLowerCase()));return this},order(){items.sort((a,b)=>a.id.localeCompare(b.id));return this},range(a,b){start=a;end=b+1;return this},in(k,vs){items=items.filter(r=>vs.includes(r[k]));return this},limit(v){end=v;return this},then(resolve){resolve({error:null,count:items.length,data:opt.head?null:items.slice(start,end)})}}}}}
-const primary={get:async language=>({language,chatId:'-10011111',kind:'channel',title:'Primary channel',enabled:false})}
-const registry={list:async language=>({language,legacyChatId:'-10011111',botConfigured:true,promotionEnabled:false,items:[{chatId:'-10022222',title:'Extra Group',kind:'group',enabled:true},{chatId:'-10033333',title:'Disabled group',kind:'group',enabled:false}]})}
-const setup=(rows=[],over={})=>createAdminAutoPostDestinations({db:db(rows),primary,registry,canPublish:()=>true,...over})
-test('directory merges both platforms across page boundary',async()=>{const s=setup(Array.from({length:29},(_,i)=>fb(i+1)));const p=await s.list({language:'km',page:1});assert.equal(p.items.length,30);assert.equal(p.hasMore,true);const p2=await s.list({language:'km',page:2});assert.equal(p2.items.length,2);assert.equal(p2.hasMore,false);assert.equal(new Set([...p.items,...p2.items].map(x=>x.id)).size,32)})
-test('offset beyond Facebook list',async()=>{const s=setup();const p=await s.list({language:'km',limit:1,page:2});assert.equal(p.items[0].id,'tg:km:-10022222');assert.equal(p.hasMore,true)})
-test('search matches destinations, not unrelated names',async()=>{const s=setup([fb(1)]);const p=await s.list({language:'km',query:'extra'});assert.deepEqual(p.items.map(x=>x.name),['Extra Group'])})
-test('language and admin ownership enforced',async()=>{const s=setup([fb(1),{...fb(2),owner_type:'author'}, {...fb(3),promotion_language:'en'}]);assert.deepEqual((await s.list({language:'km'})).items.filter(x=>x.platform==='facebook').map(x=>x.id),[`fb:${uuid(1)}`]);await assert.rejects(s.resolve('en',[`fb:${uuid(1)}`]),{code:'AAP_DESTINATION_NOT_READY'})})
-test('promotion disabled does not disable manual primary; disabled additional stays disabled',async()=>{const s=setup();const rows=await s.resolve('km',['tg:km:-10011111','tg:km:-10033333']);assert.equal(rows[0].ready,true);assert.equal(rows[1].ready,false)})
-test('unready runtime and expired Facebook token fail closed',async()=>{const s=setup([{...fb(1),token_expires_at:'2000-01-01T00:00:00Z'}]);assert.equal((await s.resolve('km',[`fb:${uuid(1)}`]))[0].ready,false);assert.equal((await setup([fb(1)],{canPublish:()=>false}).resolve('km',[`fb:${uuid(1)}`]))[0].ready,false)})
-test('mismatching Telegram registry is unavailable',async()=>{const s=setup([],{primary:{get:async language=>({language,chatId:'-10099999'})}});await assert.rejects(s.list({language:'km'}),{code:'AAP_DESTINATION_UNAVAILABLE'})})
-test('rejects invalid language, pagination, duplicate and stale ids',async()=>{const s=setup();for(const q of [{language:'th'},{language:'km',limit:31},{language:'km',page:0},{language:'km',query:'\0'}])await assert.rejects(s.list(q),{code:'AAP_INVALID'});await assert.rejects(s.resolve('km',['tg:km:-10022222','tg:km:-10022222']),{code:'AAP_INVALID'});await assert.rejects(s.resolve('km',['tg:en:-10022222']),{code:'AAP_DESTINATION_NOT_READY'});await assert.rejects(s.resolve('km',['tg:km:-10099999']),{code:'AAP_DESTINATION_NOT_READY'})})
-const input={requestId:uuid(20),content:'Hello',language:'km',destinationIds:['tg:km:-10022222'],mode:'now',scheduledAt:null}
-function requests(over={}){let calls=[],wakes=0;const store={list:async v=>v,create:async (...args)=>{calls.push(args);return {id:uuid(21),revision:1,status:'scheduled'}},action:async (...args)=>{calls.push(args);return {ok:true}}};return {service:createAdminAutoPostRequests({store,destinations:setup(),canQueue:()=>true,wake:()=>wakes++,publicOrigin:'https://media.example.org',...over}),calls,wakes:()=>wakes}}
-test('create only uses server-resolved destinations',async()=>{const r=requests();await r.service.create(uuid(1),input);assert.equal(r.calls[0][2].targets[0].name,'Extra Group');assert.equal(r.wakes(),1);await assert.rejects(r.service.create(uuid(1),{...input,targets:[{}]}),{code:'AAP_INVALID'})})
-test('draft can save while publisher is offline; queue blocked',async()=>{const r=requests({canQueue:()=>false});await assert.rejects(r.service.create(uuid(1),input),{code:'AAP_PUBLISHING_UNAVAILABLE'});await r.service.create(uuid(1),{...input,mode:'draft',destinationIds:[]});assert.equal(r.calls.length,1);assert.equal(r.wakes(),0)})
-test('proofs required and never trust arbitrary image URL',async()=>{const r=requests();await assert.rejects(r.service.create(uuid(1),{...input,mediaProofs:['x'.repeat(32)]}),{code:'AAP_MEDIA_UNAVAILABLE'});await assert.rejects(r.service.create(uuid(1),{...input,imageUrls:['https://bad.example/a.png']}),{code:'AAP_INVALID'});assert.equal(r.calls.length,0)})
-test('verified proof supplies exactly one Cloudflare image',async()=>{const r=requests({verifyMedia:async v=>{assert.equal(v.actorId,uuid(1));assert.equal(v.requestId,input.requestId);return [{key:'admin-auto-post/a.png',url:'https://media.example.org/admin-auto-post/a.png'}]}});await r.service.create(uuid(1),{...input,mediaProofs:['x'.repeat(32)]});assert.equal(r.calls[0][2].media.length,1)})
-test('wrong origin and missing finalized media rejected',async()=>{for(const media of [[],[{key:'admin-auto-post/a.png',url:'https://bad.example/admin-auto-post/a.png'}]]){const r=requests({verifyMedia:async()=>media});await assert.rejects(r.service.create(uuid(1),{...input,mediaProofs:['x'.repeat(32)]}),{code:'AAP_INVALID_MEDIA'});assert.equal(r.calls.length,0)}})
-test('Telegram limits checked before storage and disabled destination blocked',async()=>{const r=requests();await assert.rejects(r.service.create(uuid(1),{...input,content:'a'.repeat(4097)}),{code:'AAP_TELEGRAM_TEXT_LIMIT'});await assert.rejects(r.service.create(uuid(1),{...input,content:'a'.repeat(1025),mediaProofs:['x'.repeat(32)]}),{code:'AAP_TELEGRAM_TEXT_LIMIT'});await assert.rejects(r.service.create(uuid(1),{...input,destinationIds:['tg:km:-10033333']}),{code:'AAP_DESTINATION_NOT_READY'});assert.equal(r.calls.length,0)})
-test('only cancel allowed offline; action revision validated',async()=>{const r=requests({canQueue:()=>false});await assert.rejects(r.service.action(uuid(1),'retry',{id:uuid(2),revision:1,destinationIds:input.destinationIds}),{code:'AAP_PUBLISHING_UNAVAILABLE'});await r.service.action(uuid(1),'cancel',{id:uuid(2),revision:1});await assert.rejects(r.service.action(uuid(1),'cancel',{id:uuid(2),revision:0}),{code:'AAP_INVALID'});assert.equal(r.calls.length,1)})
+import express from 'express'
+import {rateLimit,ipKeyGenerator} from 'express-rate-limit'
+import {requireAdminSession} from '../middleware/adminPermission.middleware.js'
+import {AutoPostError} from '../services/adminAutoPost/validation.service.js'
+// Factory only; mount after worker, storage proof and all integration tests are ready.
+export function createAdminAutoPostRouter(service){
+  if(!service?.list||!service?.destinations||!service?.create||!service?.action)throw new TypeError('AAP_ROUTES_DEPENDENCIES')
+  const router=express.Router()
+  const limit=(n,keyGenerator)=>rateLimit({windowMs:60000,limit:n,...(keyGenerator?{keyGenerator}:{}),standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'AAP_RATE_LIMIT'}})
+  const key=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
+  const reads=limit(30,key),writes=limit(10,key)
+  router.use((req,res,next)=>{res.set('Cache-Control','private, no-store');return next()})
+  router.use(limit(60))
+  router.use(requireAdminSession)
+  router.use((req,res,next)=>req.admin?.has_all_permissions===true?next():res.status(403).json({ok:false,code:'AAP_PERMISSION_REQUIRED'}))
+  const handle=(fn,status=200)=>async(req,res)=>{try{const data=await fn(req);return res.status(status).json({...data,ok:true})}catch(error){const known=error instanceof AutoPostError&&/^AAP_[A-Z0-9_]{1,100}$/.test(error.code)&&[400,403,404,409,413,415,422,429,503].includes(error.status);const code=known?error.code:'AAP_REQUEST_FAILED';if(!known||error.status>=500)console.error('ADMIN_AUTO_POST_ERROR',code);return res.status(known?error.status:500).json({ok:false,code,message:code})}}
+  router.get('/',reads,handle(req=>service.list({...req.query,...(req.query.day===''?{day:null}:{})})))
+  router.get('/destinations',reads,handle(req=>service.destinations(req.query)))
+  router.post('/',writes,handle(req=>service.create(req.admin.admin_id,req.body),201))
+  for(const action of ['reschedule','cancel','retry'])router.post(`/${action}`,writes,handle(req=>service.action(req.admin.admin_id,action,req.body)))
+  return router
+}
