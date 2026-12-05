@@ -3,6 +3,12 @@ import jwt from 'jsonwebtoken'
 // One registry for feature-specific admin uploads. Future categories can be
 // added here without duplicating the proof logic in mediaDirect.routes.js.
 export const ADMIN_FEATURE_DIRECT_CATEGORIES = Object.freeze({
+  admin_auto_post_image: Object.freeze({
+    scope: 'admin',
+    folder: 'admin-auto-post',
+    maxBytes: 2 * 1024 * 1024,
+    folderScoped: true,
+  }),
   admin_studio_brush_image: Object.freeze({ scope: 'admin', folder: 'shadow-studio/brushes/shadow-studio/direct', maxBytes: 25 * 1024 * 1024, folderScoped: true, studioBrush: 'image' }),
   admin_studio_brush_abr: Object.freeze({ scope: 'admin', folder: 'shadow-studio/brushes/shadow-studio/direct', maxBytes: 25 * 1024 * 1024, folderScoped: true, studioBrush: 'abr' }),
   admin_studio_brush_thumbnail: Object.freeze({ scope: 'admin', folder: 'shadow-studio/brush-thumbnails/shadow-studio/direct', maxBytes: 2 * 1024 * 1024, folderScoped: true }),
