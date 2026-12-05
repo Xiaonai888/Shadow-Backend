@@ -74,7 +74,7 @@ function cleanupTempFile(req, res, next) {
 }
 
 function uploadAdvertisementImage(req, res, next) {
-  upload.single('image')(req, res, (error) => {
+  upload.none()(req, res, (error) => {
     if (!error) return next()
 
     removeTempFile(req).catch(() => {})
