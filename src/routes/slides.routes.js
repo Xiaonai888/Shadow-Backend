@@ -45,7 +45,7 @@ const adminSlidesRateLimit = rateLimit({
 })
 
 function uploadSlideImage(req, res, next) {
-  upload.single('image')(req, res, (error) => {
+  upload.none()(req, res, (error) => {
     if (!error) return next()
 
     const status =
