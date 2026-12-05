@@ -368,6 +368,7 @@ const DIRECT_APP_PROFILE_CATEGORIES = Object.freeze({
   'shadow-fx': 'admin_app_profile_shadow_fx',
   'enhance-local': 'admin_app_profile_enhance_local',
   'pic-to-art': 'admin_app_profile_pic_to_art',
+  'qr-barcode': 'admin_app_profile_qr_barcode',
 })
 
 function verifiedDirectAppProfile(req, appKey) {
