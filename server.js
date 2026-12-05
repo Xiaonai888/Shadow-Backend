@@ -168,6 +168,9 @@ import { startTikTokTokenMaintenance } from './src/services/socialMedia/tiktokTo
 import { startTikTokPostingRuntime } from './src/services/socialMedia/tiktokPostingRuntime.service.js'
 import { startSocialPromotionScheduler } from './src/services/socialMedia/runtime.service.js'
 import { startAuthorAutoPostScheduler } from './src/services/socialMedia/authorAutoPostBootstrap.service.js'
+import { createAdminAutoPostBootstrap } from './src/services/adminAutoPost/bootstrap.service.js'
+import { createAdminAutoPostRuntime } from './src/services/adminAutoPost/runtime.service.js'
+import { createAdminAutoPostCleanupStorage } from './src/services/adminAutoPost/cleanupStorage.service.js'
 import { mountAuthorAutoPostRoutes } from './src/routes/authorAutoPostMount.routes.js'
 import adminTelegramEventsRoutes from './src/routes/adminTelegramEvents.routes.js'
 import { startTelegramEventScheduler } from './src/services/telegramEvent/integration.service.js'
@@ -1222,6 +1225,15 @@ app.use('/api/admin/telegram-promotion/primary', adminTelegramPromotionPrimaryRo
 app.use('/api/admin/telegram-promotion', adminTelegramPromotionRoutes)
 app.use('/api/admin/social-promotion', adminSocialPromotionRoutes)
 mountAuthorAutoPostRoutes(app)
+
+const adminAutoPostBootstrap = createAdminAutoPostBootstrap({
+  db: lifecycleSupabase,
+  createRuntime: createAdminAutoPostRuntime,
+  createCleanup: createAdminAutoPostCleanupStorage,
+  onError: code => console.error('ADMIN_AUTO_POST', code),
+})
+
+app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)
 app.use('/api/admin/social-oauth', adminSocialOAuthRoutes)
 app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRoutes)
 app.use('/api/admin/social-oauth-link', adminSocialOAuthLinkRoutes)
@@ -1341,6 +1353,7 @@ app.listen(PORT, () => {
   startTelegramPromotionScheduler()
   startSocialPromotionScheduler()
   void startAuthorAutoPostScheduler()
+  void adminAutoPostBootstrap.start()
   startThreadsTokenMaintenance()
   startTikTokTokenMaintenance()
   startTikTokPostingRuntime()
