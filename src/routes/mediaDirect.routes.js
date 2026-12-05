@@ -160,6 +160,14 @@ function categoryFor(role, name) {
   if (!policy || (role === 'admin' ? policy.scope !== 'admin' : policy.scope === 'admin')) {
     throw fail(403, 'DIRECT_UPLOAD_CATEGORY_DENIED', 'Upload category is not permitted')
   }
+  if (policy.characterMedia) {
+    throw fail(
+      403,
+      'CHARACTER_PRIVATE_UPLOAD_REQUIRED',
+      'Use the private character upload service'
+    )
+  }
+
   return { category, policy }
 }
 
