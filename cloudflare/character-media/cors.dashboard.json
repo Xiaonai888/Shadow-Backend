@@ -1,9 +1,0 @@
-[
-  {
-    "AllowedOrigins": ["https://www.shadowerabook.site"],
-    "AllowedMethods": ["PUT"],
-    "AllowedHeaders": ["Content-Type", "Cache-Control", "Content-Length"],
-    "ExposeHeaders": ["ETag"],
-    "MaxAgeSeconds": 3600
-  }
-]
