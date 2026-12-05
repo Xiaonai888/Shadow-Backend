@@ -326,7 +326,7 @@ router.get(
 router.put(
   '/admin/promotion',
   requireAdmin,
-  runUpload(upload.fields(shadowMallPromotionUploadFields)),
+  runUpload(upload.none()),
   cleanupTempFiles,
   updateAdminShadowMallPromotion
 )
@@ -339,7 +339,7 @@ router.get(
 router.post(
   '/admin/promotions',
   requireAdmin,
-  runUpload(upload.fields(shadowMallPromotionUploadFields)),
+  runUpload(upload.none()),
   cleanupTempFiles,
   createAdminShadowMallPromotion
 )
@@ -356,7 +356,7 @@ router.get(
 router.put(
   '/admin/promotions/:id',
   requireAdmin,
-  runUpload(upload.fields(shadowMallPromotionUploadFields)),
+  runUpload(upload.none()),
   cleanupTempFiles,
   updateAdminShadowMallPromotionById
 )
@@ -380,14 +380,14 @@ router.get(
 router.post(
   '/admin/publishers',
   requireAdmin,
-  runUpload(upload.single('publisher_logo')),
+  runUpload(upload.none()),
   cleanupTempFiles,
   createShadowMallPublisher
 )
 router.put(
   '/admin/publishers/:id',
   requireAdmin,
-  runUpload(upload.single('publisher_logo')),
+  runUpload(upload.none()),
   cleanupTempFiles,
   updateShadowMallPublisher
 )
@@ -486,14 +486,14 @@ router.get(
 router.post(
   '/products',
   requireAdmin,
-  runUpload(upload.fields(shadowMallUploadFields)),
+  runUpload(upload.none()),
   cleanupTempFiles,
   createShadowMallProduct
 )
 router.put(
   '/products/:id',
   requireAdmin,
-  runUpload(upload.fields(shadowMallUploadFields)),
+  runUpload(upload.none()),
   cleanupTempFiles,
   updateShadowMallProduct
 )
