@@ -130,6 +130,7 @@ router.post(
   '/upload',
   requireAdmin,
   galleryLimiter,
+  (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Use Cloudflare R2 Direct Upload.' }),
   uploadGalleryImages,
   cleanupTempFiles,
   async (req, res) => {
