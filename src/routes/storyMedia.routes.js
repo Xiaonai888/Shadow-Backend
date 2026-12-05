@@ -278,7 +278,7 @@ router.use(rateLimit({
 }))
 
 router.use(['/upload-novel-image', '/upload-manga-page', '/upload-manga-page-v2', '/upload-image'], (req, res, next) => {
-  if (req.method !== 'POST' || process.env.MEDIA_LEGACY_UPLOAD_ENABLED === 'true') return next()
+  if (req.method !== 'POST') return next()
   return res.status(410).json({
     ok: false,
     code: 'LEGACY_MEDIA_UPLOAD_DISABLED',
