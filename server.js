@@ -53,6 +53,7 @@ import authorStoreRoutes from './src/routes/authorStore.routes.js'
 import authorPreOrderRoutes from './src/routes/authorPreOrder.routes.js'
 import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
 import publicCharacterDiscoveryRoutes from './src/routes/publicCharacterDiscovery.routes.js'
+import publicCharacterSeoRoutes from './src/routes/publicCharacterSeo.routes.js'
 import { pruneOldCharacterViews } from './src/services/authorCharacterDiscovery.service.js'
 import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistration.routes.js'
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
@@ -1073,6 +1074,7 @@ app.use('/api/authors/media', mediaUploadRouteSpamGuard, authorMediaRoutes)
 app.use('/api/authors', authorRouteSpamGuard, authorsRoutes)
 app.use('/api/author-characters', authorCharacterRoutes)
 app.use('/api/character-discovery', publicCharacterDiscoveryRoutes)
+app.use('/api/character-seo', publicCharacterSeoRoutes)
 app.use('/api/admin/author-characters', adminCharacterRegistrationRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
 app.use('/api/stories', storyManagementSpamGuard, storiesRoutes)
