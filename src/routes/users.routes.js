@@ -43,6 +43,7 @@ import { rateLimit } from 'express-rate-limit'
 import { invalidatePublicStoriesCache } from '../services/publicStoriesResponseCache.service.js'
 import { verifyPasswordResetCode } from '../controllers/readerPasswordResetVerify.controller.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
+import { requireReaderDeviceKey } from '../middleware/readerDeviceKey.middleware.js'
 
 const router = express.Router()
 
@@ -168,15 +169,18 @@ function authDiagnosticStage(feature, stage) {
 router.post('/register',
   authDiagnosticStage('reader_register', 'register_rate_limit'), readerRegisterLimit,
   authDiagnosticStage('reader_register', 'auth_safety_rate_limit'), readerAuthSafetyLimit,
+  requireReaderDeviceKey,
   authDiagnosticStage('reader_register', 'turnstile_verification'), verifyTurnstile,
   registerUser)
 router.post('/login',
   authDiagnosticStage('reader_login', 'login_rate_limit'), readerLoginLimit,
   authDiagnosticStage('reader_login', 'auth_safety_rate_limit'), readerAuthSafetyLimit,
+  requireReaderDeviceKey,
   loginUser)
 router.post('/login/verify',
   authDiagnosticStage('reader_login_verify', 'login_rate_limit'), readerLoginLimit,
   authDiagnosticStage('reader_login_verify', 'auth_safety_rate_limit'), readerAuthSafetyLimit,
+  requireReaderDeviceKey,
   verifyReaderLogin)
 router.post('/forgot-password', readerPasswordRequestLimit, readerAuthSafetyLimit, requestPasswordReset)
 router.post('/verify-reset-code', readerAuthSafetyLimit, readerPasswordResetLimit, verifyPasswordResetCode)
