@@ -64,7 +64,6 @@ import visitorAnalyticsRoutes from './src/routes/visitorAnalytics.routes.js'
 import { createSpamGuard } from './src/middleware/spamGuard.middleware.js'
 import { globalMediaUploadGuard } from './src/middleware/globalMediaUploadGuard.middleware.js'
 import { directUploadIngressGuard } from './src/middleware/directUploadIngressGuard.middleware.js'
-import { directUploadIngressGuard } from './src/middleware/directUploadIngressGuard.middleware.js'
 import { workDetector, startWorkDetectorMonitor } from './src/middleware/workDetector.middleware.js'
 import { ipsEnforcement } from './src/middleware/ipsEnforcement.middleware.js'
 import { sensitivePathGuard } from './src/middleware/sensitivePathGuard.middleware.js'
@@ -541,7 +540,6 @@ app.use(workDetector)
 app.use(ipsEnforcement)
 app.use('/api', directUploadIngressGuard)
 app.locals.directUploadIngressGuardMounted = true
-app.use('/api', directUploadIngressGuard)
 
 const receiptRouteNotFound = (req, res) =>
   res.status(404).json({
