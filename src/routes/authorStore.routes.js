@@ -8,9 +8,6 @@ import { approveAdminAuthorStoreBookHold } from '../controllers/adminAuthorStore
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { createRateLimit as createStoreReceiptRateLimit } from '../middleware/rateLimit.middleware.js'
-import multer from 'multer'
-import os from 'node:os'
-import { unlink } from 'node:fs/promises'
 import { getMyAuthorStoreOfflinePdfGrant, getMyAuthorStorePurchasedPdf } from '../controllers/authorStoreOfflinePdf.controller.js'
 import { requireUnpurchasedAuthorStorePdf } from '../middleware/authorStorePdfCheckoutGuard.middleware.js'
 import { getMyAuthorStorePdfOwnership } from '../controllers/authorStorePdfOwnership.controller.js'
@@ -60,10 +57,12 @@ import {
   finalizeAdminAuthorStoreReceipt,
   getAdminAuthorStoreReceipt,
 } from '../controllers/adminAuthorStoreWithdrawalWorkflow.controller.js'
+import { attachMyAuthorStorePrivatePdf } from '../controllers/authorStorePdf.controller.js'
 import {
-  attachMyAuthorStorePrivatePdf,
-  uploadMyAuthorStorePrivatePdf,
-} from '../controllers/authorStorePdf.controller.js'
+  initAuthorStorePdfDirect,
+  finalizeAuthorStorePdfDirect,
+  disableLegacyAuthorStorePdfUpload,
+} from '../controllers/authorStorePdfDirect.controller.js'
 import {
   connectMyAuthorStoreSalesReports,
   disconnectMyAuthorStoreSalesReports,
@@ -79,67 +78,19 @@ import {
 import { createRateLimit as createIpLimiter } from '../middleware/rateLimit.middleware.js'
 import { requireAdmin } from '../middleware/auth.middleware.js'
 import { getAdminAuthorStoreWithdrawalNotifications } from '../controllers/adminAuthorStoreWithdrawalNotifications.controller.js'
-import { validateAuthorStorePdf, deleteMyAuthorStoreTemporaryPdf } from '../controllers/authorStorePdfGuard.controller.js'
+import { deleteMyAuthorStoreTemporaryPdf } from '../controllers/authorStorePdfGuard.controller.js'
 import authorStoreBookProofRoutes from './authorStoreBookProof.routes.js'
 import authorStoreBookShipmentRoutes from './authorStoreBookShipment.routes.js'
 import authorStoreCustomDeliveryRoutes from './authorStoreCustomDelivery.routes.js'
 
 const router = express.Router()
 
-const privatePdfUpload = multer({
-  dest: os.tmpdir(),
-  limits: {
-    fileSize: 50 * 1024 * 1024,
-    files: 1,
-  },
-  fileFilter: (req, file, callback) => {
-    const originalName = String(file?.originalname || '').toLowerCase()
-
-    if (!originalName.endsWith('.pdf')) {
-      const error = new Error('Only PDF files are allowed')
-      error.statusCode = 400
-      callback(error)
-      return
-    }
-
-    callback(null, true)
-  },
+const privatePdfDirectLimit = createIpLimiter({
+  key: 'author-store-private-pdf-direct',
+  windowMs: 60000,
+  max: 6,
+  identity: req => req.user?.user_id,
 })
-
-const handlePrivatePdfUpload = (req, res, next) => {
-  privatePdfUpload.single('pdf')(req, res, (error) => {
-    if (!error) return next()
-    const tooLarge = error.code === 'LIMIT_FILE_SIZE'
-    const invalid = error instanceof multer.MulterError || error.statusCode === 400
-    console.error('AUTHOR STORE PDF UPLOAD REJECTED:', error)
-    return res.status(tooLarge ? 413 : invalid ? 400 : 500).json({
-      ok: false,
-      code: error.code || 'PDF_UPLOAD_REJECTED',
-      message: tooLarge ? 'PDF exceeds 50 MB' : invalid ? error.message : 'PDF could not be processed by server',
-    })
-  })
-}
-
-function cleanupPrivatePdfTemp(req, res, next) {
-  const filePath = String(req.file?.path || '').trim()
-
-  if (!filePath) {
-    next()
-    return
-  }
-
-  let cleaned = false
-
-  const cleanup = () => {
-    if (cleaned) return
-    cleaned = true
-    unlink(filePath).catch(() => {})
-  }
-
-  res.once('finish', cleanup)
-  res.once('close', cleanup)
-  next()
-}
 
 router.get('/me/products', requireUser, getMyAuthorStoreProducts)
 router.get('/me/promotion', requireUser, getMyAuthorStorePromotion)
@@ -158,14 +109,9 @@ router.post('/me/categories', requireUser, createMyAuthorStoreCategory)
 router.patch('/me/categories/reorder', requireUser, reorderMyAuthorStoreCategories)
 router.delete('/me/categories/:categoryId', requireUser, deleteMyAuthorStoreCategory)
 router.post('/me/products', requireUser, createMyAuthorStoreProduct)
-router.post(
-  '/me/pdfs/upload-private',
-  requireUser,
-  handlePrivatePdfUpload,
-  cleanupPrivatePdfTemp,
-  validateAuthorStorePdf,
-  uploadMyAuthorStorePrivatePdf
-)
+router.post('/me/pdfs/upload-private/init', requireUser, privatePdfDirectLimit, initAuthorStorePdfDirect)
+router.post('/me/pdfs/upload-private/finalize', requireUser, privatePdfDirectLimit, finalizeAuthorStorePdfDirect)
+router.post('/me/pdfs/upload-private', requireUser, disableLegacyAuthorStorePdfUpload)
 router.delete('/me/pdfs/temporary', requireUser, deleteMyAuthorStoreTemporaryPdf)
 router.patch(
   '/me/products/:productId/private-pdf',
