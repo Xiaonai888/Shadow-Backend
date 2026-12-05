@@ -27,6 +27,7 @@ import {
 import { generateSystemUsageReport } from '../services/systemUsageReport.service.js'
 import { getAdminPerformanceDiagnostics } from '../services/adminPerformanceDiagnostics.service.js'
 import { getImageLoadDiagnosticsSnapshot } from './imageLoadDiagnostics.routes.js'
+import { getDirectUploadIngressSnapshot } from '../middleware/directUploadIngressGuard.middleware.js'
 import { readSharedSystemControlProviderUsage } from '../services/sharedMonitoring/sharedMonitoringSystemControl.service.js'
 import databaseIoRoutes from './databaseIo.routes.js'
 import telegramPromotionMonitorRoutes from './telegramPromotionMonitor.routes.js'
@@ -261,6 +262,11 @@ router.get(
         pageRequests,
       }),
       image_diagnostics: getImageLoadDiagnosticsSnapshot(),
+      upload_ingress: {
+        scope: 'backend-process',
+        guard_mounted: req.app.locals.directUploadIngressGuardMounted === true,
+        ...getDirectUploadIngressSnapshot(),
+      },
       anomaly: getSystemUsageAnomalySnapshot(),
       regression: getSystemUsageRegressionState(),
       providers: getSystemUsageProviderState(),
