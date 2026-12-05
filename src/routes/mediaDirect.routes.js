@@ -97,6 +97,7 @@ const CATEGORIES = Object.freeze({
   admin_app_profile_shadow_fx: { scope: 'admin', folder: 'shadow-studio/app-profile/shadow-fx/direct', maxBytes: 4 * MB },
   admin_app_profile_enhance_local: { scope: 'admin', folder: 'shadow-studio/app-profile/enhance-local/direct', maxBytes: 4 * MB },
   admin_app_profile_pic_to_art: { scope: 'admin', folder: 'shadow-studio/app-profile/pic-to-art/direct', maxBytes: 4 * MB },
+  admin_app_profile_qr_barcode: { scope: 'admin', folder: 'shadow-studio/app-profile/qr-barcode/direct', maxBytes: 4 * MB },
   admin_chat_gallery: { scope: 'admin', folder: 'chat-story/gallery', maxBytes: 5 * MB },
 })
 
@@ -428,14 +429,14 @@ async function finalize(req, res, role, publishStory = false) {
         if (!head.ETag) throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Upload could not be verified; retry the upload')
         await verifyAudioHeader(claims.key, claims.mime, claims.size, head.ETag)
       } else {
-        if ((publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') && !head.ETag) {
+        if ((publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) && !head.ETag) {
           throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Image could not be verified')
         }
         await verifyImageHeader(
           claims.key,
           claims.mime,
           claims.size,
-          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') ? head.ETag : null,
+          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? head.ETag : null,
           Boolean(claims.policy.studioBrush)
         )
       }
@@ -469,7 +470,7 @@ async function finalize(req, res, role, publishStory = false) {
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
-      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category === 'admin_app_profile_shadow_studio') ? { CopySourceIfMatch: head.ETag } : {}),
+      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
       CacheControl: ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
