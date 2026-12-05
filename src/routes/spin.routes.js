@@ -108,7 +108,7 @@ router.post('/results', createSpinResult)
 router.delete('/results/:resultId', deleteSpinResult)
 router.delete('/results', clearSpinResults)
 
-router.post('/media', spinUploadRateLimit, uploadImage, uploadSpinMedia)
+router.post('/media', spinUploadRateLimit, (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Legacy spin media upload is disabled.' }), uploadImage, uploadSpinMedia)
 router.delete('/media', deleteSpinMedia)
 
 export default router
