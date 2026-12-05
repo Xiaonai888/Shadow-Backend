@@ -21,6 +21,35 @@ const deviceRevokeLimit = createRateLimit({
 
 router.use(requireUser)
 
+// Only revoke the authenticated session, never another account or a newly
+// activated session. The expected ID guards against stale-tab token alignment.
+router.post('/logout', deviceRevokeLimit, async (req, res) => {
+  const { user_id: userId, session_id: sessionId, device_id: deviceId, jwt_id: jwtId } = req.user || {}
+  if (!userId || !sessionId || !deviceId || !jwtId) {
+    return res.status(401).json({ ok: false, code: 'READER_SESSION_REQUIRED' })
+  }
+  if (req.body?.session_id !== sessionId || req.body?.user_id !== userId || req.body?.jwt_id !== jwtId) {
+    return res.status(409).json({ ok: false, code: 'READER_LOGOUT_SESSION_CHANGED' })
+  }
+  try {
+    const { data, error } = await supabase
+      .from('reader_sessions')
+      .update({ revoked_at: new Date().toISOString(), revoked_reason: 'Reader logout' })
+      .eq('user_id', userId)
+      .eq('id', sessionId)
+      .eq('device_id', deviceId)
+      .eq('jwt_id', jwtId)
+      .is('revoked_at', null)
+      .select('id')
+    if (error) throw error
+    invalidateReaderSessionValidationCache({ userId, deviceId, sessionIds: [sessionId] })
+    return res.status(200).json({ ok: true, revoked_sessions: (data || []).length })
+  } catch (error) {
+    console.error('READER LOGOUT ERROR:', error)
+    return res.status(503).json({ ok: false, code: 'READER_LOGOUT_UNAVAILABLE', message: 'Unable to log out. Please try again.' })
+  }
+})
+
 router.get('/', deviceReadLimit, async (req, res) => {
   if (!req.user?.session_id) {
     return res.status(409).json({
