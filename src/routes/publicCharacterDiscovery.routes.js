@@ -1,6 +1,7 @@
 import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
+import { seoEnabled } from '../services/authorCharacterSeoPolicy.service.js'
 import { getPublicCharacterTop10, getPublicCharacterDetail, recordPublicCharacterView } from '../services/authorCharacterDiscovery.service.js'
 const router = express.Router()
 const common = {windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'CHARACTER_DISCOVERY_RATE_LIMIT',message:'Too many requests. Please retry shortly.'}}
@@ -19,6 +20,9 @@ const handle = fn => async(req,res) => {
 // Never let browser/CDN cache public character payloads after a visibility change.
 router.use((_req,res,next)=>{res.set('Cache-Control','private, no-store');next()})
 router.get('/top10',readLimit,handle(()=>getPublicCharacterTop10()))
-router.get('/:id',readLimit,handle(req=>getPublicCharacterDetail(req.params.id)))
+router.get('/:id', readLimit, handle(async req => ({
+  ...await getPublicCharacterDetail(req.params.id),
+  seo_indexable: seoEnabled()
+})))
 router.post('/:id/view',viewIpLimit,requireUser,viewUserLimit,handle(req=>recordPublicCharacterView(req.params.id,req.user?.user_id)))
 export default router
