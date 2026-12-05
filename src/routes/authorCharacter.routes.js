@@ -4,6 +4,7 @@ import { requireUser } from '../middleware/user.middleware.js'
 import { listCharacters, createCharacter, updateCharacter, deleteCharacter } from '../services/authorCharacter.service.js'
 import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/authorCharacterPurchase.service.js'
 import { getCharacterStoryChoices } from '../services/authorCharacterRelatedStory.service.js'
+import { decorateAuthorizedCharacterMedia } from '../services/authorCharacterPrivateMedia.service.js'
 
 const router = express.Router()
 const rateLimitMessage = { ok: false, code: 'CHARACTER_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' }
@@ -32,7 +33,9 @@ async function listWithWallet(req) {
     if (error?.code !== 'CHARACTER_WALLET_UNAVAILABLE') throw error
     Object.assign(quota, { unit_price_diamonds: 10, diamond_balance: null, purchase_enabled: false, wallet_unavailable: true })
   }
-  return { ...result, quota }
+  // The owner RPC already checked ownership. Keep stable references for the editor.
+  const items = await Promise.all(result.items.map(row => decorateAuthorizedCharacterMedia(row, { owner: true, detail: true })))
+  return { ...result, quota, items }
 }
 router.use(noStore)
 router.get('/me', preAuthIpLimiter, requireUser, userLimiter, handle(listWithWallet))
