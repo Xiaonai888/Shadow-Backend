@@ -1,9 +1,11 @@
 import crypto from 'node:crypto'
 import { supabase } from '../config/supabase.js'
 
-const SESSION_DAYS = 60
+const SESSION_IDLE_DAYS = 30
+const SESSION_MAX_DAYS = 60
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000
-const SESSION_DURATION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000
+const SESSION_IDLE_DURATION_MS = SESSION_IDLE_DAYS * 24 * 60 * 60 * 1000
+const SESSION_MAX_DURATION_MS = SESSION_MAX_DAYS * 24 * 60 * 60 * 1000
 const SESSION_VALIDATION_CACHE_MS = 30 * 1000
 const SESSION_VALIDATION_CACHE_LIMIT = 5000
 
@@ -210,7 +212,7 @@ export async function validateReaderDeviceSession(decoded) {
   const validation = (async () => {
     const { data: session, error } = await supabase
       .from('reader_sessions')
-      .select('id,last_seen_at,expires_at,revoked_at')
+      .select('id,created_at,last_seen_at,expires_at,revoked_at')
       .eq('id', decoded.session_id)
       .eq('user_id', decoded.user_id)
       .eq('device_id', decoded.device_id)
@@ -223,31 +225,45 @@ export async function validateReaderDeviceSession(decoded) {
     }
 
     const nowMs = Date.now()
-    if (new Date(session.expires_at).getTime() <= nowMs) {
+    const createdMs = new Date(session.created_at).getTime()
+    const seenMs = new Date(session.last_seen_at).getTime()
+    const expiryMs = new Date(session.expires_at).getTime()
+    const absoluteExpiry = createdMs + SESSION_MAX_DURATION_MS
+    const effectiveExpiry = Math.min(expiryMs, seenMs + SESSION_IDLE_DURATION_MS, absoluteExpiry)
+    if (!session.created_at || !session.last_seen_at || !session.expires_at ||
+        !Number.isFinite(effectiveExpiry) || effectiveExpiry <= nowMs) {
       return cacheInvalidSession('READER_SESSION_EXPIRED')
     }
 
-    let sessionExpiresAt = session.expires_at
+    let sessionExpiresAt = new Date(effectiveExpiry).toISOString()
 
-    if (nowMs - new Date(session.last_seen_at).getTime() >= TOUCH_INTERVAL_MS) {
+    if (nowMs - seenMs >= TOUCH_INTERVAL_MS) {
       const now = new Date(nowMs).toISOString()
-      sessionExpiresAt = new Date(nowMs + SESSION_DURATION_MS).toISOString()
+      const requestedExpiry = new Date(Math.min(nowMs + SESSION_IDLE_DURATION_MS, absoluteExpiry)).toISOString()
       const { data: touched, error: touchError } = await supabase
         .from('reader_sessions')
         .update({
           last_seen_at: now,
-          expires_at: sessionExpiresAt,
+          expires_at: requestedExpiry,
         })
         .eq('id', session.id)
         .is('revoked_at', null)
         .gt('expires_at', now)
-        .select('id')
+        .gt('last_seen_at', new Date(nowMs - SESSION_IDLE_DURATION_MS).toISOString())
+        .gt('created_at', new Date(nowMs - SESSION_MAX_DURATION_MS).toISOString())
+        .select('id,expires_at')
         .maybeSingle()
 
       if (touchError) throw touchError
       if (!touched) {
         return cacheInvalidSession('READER_SESSION_REVOKED')
       }
+      // Trust the actual DB expiry, including the SQL trigger's cap.
+      const savedExpiry = new Date(touched.expires_at).getTime()
+      if (!touched.expires_at || !Number.isFinite(savedExpiry) || savedExpiry <= Date.now()) {
+        return cacheInvalidSession('READER_SESSION_EXPIRED')
+      }
+      sessionExpiresAt = new Date(Math.min(savedExpiry, absoluteExpiry)).toISOString()
 
       const deviceTouchCutoff = new Date(nowMs - 15 * 60 * 1000).toISOString()
       const { error: deviceError } = await supabase
@@ -260,6 +276,9 @@ export async function validateReaderDeviceSession(decoded) {
       if (deviceError) throw deviceError
     }
 
+    if (new Date(sessionExpiresAt).getTime() <= Date.now()) {
+      return cacheInvalidSession('READER_SESSION_EXPIRED')
+    }
     writeSessionValidationCache(decoded, sessionExpiresAt, validationRevision)
 
     return {
