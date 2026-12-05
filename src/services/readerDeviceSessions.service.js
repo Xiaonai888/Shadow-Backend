@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { supabase } from '../config/supabase.js'
+import { requireReaderDeviceKeyValue } from '../middleware/readerDeviceKey.middleware.js'
 
 const SESSION_IDLE_DAYS = 30
 const SESSION_MAX_DAYS = 60
@@ -128,9 +129,7 @@ export function invalidateReaderSessionValidationCache({
 }
 
 export async function createReaderDeviceSession({ req, userId, deviceKey }) {
-  const key = /^[a-f0-9]{64}$/.test(String(deviceKey || ''))
-    ? deviceKey
-    : crypto.randomBytes(32).toString('hex')
+  const key = requireReaderDeviceKeyValue(deviceKey)
   const deviceInfo = getDeviceInfo(req)
   const jwtId = crypto.randomUUID()
   const { data, error } = await supabase.rpc('reader_register_device_session_v2', {
