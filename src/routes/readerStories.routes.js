@@ -145,6 +145,7 @@ router.post(
   readerStoryActionLimit,
   requireUser,
   enforceReaderStoryDailyLimit,
+  (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Use Cloudflare R2 Direct Upload.' }),
   uploadStoryMedia,
   cleanupStoryMediaTemp,
   createMyReaderStory
