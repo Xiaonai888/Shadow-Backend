@@ -2,9 +2,9 @@ import express from 'express'
 import {rateLimit,ipKeyGenerator} from 'express-rate-limit'
 import {requireAdminSession} from '../middleware/adminPermission.middleware.js'
 import {AutoPostError} from '../services/adminAutoPost/validation.service.js'
-// Factory only; mount after worker, storage proof and all integration tests are ready.
+// Factory only; the startup readiness gate controls activation.
 export function createAdminAutoPostRouter(service){
-  if(!service?.list||!service?.destinations||!service?.create||!service?.action)throw new TypeError('AAP_ROUTES_DEPENDENCIES')
+  if(!service?.list||!service?.destinations||!service?.create||!service?.action||!service?.config||!service?.history)throw new TypeError('AAP_ROUTES_DEPENDENCIES')
   const router=express.Router()
   const options={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'AAP_RATE_LIMIT'}}
   const key=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
@@ -19,7 +19,9 @@ export function createAdminAutoPostRouter(service){
   router.get('/destinations',edge,requireAdminSession,requireAutoPostPermission,reads,handle(req=>service.destinations(req.query)))
   router.post('/',edge,requireAdminSession,requireAutoPostPermission,writes,handle(req=>service.create(req.admin.admin_id,req.body),201))
   for(const action of ['reschedule','cancel','retry'])router.post(`/${action}`,edge,requireAdminSession,requireAutoPostPermission,writes,handle(req=>service.action(req.admin.admin_id,action,req.body)))
-  // Preserve the original protection for unmatched requests without double-counting matched routes.
+  router.get('/config',edge,requireAdminSession,requireAutoPostPermission,reads,handle(()=>service.config()))
+  router.get('/history',edge,requireAdminSession,requireAutoPostPermission,reads,handle(req=>service.history(req.query)))
+  // Preserve protection for unmatched requests without double-counting matched routes.
   router.use(edge,requireAdminSession,requireAutoPostPermission)
   return router
 }
