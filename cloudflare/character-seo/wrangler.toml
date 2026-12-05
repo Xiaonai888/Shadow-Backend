@@ -1,0 +1,28 @@
+# New, dedicated Worker. Confirm name, routes and namespace IDs are unused before deploy.
+# Never attach to /*, /story/*, /event/characters/*, or /sitemap.xml.
+name = "shadow-character-seo"
+main = "static-worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [
+  { pattern = "www.shadowerabook.site/character-preview/*", zone_name = "shadowerabook.site" },
+  { pattern = "www.shadowerabook.site/sitemap-characters*", zone_name = "shadowerabook.site" }
+]
+
+[vars]
+CHARACTER_STATIC_SEO_ENABLED = "false"
+
+[[r2_buckets]]
+binding = "SEO_STOCK"
+bucket_name = "shadow-character-seo-stock"
+
+[[ratelimits]]
+name = "SEO_PREVIEW_LIMITER"
+namespace_id = "731201"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "SEO_SITEMAP_LIMITER"
+namespace_id = "731202"
+simple = { limit = 10, period = 60 }
