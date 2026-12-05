@@ -85,6 +85,15 @@ import authorStoreCustomDeliveryRoutes from './authorStoreCustomDelivery.routes.
 
 const router = express.Router()
 
+// Shared IP budget for private PDF endpoints, before authentication.
+const privatePdfUploadIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
 const privatePdfDirectLimit = createIpLimiter({
   key: 'author-store-private-pdf-direct',
   windowMs: 60000,
@@ -109,9 +118,9 @@ router.post('/me/categories', requireUser, createMyAuthorStoreCategory)
 router.patch('/me/categories/reorder', requireUser, reorderMyAuthorStoreCategories)
 router.delete('/me/categories/:categoryId', requireUser, deleteMyAuthorStoreCategory)
 router.post('/me/products', requireUser, createMyAuthorStoreProduct)
-router.post('/me/pdfs/upload-private/init', requireUser, privatePdfDirectLimit, initAuthorStorePdfDirect)
-router.post('/me/pdfs/upload-private/finalize', requireUser, privatePdfDirectLimit, finalizeAuthorStorePdfDirect)
-router.post('/me/pdfs/upload-private', requireUser, disableLegacyAuthorStorePdfUpload)
+router.post('/me/pdfs/upload-private/init', privatePdfUploadIpLimit, requireUser, privatePdfDirectLimit, initAuthorStorePdfDirect)
+router.post('/me/pdfs/upload-private/finalize', privatePdfUploadIpLimit, requireUser, privatePdfDirectLimit, finalizeAuthorStorePdfDirect)
+router.post('/me/pdfs/upload-private', privatePdfUploadIpLimit, requireUser, disableLegacyAuthorStorePdfUpload)
 router.delete('/me/pdfs/temporary', requireUser, deleteMyAuthorStoreTemporaryPdf)
 router.patch(
   '/me/products/:productId/private-pdf',
@@ -226,7 +235,25 @@ router.get(
   getAdminAuthorStoreReceipt
 )
 
-router.patch('/admin/withdrawals/:withdrawalId/status', requireAdmin, updateAdminAuthorStoreWithdrawalStatus)
+// Keep withdrawal status changes on a separate budget from receipt uploads.
+const withdrawalStatusIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+const withdrawalStatusAdminLimit = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || req.admin?.sub || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+router.patch('/admin/withdrawals/:withdrawalId/status', withdrawalStatusIpLimit, requireAdmin, withdrawalStatusAdminLimit, updateAdminAuthorStoreWithdrawalStatus)
 
 const authorBookCountryGate = (req, res, next) =>
   isReaderClassificationCountryPolicyEnabled()
