@@ -1,11 +1,54 @@
 import { supabase } from '../config/supabase.js'
 import { characterError, characterInput, characterUuid } from './authorCharacterValidation.service.js'
-const errors={CHARACTER_AUTHOR_REQUIRED:[403,'An active author page is required.'],CHARACTER_QUOTA_FULL:[409,'No character slots available.'],CHARACTER_NOT_FOUND:[404,'Character not found.'],CHARACTER_INVALID_MEDIA:[400,'Image is not registered to this author or character.'],CHARACTER_INVALID_PAYLOAD:[400,'Invalid character data.'],CHARACTER_INVALID_REQUEST_ID:[400,'Invalid request ID.']}
-async function action(userId,action,args={}){if(!userId)throw characterError('LOGIN_REQUIRED','Please sign in.',401);const {data,error}=await supabase.rpc('author_character_action_v1',{p_user_id:String(userId),p_action:action,...args});if(error){const known=errors[error.message];if(known)throw characterError(error.message,known[1],known[0]);console.error('[author-character]',error.code);throw characterError('CHARACTER_SERVICE_ERROR','Character Registration is unavailable. Please retry.',503)}if(data?.ok!==true)throw characterError('CHARACTER_SERVICE_ERROR','Invalid server response.',503);return data}
-function bounded(value,fallback,max){const n=Number(value);return Number.isSafeInteger(n)&&n>=1?Math.min(max,n):fallback}
-export const listCharacters=(userId,query={})=>action(userId,'list',{p_search:typeof query.search==='string'?query.search.trim().slice(0,100):'',p_page:bounded(query.page,1,100000),p_limit:bounded(query.limit,20,20)})
-export const createCharacter=(userId,body)=>action(userId,'create',{p_request_id:characterUuid(body?.request_id),p_payload:characterInput(body)})
-export const updateCharacter=(userId,id,body)=>action(userId,'update',{p_id:characterUuid(id),p_payload:characterInput(body)})
-export const deleteCharacter=(userId,id)=>action(userId,'delete',{p_id:characterUuid(id)})
-// Called only by a trusted Cloudflare finalize handler after server-side file verification.
-export async function registerCharacterMedia({authorId,url,objectKey,kind,bytes}){if(!authorId||!objectKey||!['profile','gallery'].includes(kind)||!Number.isSafeInteger(bytes)||bytes<16||bytes>(kind==='profile'?204800:512000))throw characterError('CHARACTER_INVALID_MEDIA','Invalid verified character image.');const {error}=await supabase.from('author_character_media').insert({author_id:String(authorId),url,object_key:objectKey,kind,bytes});if(error)throw error;return true}
+import { characterRelatedStoryArgs } from './authorCharacterRelatedStory.service.js'
+import { invalidateCharacterTop10 } from './authorCharacterDiscovery.service.js'
+
+const errors = Object.freeze({
+  CHARACTER_AUTHOR_REQUIRED: [403, 'An active author page is required.'],
+  CHARACTER_ACCOUNT_CONFLICT: [409, 'Author account conflict. Contact support.'],
+  CHARACTER_QUOTA_FULL: [409, 'No character slots available.'],
+  CHARACTER_NOT_FOUND: [404, 'Character not found.'],
+  CHARACTER_INVALID_MEDIA: [400, 'Image is not registered to this author or character.'],
+  CHARACTER_INVALID_PAYLOAD: [400, 'Invalid character data.'],
+  CHARACTER_INVALID_REQUEST_ID: [400, 'Invalid request ID.'],
+  CHARACTER_INVALID_RELATED_STORY: [400, 'Select a published story from your own author page.'],
+})
+
+async function action(userId, operation, args = {}) {
+  if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
+  const { data, error } = await supabase.rpc('author_character_action_v2', {
+    p_user_id: String(userId), p_action: operation, ...args,
+  })
+  if (error) {
+    const known = Object.hasOwn(errors, error.message) ? errors[error.message] : null
+    if (known) throw characterError(error.message, known[1], known[0])
+    console.error('[author-character]', error.code || 'UNKNOWN')
+    throw characterError('CHARACTER_SERVICE_ERROR', 'Character Registration is unavailable. Please retry.', 503)
+  }
+  if (data?.ok !== true) throw characterError('CHARACTER_SERVICE_ERROR', 'Invalid server response.', 503)
+  // Cross-instance reads also recheck eligibility in public_cards_v1.
+  if (operation !== 'list') invalidateCharacterTop10()
+  return data
+}
+function bounded(value, fallback, max) {
+  const n = Number(value)
+  return Number.isSafeInteger(n) && n >= 1 ? Math.min(max, n) : fallback
+}
+export const listCharacters = (userId, query = {}) => action(userId, 'list', {
+  p_search: typeof query.search === 'string' ? query.search.trim().slice(0, 100) : '',
+  p_page: bounded(query.page, 1, 100000), p_limit: bounded(query.limit, 20, 20),
+})
+export const createCharacter = (userId, body) => action(userId, 'create', {
+  p_request_id: characterUuid(body?.request_id), p_payload: characterInput(body), ...characterRelatedStoryArgs(body),
+})
+export const updateCharacter = (userId, id, body) => action(userId, 'update', {
+  p_id: characterUuid(id), p_payload: characterInput(body), ...characterRelatedStoryArgs(body),
+})
+export const deleteCharacter = (userId, id) => action(userId, 'delete', { p_id: characterUuid(id) })
+// Existing compatibility export; media-direct finalize uses the separate v2 media service.
+export async function registerCharacterMedia({ authorId, url, objectKey, kind, bytes }) {
+  if (!authorId || !objectKey || !['profile','gallery'].includes(kind) || !Number.isSafeInteger(bytes) || bytes < 16 || bytes > (kind === 'profile' ? 204800 : 512000)) throw characterError('CHARACTER_INVALID_MEDIA', 'Invalid verified character image.')
+  const { error } = await supabase.from('author_character_media').insert({ author_id: String(authorId), url, object_key: objectKey, kind, bytes })
+  if (error) throw error
+  return true
+}
