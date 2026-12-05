@@ -555,6 +555,7 @@ router.get('/admin/records', getAdminGenres)
 
 router.post(
   '/admin/upload-banner',
+  (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Use Cloudflare R2 Direct Upload.' }),
   uploadGenreBannerImage,
   cleanupTempFile,
   uploadGenreBanner
