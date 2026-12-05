@@ -3,6 +3,7 @@ import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
 import { listCharacters, createCharacter, updateCharacter, deleteCharacter } from '../services/authorCharacter.service.js'
 import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/authorCharacterPurchase.service.js'
+import { getCharacterStoryChoices } from '../services/authorCharacterRelatedStory.service.js'
 
 const router = express.Router()
 const rateLimitMessage = { ok: false, code: 'CHARACTER_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' }
@@ -21,14 +22,11 @@ const handle = fn => async (req, res) => {
     res.status(status).json({ ok: false, code: error?.code || 'CHARACTER_SERVICE_ERROR', message: status === 500 ? 'Character request failed.' : error.message })
   }
 }
-
 async function listWithWallet(req) {
   const userId = req.user?.user_id
-  // First authorize the active author page using the existing owner-only RPC.
   const result = await listCharacters(userId, req.query)
   const quota = { ...result.quota }
   delete quota.unit_price_cents
-  // Wallet outage must not prevent the author managing existing characters.
   try { Object.assign(quota, await getCharacterPurchaseInfo(userId)) }
   catch (error) {
     if (error?.code !== 'CHARACTER_WALLET_UNAVAILABLE') throw error
@@ -36,12 +34,11 @@ async function listWithWallet(req) {
   }
   return { ...result, quota }
 }
-
 router.use(noStore)
 router.get('/me', preAuthIpLimiter, requireUser, userLimiter, handle(listWithWallet))
+router.get('/me/story-choices', preAuthIpLimiter, requireUser, userLimiter, handle(req => getCharacterStoryChoices(req.user?.user_id, req.query)))
 router.post('/me/slots/purchase', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
 router.post('/me', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
 router.put('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => updateCharacter(req.user?.user_id, req.params.id, req.body)))
 router.delete('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => deleteCharacter(req.user?.user_id, req.params.id)))
-
 export default router
