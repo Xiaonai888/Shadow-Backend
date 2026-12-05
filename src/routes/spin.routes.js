@@ -84,12 +84,16 @@ function uploadImage(req, res, next) {
     })
   })
 }
-router.use(rateLimit({
+const spinPreAuthLimit = rateLimit({
   windowMs: 60000,
   limit: 1200,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-}))
+})
+
+router.post('/media', spinPreAuthLimit, requireUser, spinRateLimit, spinUploadRateLimit, (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Legacy spin media upload is disabled.' }), uploadImage, uploadSpinMedia)
+
+router.use(spinPreAuthLimit)
 
 router.use(requireUser)
 router.use(spinRateLimit)
@@ -108,7 +112,6 @@ router.post('/results', createSpinResult)
 router.delete('/results/:resultId', deleteSpinResult)
 router.delete('/results', clearSpinResults)
 
-router.post('/media', spinUploadRateLimit, (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Legacy spin media upload is disabled.' }), uploadImage, uploadSpinMedia)
 router.delete('/media', deleteSpinMedia)
 
 export default router
