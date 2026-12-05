@@ -1,0 +1,38 @@
+name: Backend direct-upload protection
+on:
+  push:
+    paths:
+      - 'server.js'
+      - 'src/**'
+      - 'scripts/check-direct-upload-guard.mjs'
+      - '.github/workflows/backend-direct-upload-guard.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  pull_request:
+    paths:
+      - 'server.js'
+      - 'src/**'
+      - 'scripts/check-direct-upload-guard.mjs'
+      - '.github/workflows/backend-direct-upload-guard.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upload-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check entrypoint syntax
+        run: node --check server.js
+      - name: Test ingress policy and regression checker
+        run: node --test src/tests/directUploadIngressGuard.test.mjs src/tests/directUploadRegressionGuard.test.mjs
+      - name: Verify installed protection and inventory remaining parser candidates
+        run: node scripts/check-direct-upload-guard.mjs
