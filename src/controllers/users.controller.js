@@ -6,6 +6,7 @@ import { getReaderSecuritySettings, createReaderEmailChallenge, consumeReaderEma
 import { recordReaderLoginIssue } from '../services/readerLoginIssueMonitor.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import lifecycleServiceModule from '../services/accountLifecycle.service.cjs'
+import { requireReaderDeviceKeyValue } from '../middleware/readerDeviceKey.middleware.js'
 
 const accountLifecycle = lifecycleServiceModule.createAccountLifecycleService(supabase)
 
@@ -563,10 +564,7 @@ const settings = await getReaderSecuritySettings(data.id)
     const pinRequired = Boolean(settings.pin_hash)
 
     if (emailRequired || pinRequired) {
-      const suppliedKey = String(req.body.deviceKey || '')
-      const deviceKey = /^[a-f0-9]{64}$/.test(suppliedKey)
-        ? suppliedKey
-        : crypto.randomBytes(32).toString('hex')
+      const deviceKey = requireReaderDeviceKeyValue(req.body?.deviceKey)
       mark('check_challenge_limit')
       const { count, error: countError } = await supabase
         .from('reader_security_challenges')
