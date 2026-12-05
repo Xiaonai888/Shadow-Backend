@@ -88,7 +88,7 @@ router.post(
   createManualPayment
 )
 router.post('/manual/cancel/:orderId', purchasePreAuthLimit, requireUser, purchaseWriteLimit, cancelManualPayment)
-router.post('/manual/proof/:orderId', purchasePreAuthLimit, requireUser, purchaseWriteLimit, upload.single('proof_image'), submitManualPaymentProof)
+router.post('/manual/proof/:orderId', purchasePreAuthLimit, requireUser, purchaseWriteLimit, (req, res) => res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Legacy payment proof upload is disabled.' }), upload.single('proof_image'), submitManualPaymentProof)
 router.get('/manual/status/:orderId', purchasePreAuthLimit, requireUser, purchaseReadLimit, getManualPaymentStatus)
 router.get('/manual/events/:orderId', purchasePreAuthLimit, requireUser, purchaseReadLimit, openPaymentEventStream)
 router.get('/credit-notices/next', purchasePreAuthLimit, requireUser, purchaseReadLimit, getNextDiamondCreditNotice)
