@@ -52,6 +52,8 @@ import authorMediaRoutes from './src/routes/authorMedia.routes.js'
 import authorStoreRoutes from './src/routes/authorStore.routes.js'
 import authorPreOrderRoutes from './src/routes/authorPreOrder.routes.js'
 import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
+import publicCharacterDiscoveryRoutes from './src/routes/publicCharacterDiscovery.routes.js'
+import { pruneOldCharacterViews } from './src/services/authorCharacterDiscovery.service.js'
 import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistration.routes.js'
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
 import authorPreOrderReportsRoutes from './src/routes/authorPreOrderReports.routes.js'
@@ -1067,6 +1069,7 @@ app.use('/api/users', accountAccessSpamGuard, usersRoutes)
 app.use('/api/authors/media', mediaUploadRouteSpamGuard, authorMediaRoutes)
 app.use('/api/authors', authorRouteSpamGuard, authorsRoutes)
 app.use('/api/author-characters', authorCharacterRoutes)
+app.use('/api/character-discovery', publicCharacterDiscoveryRoutes)
 app.use('/api/admin/author-characters', adminCharacterRegistrationRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
 app.use('/api/stories', storyManagementSpamGuard, storiesRoutes)
@@ -1302,7 +1305,20 @@ app.listen(PORT, () => {
   if (process.env.BOOST_ANALYTICS_RETENTION_ENABLED === 'true') startBoostAnalyticsRetention()
   console.log(`Shadow Backend running on port ${PORT}`)
   startAuthorStoriesCleanup()
-  startAuthorCharacterMediaCleanup()
+    startAuthorCharacterMediaCleanup()
+  let characterViewPruneRunning = false
+  const characterViewPruneTimer = setInterval(async () => {
+    if (characterViewPruneRunning) return
+    characterViewPruneRunning = true
+    try {
+      await pruneOldCharacterViews()
+    } catch (error) {
+      console.error('[character-view-prune]', error?.code || 'UNKNOWN')
+    } finally {
+      characterViewPruneRunning = false
+    }
+  }, 60 * 60 * 1000)
+  characterViewPruneTimer.unref?.()
   startReaderStoriesCleanup()
   startAuthorCommentCleanup()
   startAuthorPostCleanup()
