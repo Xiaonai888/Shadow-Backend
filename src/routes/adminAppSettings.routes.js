@@ -149,7 +149,7 @@ function runBrushFiles(req, res, next) {
 // Preserve non-Studio clients until their own migration is complete.
 function studioDirectOrLegacy(legacy) {
   return (req, res, next) => {
-    if (String(req.params.appKey || '').trim() !== 'shadow-studio') return legacy(req, res, next)
+    if (String(req.params.appKey || '').trim() !== 'shadow-studio') return res.status(410).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Cloudflare direct brush upload is not available for this app.' })
     if (!req.is('application/json')) {
       return res.status(415).json({ ok: false, code: 'LEGACY_MEDIA_UPLOAD_DISABLED', message: 'Cloudflare direct upload is required.' })
     }
@@ -165,7 +165,7 @@ router.post(
   adminAppSettingsWriteLimit,
   requireAdmin,
   (req, res, next) => {
-    if (['shadow-studio', 'shadow-docs', 'shadow-fx', 'enhance-local', 'pic-to-art'].includes(String(req.params.appKey || '').trim())) {
+    if (['shadow-studio', 'shadow-docs', 'shadow-fx', 'enhance-local', 'pic-to-art', 'qr-barcode'].includes(String(req.params.appKey || '').trim())) {
       if (!req.is('application/json')) {
         return res.status(415).json({
           ok: false,
@@ -175,7 +175,7 @@ router.post(
       }
       return next()
     }
-    return runSingle('profile')(req, res, next)
+    return res.status(404).json({ ok: false, message: 'App not found' })
   },
   cleanupTempFiles,
   guardDiskBackedUploads,
