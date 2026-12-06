@@ -3,6 +3,7 @@ import {
   referralEpisodeAccountingReady,
   insertReferralAuthorEarnings,
 } from './referralEpisodeAccounting.service.js'
+import { sellerEpisodeAccountingReady, insertSellerAuthorEarnings } from './sellerEpisodeAccounting.service.js'
 import { getAuthor100PercentEventState } from './author100PercentEvent.service.js'
 import {
   resolveEffectiveAuthorShare,
@@ -1407,6 +1408,10 @@ export async function createAuthorEarningsFromDiamondUnlock({
 
   // Enable only after funding, reporting and refund integration pass staging.
   // Never fall back to the legacy insert on RPC failure: the RPC may have committed.
+  if (sellerEpisodeAccountingReady()) {
+    return insertSellerAuthorEarnings(supabase, rows)
+  }
+
   if (referralEpisodeAccountingReady()) {
     return insertReferralAuthorEarnings(supabase, rows)
   }
