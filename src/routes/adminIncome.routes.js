@@ -142,6 +142,10 @@ function hasValidSummaryPayload(data) {
     typeof data.diamond_gift.reconciliation_status === 'string'
 }
 
+const referralReportingReady =
+  process.env.SHADOW_REFERRAL_REPORTING_READY === 'true' ||
+  process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true'
+
 async function getOptimizedAdminIncomeSummary(req, res) {
   let range
   try {
@@ -171,12 +175,22 @@ async function getOptimizedAdminIncomeSummary(req, res) {
       has_to: Boolean(range.to),
     })
 
-    const result = await supabase.rpc('get_admin_income_summary_aggregates', {
+    const result = await supabase.rpc(
+      referralReportingReady
+        ? 'get_admin_income_summary_aggregates_referral_v2'
+        : 'get_admin_income_summary_aggregates', {
       p_from: range.from,
       p_to: range.to,
     })
     if (result.error) throw result.error
-    if (!hasValidSummaryPayload(result.data)) throw new Error('Invalid income summary aggregate response')
+        if (!hasValidSummaryPayload(result.data)) throw new Error('Invalid income summary aggregate response')
+
+    if (referralReportingReady && (
+      result.data.episode.referral_income_usd == null ||
+      !Number.isFinite(Number(result.data.episode.referral_income_usd))
+    )) {
+      throw new Error('Invalid referral income summary aggregate response')
+    }
     data = result.data
     summaryRpcRetryAt = 0
   } catch (error) {
@@ -229,6 +243,7 @@ async function getOptimizedAdminIncomeSummary(req, res) {
       episode_platform_income_usd: episode.platform_income_usd,
       episode_author_payout_usd: episode.author_net_payout_usd,
       episode_author_earnings_usd: episode.author_earnings_usd,
+      episode_referral_income_usd: episode.referral_income_usd ?? null,
       episode_distributable_revenue_usd: episode.distributable_revenue_usd,
       episode_direct_cost_usd: episode.direct_cost_usd,
       episode_withholding_usd: episode.withholding_usd,
@@ -256,8 +271,9 @@ async function getOptimizedAdminIncomeSummary(req, res) {
 async function getCachedAdminIncomeSummary(req, res) {
   res.set('Cache-Control', 'private, no-store')
   const key = JSON.stringify([
-    String(req.query?.from || '').trim(),
+       String(req.query?.from || '').trim(),
     String(req.query?.to || '').trim(),
+    referralReportingReady ? 'referral-v2' : 'legacy',
   ])
   const now = Date.now()
   const manualRefresh = String(req.query?.load_source || '') === 'manual-refresh'
