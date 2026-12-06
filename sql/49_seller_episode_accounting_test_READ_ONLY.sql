@@ -13,7 +13,8 @@ WITH expected(sig,definer,volatility) AS (VALUES
  UNION ALL SELECT 'DEPENDENCY',x.sig,to_regprocedure(x.sig) IS NOT NULL FROM (VALUES
  ('public.shadow_referral_insert_author_earnings_v1(jsonb)'),('public.shadow_referral_require_funding_tracking_v1()'),('public.shadow_referral_active_referrer_v1(uuid,timestamptz)'),('public.shadow_seller_story_eligible_v1(uuid,uuid)'),('public.shadow_seller_lock_buyer_v1(uuid)')) x(sig)
  UNION ALL SELECT 'DEPENDENCY','funded unlock evidence table',to_regclass('public.shadow_referral_paid_unlock_evidence_v1') IS NOT NULL
- UNION ALL SELECT 'DEPENDENCY','unique canonical earning key',EXISTS(SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attname='unlock_transaction_id' WHERE i.indrelid=to_regclass('public.author_earnings') AND i.indisunique AND i.indisvalid AND i.indpred IS NULL AND i.indnkeyatts=1 AND i.indkey[0]=a.attnum)
+ -- The canonical writer rejects NULL unlock keys; the exact partial unique index is sufficient.
+ UNION ALL SELECT 'DEPENDENCY','unique canonical earning key',EXISTS(SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attname='unlock_transaction_id' WHERE i.indrelid=to_regclass('public.author_earnings') AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indnkeyatts=1 AND i.indkey[0]=a.attnum AND (i.indpred IS NULL OR regexp_replace(lower(pg_get_expr(i.indpred,i.indrelid)), '[[:space:]()]', '', 'g')='unlock_transaction_idisnotnull'))
  UNION ALL SELECT 'MATH','90 paid: 9 commission',public.shadow_seller_commission_amount_v1('episode','same_as_referral',100,90,63)=9
  UNION ALL SELECT 'MATH','50 percent excluded',public.shadow_seller_commission_amount_v1('episode','same_as_referral',100,50,35)=0
  UNION ALL SELECT 'MATH','free excluded',public.shadow_seller_commission_amount_v1('episode','same_as_referral',100,0,0)=0
