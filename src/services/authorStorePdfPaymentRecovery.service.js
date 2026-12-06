@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js'
+import { claimSellerVerifiedAba } from './sellerPdfVerifiedAba.service.js'
 import { verifyAuthorStorePdfAbaPayment } from './authorStorePdfAbaVerify.service.js'
 import { createAuthorStorePaidNotificationsSafely } from './authorStorePageNotifications.service.js'
 import { sendAuthorStorePdfCompletedReports } from '../controllers/authorStore.controller.js'
@@ -302,7 +303,10 @@ async function recheckAuthorStorePdfOrderUncached(buyerId, orderId) {
   }
 
   const now = new Date().toISOString()
-  const { data: claimed, error: claimError } = await supabase
+  const sellerClaim = await claimSellerVerifiedAba(supabase, order, { verified: verified.verified })
+  const { data: claimed, error: claimError } = sellerClaim
+    ? { data: sellerClaim, error: null }
+    : await supabase
     .from('author_store_orders')
     .update({
       status: 'under_review',
