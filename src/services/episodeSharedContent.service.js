@@ -101,11 +101,25 @@ export async function loadEpisodeSharedContent({ storyId, episodeId, version, lo
 
     diagnostic(canWrite ? 'miss' : 'r2_fallback')
     const value = await load()
-    if (!validPayload(value, identity) || !canWrite) return value
+
+    if (!validPayload(value, identity)) {
+      markRequestDiagnostic({
+        episode_shared_content_fill: 'invalid_payload',
+      })
+      return value
+    }
+
+    if (!canWrite) {
+      markRequestDiagnostic({
+        episode_shared_content_fill: 'read_failure',
+      })
+      return value
+    }
 
     try {
       const serialized = JSON.stringify(value)
       const bytes = Buffer.byteLength(serialized)
+
       if (bytes <= MAX_PAYLOAD_BYTES) {
         await getClient(config).send(new PutObjectCommand({
           Bucket: config.bucket,
@@ -115,10 +129,25 @@ export async function loadEpisodeSharedContent({ storyId, episodeId, version, lo
           ContentType: 'application/json',
           CacheControl: 'private, no-store',
         }), { abortSignal: AbortSignal.timeout(R2_TIMEOUT_MS) })
+
+        markRequestDiagnostic({
+          episode_shared_content_fill: 'stored',
+          episode_shared_content_bytes: bytes,
+        })
+      } else {
+        markRequestDiagnostic({
+          episode_shared_content_fill: 'payload_too_large',
+          episode_shared_content_bytes: bytes,
+        })
       }
     } catch {
       diagnostic('write_fallback')
+
+      markRequestDiagnostic({
+        episode_shared_content_fill: 'write_failed',
+      })
     }
+
     return value
   } finally {
     activeOperations -= 1
