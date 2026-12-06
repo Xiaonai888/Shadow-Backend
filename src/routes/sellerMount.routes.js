@@ -1,4 +1,5 @@
 import {registerSellerRuntimeExtensions,registerSellerAdminReadRoutes} from './sellerRuntimeExtensions.routes.js'
+import {registerSellerAdminModeration} from './sellerAdminModeration.routes.js'
 import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
 import {createSellerReadRpc} from '../services/sellerReadRpc.service.js'
 import {createSellerCatalogRpc} from '../services/sellerCatalogRpc.service.js'
@@ -15,12 +16,13 @@ export function createSellerWriteGuard(origins){
   return next()
  }
 }
-export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,codec,adminReady=false,requireAdmin,adminLimit}={}){
+export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,codec,adminReady=false,requireAdmin,adminLimit,adminStatusReady=false,adminWriteLimit,adminOrigins}={}){
  if(typeof Router!=='function')throw new TypeError('Existing Express Router required')
  const readerRouter=Router(),adminRouter=Router()
  readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate)
- // Admin remains independently read-only; require the master gate too.
+ // Admin read and moderation are independently gated; both require master/read readiness.
  if(ready===true&&adminReady===true)registerSellerAdminReadRoutes(adminRouter,{ready:true,db,requireAdmin,adminLimit})
+ registerSellerAdminModeration(adminRouter,{ready,adminReady,adminStatusReady,db,requireAdmin,adminWriteLimit,adminOrigins})
  adminRouter.use(sellerDisabled)
  if(ready!==true){readerRouter.use(sellerDisabled);return {readerRouter,adminRouter}}
  if(typeof requireUser!=='function'||typeof readerLimit!=='function')throw new TypeError('Existing reader auth and spam guard required')
