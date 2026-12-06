@@ -1,15 +1,18 @@
 -- STAGING ONLY. Candidate policy v2. Do not install in production.
 -- Explicit operator gate; a dependency on the old generated column aborts the
 -- whole transaction. Never CASCADE. No history reallocation or policy enable.
+-- Safe when pasted into production: the entire installation is skipped unless the
+-- existing explicit staging gate is present. Do NOT set it on production.
 BEGIN;
-DO $$ BEGIN
+DO $seller_install$
+BEGIN
  IF current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN
-  RAISE EXCEPTION 'SELLER_FUNDING_STAGING_ONLY';
+  RAISE NOTICE 'SKIPPED_STAGING_ONLY: no schema or writer changes applied';
+  RETURN;
  END IF;
  IF EXISTS (SELECT 1 FROM public.shadow_seller_policy_v1 WHERE enabled) THEN
   RAISE EXCEPTION 'SELLER_POLICY_MUST_BE_DISABLED';
  END IF;
-END $$;
 -- Exact native-unit quote; original/paid values are canonical server records.
 -- Candidate interpretation: paid must exceed 50% of original, base Stage and
 -- effective share both >=50%; effective 50% is platform-funded; >50% author.
@@ -46,7 +49,7 @@ BEGIN
 END; $$;
 REVOKE ALL ON FUNCTION public.shadow_seller_funding_quote_v2(text,numeric,numeric,numeric,numeric,numeric,numeric) FROM PUBLIC,anon,authenticated,service_role;
 -- Fail installation if the pure policy does not satisfy the agreed examples.
-DO $$ DECLARE r record; t record; BEGIN
+DECLARE r record; t record; BEGIN
  FOR t IN SELECT * FROM (VALUES
   ('episode',100::numeric,80::numeric,40::numeric,40::numeric,50::numeric,50::numeric,'platform',8::numeric,40::numeric,32::numeric),
   ('episode',100,80,56,24,50,70,'author',8,48,24),
@@ -64,7 +67,7 @@ DO $$ DECLARE r record; t record; BEGIN
   SELECT * INTO STRICT r FROM public.shadow_seller_funding_quote_v2(t.kind,t.original,t.paid,t.author,t.platform,t.stage,t.share);
   IF r.funding_source IS DISTINCT FROM t.source OR r.commission IS DISTINCT FROM t.commission OR r.author_net IS DISTINCT FROM t.author_net OR r.platform_net IS DISTINCT FROM t.platform_net THEN RAISE EXCEPTION 'SELLER_FUNDING_POLICY_TEST_FAILED'; END IF;
  END LOOP;
-END $$;
+END;
 -- Existing journal previously ALWAYS assumed an author debit. Keep legacy
 -- rows unchanged and record the source for new allocations. The generated net
 -- author value must reflect funding source, otherwise reports misstate income.
@@ -87,4 +90,13 @@ ALTER TABLE public.shadow_seller_commissions_v1
    AND ((funding_source='platform' AND author_share_percent_at_sale=50 AND original_platform_amount>=paid_amount*0.10)
     OR (funding_source='author' AND author_share_percent_at_sale>50)))
  );
+END;
+$seller_install$;
 COMMIT;
+
+SELECT 'SQL 67' AS item,
+ CASE WHEN current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on'
+ THEN 'SKIPPED_STAGING_ONLY'
+ WHEN to_regprocedure('public.shadow_seller_funding_quote_v2(text,numeric,numeric,numeric,numeric,numeric,numeric)') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.shadow_seller_commissions_v1') AND attname='net_platform_amount' AND attnum>0 AND NOT attisdropped)
+ THEN 'INSTALLED_STAGING' ELSE 'REVIEW' END AS status;
