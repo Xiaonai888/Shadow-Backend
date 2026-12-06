@@ -9,7 +9,7 @@ SET LOCAL statement_timeout='30s';
 CREATE TEMP TABLE referral_settlement_test_result(test text,status text,detail text) ON COMMIT DROP;
 DO $$
 DECLARE
-  v_user uuid := NULL; -- replace ONLY on isolated staging: 'your-test-user-uuid'::uuid
+  v_user uuid := 'UUID-OF-STAGING-TEST-READER'::uuid; -- replace ONLY on isolated staging: 'your-test-user-uuid'::uuid
   v_actor uuid := gen_random_uuid();
   v_nonce text := replace(gen_random_uuid()::text,'-','');
   v_rpc regprocedure := to_regprocedure('public.shadow_referral_manual_settlement_server_v1(text,uuid,uuid,text,numeric,text,text,boolean)');
