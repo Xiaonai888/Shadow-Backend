@@ -8,6 +8,7 @@ import { createPromotionScheduler } from './scheduler.service.js'
 import { createPromotionMonitor } from './monitoring.service.js'
 import { createPromotionAlertDelivery } from './alertDelivery.service.js'
 import { sendTelegramMessage } from '../telegram.service.js'
+import { runOutsideRequestDiagnostics } from '../trafficDiagnostic.service.js'
 
 const reliabilityRequested=process.env.TELEGRAM_PROMOTION_RELIABILITY_V2_ENABLED==='true'
 const v2Requested=process.env.TELEGRAM_PROMOTION_V2_ENABLED==='true'
@@ -47,6 +48,11 @@ if(v2Requested){
   }
 }
 const scheduler=createPromotionScheduler({queue,source,candidates,worker,recovery,enabled,token,onError,monitor,v2})
-export const startTelegramPromotionScheduler=()=>scheduler.start()
-export const wakeTelegramPromotionScheduler=()=>scheduler.wake()
-export const stopTelegramPromotionScheduler=()=>scheduler.stop()
+export const startTelegramPromotionScheduler = () =>
+  runOutsideRequestDiagnostics(() => scheduler.start())
+
+export const wakeTelegramPromotionScheduler = () =>
+  runOutsideRequestDiagnostics(() => scheduler.wake())
+
+export const stopTelegramPromotionScheduler = () =>
+  scheduler.stop()
