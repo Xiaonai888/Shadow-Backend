@@ -39,11 +39,9 @@ let activeWorker = null
 let pollTimer = null
 
 function enabled() {
-  return String(
-    process.env.HEAVY_MEDIA_WORKER_ENABLED ?? 'true'
-  )
-    .trim()
-    .toLowerCase() !== 'false'
+  // This coordinator handles only manga_page_v2. Processing is device-only;
+  // never start or wake its retired Render worker, regardless of environment.
+  return false
 }
 
 function scheduleNext(delayMs = IDLE_SAFETY_CHECK_MS) {
