@@ -3,7 +3,10 @@ import {createSellerPublicRepository} from './sellerPublicRepository.service.js'
 // No GET attribution or payment mutations. All data resolved by trusted adapters.
 // loadOffers(transaction,{context,storeId,storyIds,mode,viewer}) returns Map
 // keyed by eligible story UUID only, with {eligible:true,authorName,pdf:null|
-// {productId,priceUsd}}. Must apply existing author consent, visibility, age,
+// {productId,priceUsd,authorPageUsername}}. The trusted offer adapter must
+// obtain authorPageUsername from the active author_pages row joined via the
+// canonical product.author_page_id, never a display name or seller input.
+// Must apply existing author consent, visibility, age,
 // country/payment availability and canonical story-to-product relation; no title
 // matching. Never return storage keys, payment URLs or personalized entitlements.
 // Viewer adapter verifies optional session and canonical age access; guests false.
@@ -12,7 +15,12 @@ const notFound=()=>new SellerError('SELLER_STORE_NOT_AVAILABLE',404)
 function pdfView(p){
   if(p===null)return null
   if(!p||typeof p.priceUsd!=='string'||! /^(?:0|[1-9]\d{0,9})\.\d{2}$/.test(p.priceUsd)||p.priceUsd==='0.00')throw invalid()
-  return {productId:sellerUuid(p.productId),priceUsd:p.priceUsd}
+  const productId=sellerUuid(p.productId)
+  // No valid canonical Author Page route means no actionable PDF offer.
+  // Keep the episode/story available. Never guess a username from the title.
+  const authorPageUsername=p.authorPageUsername
+  if(typeof authorPageUsername!=='string'||! /^[a-z0-9_][a-z0-9_.-]{0,79}$/.test(authorPageUsername))return null
+  return {productId,priceUsd:p.priceUsd,authorPageUsername}
 }
 function bookView(b,offer,detail=false){
   if(typeof offer.authorName!=='string'||!offer.authorName.trim()||!Array.isArray(b.category_ids)||b.category_ids.length>10)throw invalid()
