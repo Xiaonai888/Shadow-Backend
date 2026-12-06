@@ -1,8 +1,20 @@
-import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery} from './sellerHttp.js'
+import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
 import {createSellerReadRpc} from '../services/sellerReadRpc.service.js'
+import {createSellerCatalogRpc} from '../services/sellerCatalogRpc.service.js'
 import {SellerError,sellerUuid,sellerPage} from '../services/sellerPolicy.service.js'
-// Read-only preview. All other routes, including admin, remain disabled.
-export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false}={}){
+// Existing read preview plus separately gated owner catalog operations.
+// Only exact configured reader origins may write. No cookies required for owner writes.
+export function createSellerWriteGuard(origins){
+ if(!Array.isArray(origins)||!origins.length||origins.some(v=>{try{const u=new URL(v);return u.origin!==v||u.protocol!=='https:'}catch{return true}}))throw new TypeError('Exact HTTPS reader origins required')
+ const allowed=new Set(origins)
+ return (req,res,next)=>{
+  const origin=req.headers?.origin
+  if(typeof origin!=='string'||!allowed.has(origin))return res.status(403).json({ok:false,code:'SELLER_ORIGIN_DENIED'})
+  if(['POST','PUT'].includes(req.method)&&!/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type']||''))return res.status(415).json({ok:false,code:'SELLER_INVALID_BODY'})
+  return next()
+ }
+}
+export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins}={}){
  if(typeof Router!=='function')throw new TypeError('Existing Express Router required')
  const readerRouter=Router(),adminRouter=Router()
  readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate);adminRouter.use(sellerDisabled)
@@ -14,6 +26,20 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
  readerRouter.get('/me',onlyGet,requireUser,readerLimit,sellerHandler(req=>{sellerQuery(req);return read('overview',actor(req))}))
  readerRouter.get('/me/finance',onlyGet,requireUser,readerLimit,sellerHandler(req=>{sellerQuery(req);return read('finance',actor(req))}))
  readerRouter.get('/me/finance/history',onlyGet,requireUser,readerLimit,sellerHandler(req=>{const q=sellerQuery(req,['page']);return read('history',actor(req),sellerPage(q.page??1))}))
+ if(catalogReady===true){
+  if(typeof readerWriteLimit!=='function')throw new TypeError('Existing write spam guard required')
+  const writeGuard=createSellerWriteGuard(readerOrigins),catalog=createSellerCatalogRpc(db)
+  const readMiddleware=[onlyGet,requireUser,readerLimit],writeMiddleware=[writeGuard,requireUser,readerWriteLimit]
+  const store='/me/store/:storeId'
+  readerRouter.post('/me/store',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.createStore(actor(req),sellerBody(req,['slug','name','bio','avatarUrl'],['slug','name']))}))
+  readerRouter.put(store,...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.updateStore(actor(req),req.params.storeId,sellerBody(req,['name','bio','avatarUrl'],['name','bio','avatarUrl']))}))
+  readerRouter.get(store+'/books',...readMiddleware,sellerHandler(req=>{const q=sellerQuery(req,['page','categoryId']);return catalog.listBooks(actor(req),req.params.storeId,q)}))
+  readerRouter.get(store+'/categories',...readMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.listCategories(actor(req),req.params.storeId)}))
+  readerRouter.put(store+'/categories',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.saveCategory(actor(req),req.params.storeId,sellerBody(req,['categoryId','name','displayOrder'],['name']))}))
+  readerRouter.delete(store+'/categories/:categoryId',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.removeCategory(actor(req),req.params.storeId,req.params.categoryId)}))
+  readerRouter.delete(store+'/books/:storyId',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.removeBook(actor(req),req.params.storeId,req.params.storyId)}))
+  // Book addition/search, public storefront, attribution, admin and payments stay unavailable.
+ }
  readerRouter.use(sellerDisabled)
  return {readerRouter,adminRouter}
 }
