@@ -139,7 +139,7 @@ import adminAccountsRoutes from './src/routes/adminAccounts.routes.js'
 import lifecycleServiceModule from './src/services/accountLifecycle.service.cjs'
 import lifecycleRouterModule from './src/routes/deletedAccounts.routes.cjs'
 import { supabase as lifecycleSupabase } from './src/config/supabase.js'
-import { requireAdminPermission as lifecycleAdminPermission } from './src/middleware/adminPermission.middleware.js'
+import { requireAdminPermission as lifecycleAdminPermission, requireAdminSession } from './src/middleware/adminPermission.middleware.js'
 import adminSupportChatRoutes from './src/routes/adminSupportChat.routes.js'
 import adminSupportChatActionsRoutes from './src/routes/adminSupportChatActions.routes.js'
 import adminSupportChatFoldersRoutes from './src/routes/adminSupportChatFolders.routes.js'
@@ -1142,10 +1142,15 @@ mountSellerRoutes(app, {
   Router: express.Router,
   db: lifecycleSupabase,
   requireUser,
-  requireAdmin,
+  requireAdmin: requireAdminSession,
   readerLimit: readerReadSpamGuard,
   readerWriteLimit: readerActionSpamGuard,
   adminLimit: accountAccessSpamGuard,
+  adminWriteLimit: accountAccessSpamGuard,
+  adminStatusReady: process.env.SHADOW_SELLER_ADMIN_STATUS_READY === 'true',
+  adminOrigins: [
+    'https://admin.shadowerabook.site',
+  ],
   readerOrigins: [
     'https://shadowerabook.site',
     'https://www.shadowerabook.site',
