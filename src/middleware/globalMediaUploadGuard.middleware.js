@@ -123,6 +123,33 @@ function isLegacyCompatibleMutation(req, path) {
 function mediaPolicyBody(req, path) {
   const method = String(req.method || '').toUpperCase()
 
+  // Author photo interactions use a SHA-256 identity,
+  // not a Cloudflare R2 storage key.
+  const isAuthorPhotoInteraction =
+    (
+      method === 'POST' &&
+      /^\/api\/authors\/page\/[^/]+\/photos\/(?:profile|cover)\/(?:react|comments)\/?$/i.test(path)
+    ) ||
+    (
+      method === 'PATCH' &&
+      /^\/api\/authors\/page\/[^/]+\/photos\/(?:profile|cover)\/comments\/[^/]+\/?$/i.test(path)
+    )
+
+  if (
+    isAuthorPhotoInteraction &&
+    req.body &&
+    typeof req.body === 'object' &&
+    !Array.isArray(req.body) &&
+    typeof req.body.photo_key === 'string' &&
+    /^[a-f0-9]{64}$/i.test(req.body.photo_key.trim())
+  ) {
+    const checkedBody = { ...req.body }
+
+    delete checkedBody.photo_key
+
+    return checkedBody
+  }
+
   if (method === 'POST' && path === '/api/authors/me/payment-methods') {
     const body = { ...(req.body || {}) }
     delete body.qr_image_url
