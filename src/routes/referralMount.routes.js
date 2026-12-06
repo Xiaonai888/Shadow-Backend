@@ -8,8 +8,9 @@ import { reportMonth, reportStatus } from '../services/referralAdminReportReposi
 import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
 import { registerReferralPrivateQrRoutes } from '../services/referralPrivateQr.service.js'
 import { registerReferralOwnerReviewRoutes } from '../services/referralOwnerReview.service.js'
+import { resolveMountedReferralSearch, createReferralIncomeDownload } from '../services/referralAdminCompletion.service.js'
 
-const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
+// Search normalization is now shared with referralAdminSearch.service.js.
 export function createReferralReadRpc(db) {
   if (typeof db?.rpc !== 'function') throw new TypeError('Existing Supabase client required')
   return async (action, {user=null,page=1,filter=null,month=null,search=''}={}) => {
@@ -59,11 +60,12 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
   }
   adminRouter.get('/readers',handle(async req=>{
     const q=queryFields(req,['page','search','status']);const page=pageNumber(q.page??1)
-    const s=(q.search??'').trim()
-    if(s.startsWith('@')) throw new ReferralError('REFERRAL_USERNAME_SEARCH_NOT_READY',503)
-    const search=s===''?'':uuidPattern.test(s)?requireUuid(s):referralCode(s)
-    return reportPage(await read('admin_readers',{page,search,filter:reportStatus(q.status??'all')}),page)
+    const status=reportStatus(q.status??'all')
+    const result=await resolveMountedReferralSearch(db,q.search??'')
+    if(!result.found)return {items:[],page,pageSize:10,mayHaveNext:false}
+    return reportPage(await read('admin_readers',{page,search:result.search,filter:status}),page)
   }))
+    adminRouter.get('/income/excel',createReferralIncomeDownload({db}))
   adminRouter.get('/income',handle(async req=>{
     const q=queryFields(req,['month','page']);const page=pageNumber(q.page??1),month=reportMonth(q.month)
     return reportPage(await read('admin_income',{month,page}),page)
