@@ -1,12 +1,7 @@
 import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
-import {
-  createMangaDirectUploadSession,
-  finalizeMangaDirectUploadSession,
-  cancelMangaDirectUploadSession,
-} from '../services/mangaDirectUpload.service.js'
-import { wakeHeavyMediaWorkerCoordinator } from '../services/heavyMediaWorkerCoordinator.service.js'
+import { cancelMangaDirectUploadSession } from '../services/mangaDirectUpload.service.js'
 import {
   createMangaDevicePartsUploadSession,
   finalizeMangaDevicePartsUploadSession,
@@ -58,25 +53,19 @@ function handleRoute(operation, successStatus = 200) {
   }
 }
 
-router.post('/init', mangaDirectSessionLimit, requireUser, handleRoute(
-  ({ userId, body }) => createMangaDirectUploadSession({
-    userId,
-    fileSize: body.file_size,
-    mimeType: body.mime_type,
-    fileName: body.file_name,
-  }),
-  201
-))
-
-router.post('/finalize', mangaDirectSessionLimit, requireUser, handleRoute(async ({ userId, body }) => {
-  const result = await finalizeMangaDirectUploadSession({
-    userId,
-    uploadToken: body.upload_token,
+// Compatibility response for old browser builds. No job is created.
+function retiredUpload(req, res) {
+  return res.status(410).json({
+    ok: false,
+    code: 'MANGA_SERVER_PROCESSING_RETIRED',
+    stage: 'device_process',
+    message: 'Manga must be processed on your device. Refresh Shadow and try again.',
   })
-  wakeHeavyMediaWorkerCoordinator()
-  return result
-}, 202))
+}
 
+router.post(['/init', '/finalize'], mangaDirectSessionLimit, requireUser, retiredUpload)
+
+// Retain authenticated cleanup for old temporary sessions only.
 router.post('/cancel', mangaDirectSessionLimit, requireUser, handleRoute(
   ({ userId, body }) => cancelMangaDirectUploadSession({
     userId,
