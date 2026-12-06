@@ -1,4 +1,8 @@
 import { supabase } from '../config/supabase.js'
+import {
+  referralEpisodeAccountingReady,
+  insertReferralAuthorEarnings,
+} from './referralEpisodeAccounting.service.js'
 import { getAuthor100PercentEventState } from './author100PercentEvent.service.js'
 import {
   resolveEffectiveAuthorShare,
@@ -1401,14 +1405,16 @@ export async function createAuthorEarningsFromDiamondUnlock({
 
   if (!rows.length) return []
 
-    // Enable only after funding, reporting and refund integration pass staging.
+  // Enable only after funding, reporting and refund integration pass staging.
   // Never fall back to the legacy insert on RPC failure: the RPC may have committed.
-  const { data, error } = process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true'
-    ? await supabase.rpc('shadow_referral_insert_author_earnings_v1', { p_rows: rows })
-    : await supabase
-        .from('author_earnings')
-        .insert(rows)
-        .select()
+  if (referralEpisodeAccountingReady()) {
+    return insertReferralAuthorEarnings(supabase, rows)
+  }
+
+  const { data, error } = await supabase
+    .from('author_earnings')
+    .insert(rows)
+    .select()
 
   if (error) throw error
 
