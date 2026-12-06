@@ -21,7 +21,8 @@ const PRODUCT_TYPES = new Set(['book', 'pdf'])
 const PRODUCT_STATUSES = new Set(['draft', 'active', 'hidden'])
 import { handleCallbackQuery } from './telegramPayments.controller.js'
 import { applyDiscoverAuthorStoreCheckoutPrices, buildAuthorStoreCheckoutAttribution } from '../services/discoverAuthorStoreCheckoutPricing.service.js'
-import { attachSellerPdfCheckoutPriceSnapshots } from '../services/sellerPdfCheckoutSnapshot.service.js'
+import { attachSellerPdfCheckoutFundingSnapshot, sellerPdfMoneyMills, sellerPdfMillsToCents } from '../services/sellerPdfCheckoutSnapshot.service.js'
+import { getSellerPdfAuthorShareSnapshot } from '../services/authorRevenue.service.js'
 import { enrichPurchasedPdfVersions } from '../services/authorStorePdfVersion.service.js'
 import {
   applyAdminAuthorOrderFilter,
@@ -1178,6 +1179,11 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
     throw new Error('Author Store financial activation is not configured')
   }
 
+  // Preserve precision even if the staging checkout switch is later disabled.
+  const exactPdfAccounting = process.env.SHADOW_DEPLOYMENT_ENV === 'staging'
+  let exactPlatformMills = 0n
+  let exactAuthorMills = 0n
+  let exactCurrentMills = 0n
   let grossSalesCents = 0
   let platformFeeCents = 0
   let authorIncomeCents = 0
@@ -1198,13 +1204,19 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
     for (const order of rows) {
       paidOrderCount += 1
       grossSalesCents += authorStoreMoneyCents(order.product_subtotal_usd)
-      platformFeeCents += authorStoreMoneyCents(order.platform_fee_usd)
-      const earnedCents = authorStoreMoneyCents(order.author_income_usd) + authorStoreMoneyCents(order.delivery_fee_usd)
-      authorIncomeCents += earnedCents
       const state = String(order.order_status || order.status || '').toLowerCase()
-      if (Date.parse(order.created_at) >= activatedAt &&
-          !['cancelled', 'canceled', 'refunded', 'rejected', 'expired'].includes(state)) {
-        currentIncomeCents += earnedCents
+      const current = Date.parse(order.created_at) >= activatedAt &&
+        !['cancelled', 'canceled', 'refunded', 'rejected', 'expired'].includes(state)
+      if (exactPdfAccounting) {
+        exactPlatformMills += sellerPdfMoneyMills(order.platform_fee_usd)
+        const earnedMills = sellerPdfMoneyMills(order.author_income_usd) + sellerPdfMoneyMills(order.delivery_fee_usd)
+        exactAuthorMills += earnedMills
+        if (current) exactCurrentMills += earnedMills
+      } else {
+        platformFeeCents += authorStoreMoneyCents(order.platform_fee_usd)
+        const earnedCents = authorStoreMoneyCents(order.author_income_usd) + authorStoreMoneyCents(order.delivery_fee_usd)
+        authorIncomeCents += earnedCents
+        if (current) currentIncomeCents += earnedCents
       }
     }
     if (rows.length < AUTHOR_STORE_FINANCE_PAGE_SIZE) break
@@ -1270,10 +1282,14 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
     if (rows.length < AUTHOR_STORE_FINANCE_PAGE_SIZE) break
   }
 
-  const availableBalanceCents = Math.max(
-    0,
-    authorIncomeCents - paidOutCents - pendingBalanceCents - bookPendingBalanceCents
-  )
+  if (exactPdfAccounting) {
+    platformFeeCents = sellerPdfMillsToCents(exactPlatformMills)
+    authorIncomeCents = sellerPdfMillsToCents(exactAuthorMills, { spendable: true })
+    currentIncomeCents = sellerPdfMillsToCents(exactCurrentMills, { spendable: true })
+  }
+  const availableBalanceCents = exactPdfAccounting
+    ? sellerPdfMillsToCents(exactAuthorMills - (BigInt(paidOutCents) + BigInt(pendingBalanceCents) + BigInt(bookPendingBalanceCents)) * 10n, { spendable: true })
+    : Math.max(0, authorIncomeCents - paidOutCents - pendingBalanceCents - bookPendingBalanceCents)
 
   if (![grossSalesCents, platformFeeCents, authorIncomeCents, paidOutCents, pendingBalanceCents, currentIncomeCents, currentPaidOutCents, currentPendingCents, bookPendingBalanceCents, availableBalanceCents].every(Number.isSafeInteger)) {
     throw new Error('Author Store financial balance exceeds supported range')
@@ -2483,6 +2499,9 @@ async function recalculateAuthorStoreConfirmedOrderIncome(order) {
   const items = Array.isArray(order?.items) ? order.items : []
 
   if (!order?.id || !order?.author_page_id || !items.length) return order
+  // Do not recompute an already committed seller allocation using today's
+  // fee promotion; the canonical paid transaction owns these exact amounts.
+  if (order.request_payload?.seller_pdf_accounting_v3?.version === 3) return order
 
   const promoUsedQuantities = await getAuthorStorePromoUsedQuantities(order.author_page_id, {
     excludeOrderId: order.id,
@@ -4222,8 +4241,9 @@ const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
         note: needsDelivery ? buyerProfile?.delivery_note || '' : '',
         request_payload: {
           ...payload,
-          checkout_attribution: attachSellerPdfCheckoutPriceSnapshots(
-          buildAuthorStoreCheckoutAttribution(orderItems), orderItems
+          checkout_attribution: await attachSellerPdfCheckoutFundingSnapshot(
+          buildAuthorStoreCheckoutAttribution(orderItems), orderItems,
+          { authorPageId, resolveShare: getSellerPdfAuthorShareSnapshot }
         ),
         },
         aba_payload: aba.raw || {},
@@ -5397,8 +5417,9 @@ export async function createAuthorStoreBinancePdfCheckout(req, res) {
         subtotal_usd: subtotal,
         platform_fee_usd: income.platform_fee_usd,
         author_income_usd: income.author_income_usd,
-        checkout_attribution: attachSellerPdfCheckoutPriceSnapshots(
-          buildAuthorStoreCheckoutAttribution(orderItems), orderItems
+        checkout_attribution: await attachSellerPdfCheckoutFundingSnapshot(
+          buildAuthorStoreCheckoutAttribution(orderItems), orderItems,
+          { authorPageId: built.authorPageId, resolveShare: getSellerPdfAuthorShareSnapshot }
         ),
         buyer_name: user?.name || user?.username || '',
         buyer_email: user?.email || '',
