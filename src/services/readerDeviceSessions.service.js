@@ -130,6 +130,168 @@ export function invalidateReaderSessionValidationCache({
   }
 }
 
+// Reader Device Recovery
+export async function listReaderRecoveryDevices(userId, deviceKey) {
+  const keyHash = crypto
+    .createHash('sha256')
+    .update(requireReaderDeviceKeyValue(deviceKey))
+    .digest('hex')
+
+  const now = Date.now()
+
+  const { data: sessions, error } = await supabase
+    .from('reader_sessions')
+    .select('device_id,last_seen_at,created_at')
+    .eq('user_id', userId)
+    .is('revoked_at', null)
+    .gt('expires_at', new Date(now).toISOString())
+    .gt(
+      'last_seen_at',
+      new Date(now - SESSION_IDLE_DURATION_MS).toISOString()
+    )
+    .gt(
+      'created_at',
+      new Date(now - SESSION_MAX_DURATION_MS).toISOString()
+    )
+    .order('last_seen_at', { ascending: false })
+    .limit(20)
+
+  if (error) throw error
+
+  const latest = new Map()
+
+  for (const session of sessions || []) {
+    if (!latest.has(session.device_id)) {
+      latest.set(
+        session.device_id,
+        session.last_seen_at
+      )
+    }
+  }
+
+  const ids = [...latest.keys()]
+
+  if (
+    ids.length > 5 ||
+    (sessions || []).length >= 20
+  ) {
+    throw new Error(
+      'READER_RECOVERY_OVER_LIMIT_REVIEW_REQUIRED'
+    )
+  }
+
+  if (!ids.length) {
+    return {
+      needs_target: false,
+      devices: [],
+    }
+  }
+
+  const { data: devices, error: deviceError } =
+    await supabase
+      .from('reader_devices')
+      .select(
+        'id,device_key_hash,device_label,browser_name,os_name'
+      )
+      .eq('user_id', userId)
+      .in('id', ids)
+
+  if (deviceError) throw deviceError
+
+  if ((devices || []).length !== ids.length) {
+    throw new Error(
+      'READER_RECOVERY_DEVICE_LIST_INCOMPLETE'
+    )
+  }
+
+  const byId = new Map(
+    devices.map(device => [device.id, device])
+  )
+
+  const currentIsActive = devices.some(
+    device => device.device_key_hash === keyHash
+  )
+
+  return {
+    needs_target:
+      ids.length === 5 && !currentIsActive,
+
+    devices: ids
+      .filter(
+        id => byId.get(id).device_key_hash !== keyHash
+      )
+      .map(id => ({
+        id,
+        device_label:
+          byId.get(id).device_label || 'Unknown device',
+
+        browser_name:
+          byId.get(id).browser_name || '',
+
+        os_name:
+          byId.get(id).os_name || '',
+
+        last_seen_at: latest.get(id),
+      })),
+  }
+}
+
+export async function recoverReaderDeviceSession({
+  req,
+  userId,
+  deviceKey,
+  challengeId,
+  targetDeviceId,
+}) {
+  const key = requireReaderDeviceKeyValue(deviceKey)
+  const info = getDeviceInfo(req)
+
+  const { data, error } = await supabase
+    .rpc('reader_recover_device_session_v1', {
+      p_user_id: userId,
+      p_challenge_id: challengeId,
+      p_target_device_id: targetDeviceId || null,
+
+      p_device_key_hash: crypto
+        .createHash('sha256')
+        .update(key)
+        .digest('hex'),
+
+      p_device_label: info.device_label,
+      p_browser_name: info.browser_name,
+      p_os_name: info.os_name,
+      p_last_ip: info.last_ip,
+      p_last_user_agent: info.last_user_agent,
+      p_jwt_id: crypto.randomUUID(),
+    })
+    .single()
+
+  if (error) throw error
+
+  if (
+    !data?.device_id ||
+    !data?.session_id ||
+    !data?.jwt_id ||
+    !data?.expires_at
+  ) {
+    throw new Error(
+      'Reader recovery returned incomplete session data'
+    )
+  }
+
+  invalidateReaderSessionValidationCache({
+    userId,
+  })
+
+  return {
+    deviceKey: key,
+    deviceId: data.device_id,
+    sessionId: data.session_id,
+    jwtId: data.jwt_id,
+    expiresAt: data.expires_at,
+  }
+}
+
 export async function createReaderDeviceSession({ req, userId, deviceKey }) {
   const key = requireReaderDeviceKeyValue(deviceKey)
   const deviceInfo = getDeviceInfo(req)
