@@ -14,6 +14,10 @@ const EXTRA_FIELDS = [
   'ttfb_samples', 'sum_ttfb_ms', 'ttfb_slow_800',
   'transfer_samples', 'sum_transfer_ms', 'transfer_slow_1500',
 ]
+// Fixed-cardinality labels only; no user identifiers or raw user agents.
+const ENVIRONMENTS = new Set(['IOS_SAFARI', 'IOS_OTHER_BROWSER', 'IOS_WEBVIEW', 'IOS_APP',
+  'ANDROID_BROWSER', 'ANDROID_APP', 'DESKTOP_BROWSER', 'OTHER_APP', 'OTHER_BROWSER', 'UNKNOWN'])
+const RECOVERY_FIELDS = ['recovery_started', 'recovery_succeeded', 'recovery_failed']
 let acceptedReports = 0
 
 const limiter = rateLimit({
@@ -52,7 +56,7 @@ function validGroup(item, version) {
   if (item.slow_3000 > item.slow_1500 || item.slow_1500 > item.timed) return false
   if (item.timed === 0 && (item.sum_ms !== 0 || item.max_ms !== 0)) return false
   if (item.timed > 0 && (item.max_ms < 1 || item.sum_ms < item.max_ms || item.sum_ms > item.timed * 60000)) return false
-  if (version === 2) {
+  if (version >= 2) {
     for (const field of EXTRA_FIELDS) {
       const limit = field.startsWith('sum_') ? 24_000_000 : 400
       if (!boundedInteger(item[field], limit)) return false
@@ -67,7 +71,13 @@ function validGroup(item, version) {
         item.ttfb_samples + item.timing_phase_unavailable > item.timed ||
         item.transfer_samples + item.timing_phase_unavailable > item.timed) return false
   }
-  return item.timed + item.unavailable + item.load_errors > 0
+  if (version === 3) {
+    for (const field of RECOVERY_FIELDS) {
+      if (!boundedInteger(item[field], 400)) return false
+    }
+  }
+  return item.timed + item.unavailable + item.load_errors > 0 ||
+    (version === 3 && RECOVERY_FIELDS.some((field) => item[field] > 0))
 }
 
 function pruneWindows(now = Date.now()) {
@@ -81,31 +91,36 @@ function newMetrics(source = '', page = '') {
     source, page, timed: 0, unavailable: 0, slow_1500: 0,
     slow_3000: 0, load_errors: 0, sum_ms: 0, max_ms: 0,
   }
-  for (const field of EXTRA_FIELDS) base[field] = 0
+  for (const field of [...EXTRA_FIELDS, ...RECOVERY_FIELDS]) base[field] = 0
   return base
 }
 
 function merge(target, item) {
-  for (const field of [...FIELDS, ...EXTRA_FIELDS]) target[field] += Number(item[field]) || 0
+  for (const field of [...FIELDS, ...EXTRA_FIELDS, ...RECOVERY_FIELDS]) target[field] += Number(item[field]) || 0
   target.max_ms = Math.max(target.max_ms, item.max_ms)
 }
 
-function recordGroups(groups, version) {
+function recordGroups(groups, version, environment = 'UNKNOWN') {
   const now = Date.now()
   pruneWindows(now)
   const hour = Math.floor(now / HOUR_MS) * HOUR_MS
-  const window = WINDOWS.get(hour) || { reports: 0, rows: new Map() }
+  const window = WINDOWS.get(hour) || { reports: 0, rows: new Map(), environments: new Map() }
   window.reports += 1
+  const environmentRow = window.environments.get(environment) || { ...newMetrics(), environment, reports: 0 }
+  environmentRow.reports += 1
   for (const rawItem of groups) {
-    const item = version === 2 ? rawItem : {
+    const item = {
       ...rawItem,
-      ...Object.fromEntries(EXTRA_FIELDS.map((field) => [field, 0])),
+      ...(version === 1 ? Object.fromEntries(EXTRA_FIELDS.map((field) => [field, 0])) : {}),
+      ...(version < 3 ? Object.fromEntries(RECOVERY_FIELDS.map((field) => [field, 0])) : {}),
     }
+    merge(environmentRow, item)
     const key = `${item.source}:${item.page}`
     const row = window.rows.get(key) || newMetrics(item.source, item.page)
     merge(row, item)
     window.rows.set(key, row)
   }
+  window.environments.set(environment, environmentRow)
   WINDOWS.set(hour, window)
   acceptedReports += 1
 }
@@ -116,12 +131,19 @@ function summarize(hours) {
   const sources = new Map()
   const pages = new Map()
   const sourcePages = new Map()
+  const environments = new Map()
   const hourly = []
   const total = newMetrics()
   let reports = 0
   for (const [hour, window] of WINDOWS) {
     if (hour < start) continue
     reports += window.reports
+    for (const item of window.environments.values()) {
+      const row = environments.get(item.environment) || { ...newMetrics(), environment: item.environment, reports: 0 }
+      merge(row, item)
+      row.reports += item.reports
+      environments.set(item.environment, row)
+    }
     const current = newMetrics()
     for (const item of window.rows.values()) {
       merge(current, item)
@@ -150,6 +172,7 @@ function summarize(hours) {
     hours,
     reports,
     totals: format(total),
+    environments: [...environments.values()].map(format).sort((a, b) => b.reports - a.reports),
     sources: [...sources.values()].map(format).sort((a, b) => b.load_errors - a.load_errors || b.slow_3000 - a.slow_3000),
     pages: [...pages.values()].map(format).sort((a, b) => b.slow_3000 - a.slow_3000),
     source_pages: [...sourcePages.values()].map(format).sort((a, b) => b.slow_3000 - a.slow_3000 || b.load_errors - a.load_errors),
@@ -163,6 +186,7 @@ export function getImageLoadDiagnosticsSnapshot() {
     started_at: STARTED_AT,
     status: 'CLIENT_REPORTED_SAMPLED_EVIDENCE',
     schema_version: 2,
+    accepted_payload_versions: [1, 2, 3],
     sample_rate: 0.2,
     accepted_reports_since_start: acceptedReports,
     recent_24h: summarize(24),
@@ -179,6 +203,8 @@ export function getImageLoadDiagnosticsSnapshot() {
       'Image load errors are counted separately from resource timings and may overlap.',
       'Data is held in Render memory for at most 96 hours and is reset on Backend restart.',
       'Client reports are unverified telemetry. Correlate with provider logs before assigning root cause.',
+      'Environment and recovery metrics require v3 reports. Older reports are UNKNOWN; zero recovery events do not establish that recovery was unavailable or successful.',
+      'Recovery events may span reporting intervals: starts count retry attempts, success and failure count terminal outcomes; these are not directly comparable denominators.',
     ],
   }
 }
@@ -195,12 +221,13 @@ router.post('/', limiter, express.text({ type: 'text/plain', limit: '4kb' }), (r
   try { payload = JSON.parse(req.body) } catch {
     return res.status(400).json({ ok: false, code: 'IMAGE_DIAGNOSTIC_INVALID_JSON' })
   }
-  if (![1, 2].includes(payload?.version) || !Array.isArray(payload.groups) ||
+  if (![1, 2, 3].includes(payload?.version) ||
+      (payload.version === 3 && !ENVIRONMENTS.has(payload.environment)) || !Array.isArray(payload.groups) ||
       !payload.groups.length || payload.groups.length > 18 ||
       !payload.groups.every((group) => validGroup(group, payload.version))) {
     return res.status(400).json({ ok: false, code: 'IMAGE_DIAGNOSTIC_INVALID_GROUPS' })
   }
-  recordGroups(payload.groups, payload.version)
+  recordGroups(payload.groups, payload.version, payload.version === 3 ? payload.environment : 'UNKNOWN')
   return res.status(204).end()
 })
 
