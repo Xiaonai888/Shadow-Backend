@@ -1,11 +1,15 @@
 -- STAGING ONLY. Replaces SQL 46's internal writer, preserving SQL 47/48 RPC
 -- contract. No direct RPC grants or activation; existing Referral untouched.
+-- Safe when pasted into production: the entire installation is skipped unless the
+-- existing explicit staging gate is present. Do NOT set it on production.
 BEGIN;
-DO $$ BEGIN
- IF current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN RAISE EXCEPTION 'SELLER_FUNDING_STAGING_ONLY'; END IF;
+DO $seller_install$
+BEGIN
+ IF current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN RAISE NOTICE 'SKIPPED_STAGING_ONLY: no schema or writer changes applied';
+  RETURN; END IF;
  IF EXISTS (SELECT 1 FROM public.shadow_seller_policy_v1 WHERE enabled) THEN RAISE EXCEPTION 'SELLER_POLICY_MUST_BE_DISABLED'; END IF;
  IF to_regprocedure('public.shadow_seller_funding_quote_v2(text,numeric,numeric,numeric,numeric,numeric,numeric)') IS NULL THEN RAISE EXCEPTION 'SELLER_FUNDING_SCHEMA_REQUIRED'; END IF;
-END $$;
+ IF (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('public.shadow_seller_commissions_v1') AND attnum>0 AND NOT attisdropped AND attname IN ('funding_source','original_platform_amount','stage_share_percent_at_sale','author_share_percent_at_sale','net_platform_amount')) <> 5 THEN RAISE EXCEPTION 'SELLER_FUNDING_SCHEMA_REQUIRED'; END IF;
 CREATE OR REPLACE FUNCTION public.shadow_seller_prepare_episode_earning_v1(p_earning public.author_earnings)
 RETURNS public.author_earnings LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $$
 DECLARE e public.author_earnings%ROWTYPE:=p_earning; t public.episode_unlock_transactions%ROWTYPE;
@@ -69,4 +73,12 @@ BEGIN
  RETURN e;
 END; $$;
 REVOKE ALL ON FUNCTION public.shadow_seller_prepare_episode_earning_v1(public.author_earnings) FROM PUBLIC,anon,authenticated,service_role;
+END;
+$seller_install$;
 COMMIT;
+
+SELECT 'SQL 68' AS item,
+ CASE WHEN current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on'
+ THEN 'SKIPPED_STAGING_ONLY'
+ WHEN EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=to_regprocedure('public.shadow_seller_prepare_episode_earning_v1(public.author_earnings)') AND position('shadow_seller_funding_quote_v2' IN p.prosrc)>0)
+ THEN 'INSTALLED_STAGING' ELSE 'REVIEW' END AS status;
