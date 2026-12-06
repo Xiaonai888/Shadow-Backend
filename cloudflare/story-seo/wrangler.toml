@@ -1,6 +1,6 @@
 name = "shadow-story-seo"
 main = "worker.mjs"
-compatibility_date = "2026-12-07"
+compatibility_date = "2026-12-06"
 workers_dev = false
 preview_urls = false
 
