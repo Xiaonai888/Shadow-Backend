@@ -6,13 +6,13 @@ DO $install$
 BEGIN
  IF current_setting('shadow.seller_pdf_staging',true) IS DISTINCT FROM 'on'
  OR current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN
-  RAISE EXCEPTION 'SELLER_PDF_STAGING_ONLY';
+  RAISE NOTICE 'SKIPPED_STAGING_ONLY: no table, function or grant changes applied';
+  RETURN;
  END IF;
  IF NOT EXISTS(SELECT 1 FROM public.shadow_seller_policy_v1 WHERE id=1 AND NOT enabled)
  OR to_regprocedure('public.shadow_seller_pdf_settle_aba_v2(uuid,text,numeric,text,timestamptz)') IS NULL THEN
   RAISE EXCEPTION 'SELLER_PDF_BRIDGE_PREREQUISITES';
  END IF;
-END; $install$;
 CREATE TABLE IF NOT EXISTS public.shadow_seller_pdf_aba_claims_v2 (
  order_id uuid PRIMARY KEY REFERENCES public.shadow_seller_pdf_checkout_snapshot_v1(order_id) ON DELETE RESTRICT,
  outcome text NOT NULL CHECK(outcome IN ('seller','none')),
@@ -64,4 +64,15 @@ BEGIN
 END; $$;
 REVOKE ALL ON FUNCTION public.shadow_seller_pdf_claim_verified_aba_v2(uuid,text,numeric,text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.shadow_seller_pdf_claim_verified_aba_v2(uuid,text,numeric,text) TO service_role;
+END;
+$install$;
 COMMIT;
+
+SELECT 'SQL 70' AS item,
+ CASE WHEN current_setting('shadow.seller_pdf_staging',true) IS DISTINCT FROM 'on'
+ OR current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on'
+ THEN 'SKIPPED_STAGING_ONLY'
+ WHEN to_regclass('public.shadow_seller_pdf_aba_claims_v2') IS NOT NULL
+ AND to_regprocedure('public.shadow_seller_pdf_claim_verified_aba_v2(uuid,text,numeric,text)') IS NOT NULL
+ THEN 'INSTALLED_STAGING'
+ ELSE 'REVIEW' END AS status;
