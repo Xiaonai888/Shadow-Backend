@@ -1,9 +1,11 @@
 // Single mount point. Until the full transaction/payment adapters are verified,
-// expose only the explicitly enabled read preview. Never enable money mutations here.
+// Each write group is separately gated. No admin payment transitions here.
 import { referralPrivateResponse, referralDisabled } from './referralSecurity.middleware.js'
-import { queryFields, referralHandler as handle } from './referralHttp.js'
-import { ReferralError, requireUuid, pageNumber, historyKind, withdrawalStatus, paged, referralCode } from '../services/referralPolicy.service.js'
+import { bodyFields, queryFields, referralHandler as handle } from './referralHttp.js'
+import { ReferralError, requireUuid, pageNumber, historyKind, withdrawalStatus, paged, referralCode, requestKey, diamondAmount } from '../services/referralPolicy.service.js'
 import { reportMonth, reportStatus } from '../services/referralAdminReportRepository.service.js'
+
+import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export function createReferralReadRpc(db) {
@@ -33,7 +35,7 @@ function reportPage(data,page) {
   if(r.page!==page||r.pageSize!==10||!Array.isArray(r.items)||r.items.length>10||typeof r.mayHaveNext!=='boolean') throw new ReferralError('REFERRAL_INVALID_DATABASE_RESPONSE',503)
   return r
 }
-export function createReferralReadRouters({Router,db,requireUser,requireAdmin,readerLimit,adminLimit,ready=false}={}) {
+export function createReferralReadRouters({Router,db,requireUser,requireAdmin,readerLimit,adminLimit,readerWriteLimit,ready=false,writesReady=false,withdrawalReady=false}={}) {
   const readerRouter=Router(),adminRouter=Router()
   for(const r of [readerRouter,adminRouter]) r.use(referralPrivateResponse)
   if(ready!==true) {
@@ -67,8 +69,34 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
   for(const action of ['overview','settings']) adminRouter.get('/'+action,handle(async req=>{queryFields(req);return object(await read('admin_'+action))}))
   adminRouter.get('/risk/:readerId',handle(async req=>{queryFields(req);return object(await read('admin_risk',{user:requireUuid(req.params.readerId)}))}))
   adminRouter.get('/withdrawals',handle(async req=>{const q=queryFields(req,['page','status']);const page=pageNumber(q.page??1);return paged(await read('admin_withdrawals',{page,filter:withdrawalStatus(q.status??'open')}),page)}))
-  // All other routes (including POST and private payment detail)
-  // fail closed; no state-changing function or QR object key is exposed.
+  // Auth and shared read limiter already ran above. Writes get the existing
+  // reader-action limiter as well, with strictly allowlisted JSON input.
+  if(writesReady===true || withdrawalReady===true) {
+    if(typeof readerWriteLimit!=='function') throw new TypeError('Referral write limiter required')
+    const rpc=async(name,args)=>{
+      const {data,error}=await db.rpc(name,args)
+      if(error){
+        const status={REFERRAL_DISABLED:503,REFERRAL_ACCOUNT_NOT_ELIGIBLE:403,REFERRAL_BINDING_NOT_ELIGIBLE:403,REFERRAL_CODE_INVALID:400,REFERRAL_SELF_BIND:400,REFERRAL_ALREADY_BOUND:409,REFERRAL_EXPLICIT_CONSENT_REQUIRED:400,REFERRAL_PAYMENT_PROFILE_REQUIRED:409,REFERRAL_INSUFFICIENT_AVAILABLE_BALANCE:409,REFERRAL_RECOVERY_PENDING:409,REFERRAL_WITHDRAWAL_ALREADY_OPEN:409,REFERRAL_WITHDRAWAL_REPLAY_MISMATCH:409,REFERRAL_WITHDRAWAL_INVALID_TRANSITION:409,REFERRAL_WITHDRAWAL_NOT_FOUND:404,REFERRAL_MINIMUM_WITHDRAWAL_10_USD:400,REFERRAL_WITHDRAWAL_EXACT_CENTS_REQUIRED:400,REFERRAL_INVALID_CONVERSION_RATE:503}
+        if(Object.hasOwn(status,error.message))throw new ReferralError(error.message,status[error.message])
+        throw new ReferralError('REFERRAL_OPERATION_FAILED',503)
+      }
+      return object(data)
+    }
+    const identity=(req,action,code=null,consent=false)=>rpc('shadow_referral_identity_server_v1',{p_user:user(req),p_action:action,p_code:code,p_consent:consent})
+    const payment=(req,action,params={})=>rpc('shadow_referral_reader_payment_server_v1',{p_user:user(req),p_action:action,p_request_key:null,p_diamonds:null,p_request:null,...params})
+    if(writesReady===true){
+      const transfer=createReferralAtomicTransfer(db)
+      readerRouter.post('/code',readerWriteLimit,handle(async req=>{queryFields(req);bodyFields(req,[]);const result=await identity(req,'code');return {code:referralCode(result.code)}}))
+      readerRouter.post('/bind',readerWriteLimit,handle(async req=>{queryFields(req);const b=bodyFields(req,['code','consent'],['code','consent']);if(b.consent!==true)throw new ReferralError('REFERRAL_EXPLICIT_CONSENT_REQUIRED');return identity(req,'bind',referralCode(b.code),true)}))
+      readerRouter.post('/transfer',readerWriteLimit,handle(req=>{queryFields(req);const b=bodyFields(req,['diamonds','key'],['diamonds','key']);return transfer({userId:user(req),diamonds:b.diamonds,requestKey:b.key})}))
+    }
+    if(withdrawalReady===true){
+      readerRouter.get('/payment/terms',handle(req=>{queryFields(req);return payment(req,'terms')}))
+      readerRouter.post('/withdrawals',readerWriteLimit,handle(req=>{queryFields(req);const b=bodyFields(req,['diamonds','key'],['diamonds','key']);return payment(req,'request',{p_request_key:requestKey(b.key),p_diamonds:diamondAmount(b.diamonds).text})}))
+      readerRouter.post('/withdrawals/:id/cancel',readerWriteLimit,handle(req=>{queryFields(req);bodyFields(req,[]);return payment(req,'cancel',{p_request:requireUuid(req.params.id)})}))
+    }
+  }
+  // Other routes, including private QR and admin settlement, fail closed.
   for(const r of [readerRouter,adminRouter]) r.use(referralDisabled)
   return {readerRouter,adminRouter}
 }
