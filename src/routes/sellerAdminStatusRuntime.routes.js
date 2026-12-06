@@ -1,3 +1,5 @@
+import { rateLimit } from 'express-rate-limit'
+
 // Not mounted automatically. Register on the existing Seller admin router,
 // before the disabled catch-all, only behind the master/read/write release gates.
 // The injected origin guard and write limiter must be the existing trusted ones.
@@ -10,7 +12,18 @@ const states=['active','suspended']
 export function registerSellerAdminStatusRoute(router,{ready=false,db,requireAdmin,adminWriteLimit,writeGuard,pinVerifier=verifyPin,isSafeMode=safeMode}={}){
  if(ready!==true)return
  if(typeof router?.post!=='function'||typeof db?.rpc!=='function'||[requireAdmin,adminWriteLimit,writeGuard,pinVerifier,isSafeMode].some(fn=>typeof fn!=='function'))throw new TypeError('Seller owner moderation security adapters required')
- router.post('/stores/:storeId/status',writeGuard,requireAdmin,adminWriteLimit,async(req,res)=>{
+ // Use a shared per-IP budget across all store IDs, before any auth or write checks.
+ const sellerStatusIpLimit=rateLimit({
+  windowMs:60000,
+  limit:30,
+  standardHeaders:'draft-8',
+  legacyHeaders:false,
+  handler:(_req,res)=>{
+   res.set('Cache-Control','private, no-store');res.set('X-Robots-Tag','noindex, nofollow')
+   return deny(res,'SELLER_RATE_LIMITED',429)
+  },
+ })
+ router.post('/stores/:storeId/status',sellerStatusIpLimit,writeGuard,requireAdmin,adminWriteLimit,async(req,res)=>{
   // Also set on the route itself; never cache a moderation response.
   res.set('Cache-Control','private, no-store');res.set('X-Robots-Tag','noindex, nofollow')
   try{
