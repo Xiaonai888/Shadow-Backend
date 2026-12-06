@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import { supabase } from '../config/supabase.js'
 import { requireReaderDeviceKeyValue } from '../middleware/readerDeviceKey.middleware.js'
+import { verifyReaderNetworkTicket } from './readerNetworkTicket.service.js'
+import { recordReaderActivitySecurityAlert } from './readerActivitySecurityAlerts.service.js'
 
 const SESSION_IDLE_DAYS = 30
 const SESSION_MAX_DAYS = 60
@@ -132,7 +134,13 @@ export async function createReaderDeviceSession({ req, userId, deviceKey }) {
   const key = requireReaderDeviceKeyValue(deviceKey)
   const deviceInfo = getDeviceInfo(req)
   const jwtId = crypto.randomUUID()
-  const { data, error } = await supabase.rpc('reader_register_device_session_v2', {
+
+  const verifiedNetwork = verifyReaderNetworkTicket(
+    req.body?.networkTicket,
+    key
+  )
+
+  const rpcParams = {
     p_user_id: userId,
     p_device_key_hash: crypto.createHash('sha256').update(key).digest('hex'),
     p_device_label: deviceInfo.device_label,
@@ -141,7 +149,43 @@ export async function createReaderDeviceSession({ req, userId, deviceKey }) {
     p_last_ip: deviceInfo.last_ip,
     p_last_user_agent: deviceInfo.last_user_agent,
     p_jwt_id: jwtId,
-  }).single()
+  }
+
+  let result
+
+  if (verifiedNetwork) {
+    result = await supabase.rpc(
+      'reader_register_device_session_network_v1',
+      {
+        ...rpcParams,
+        p_last_ip: verifiedNetwork.ip,
+        p_verified_country: verifiedNetwork.country,
+      }
+    ).single()
+
+    if (
+      result.error &&
+      ['PGRST202', '42883', '42703', '42501']
+        .includes(result.error.code)
+    ) {
+      console.warn(
+        'READER_NETWORK_RPC_UNAVAILABLE',
+        result.error.code
+      )
+
+      result = await supabase.rpc(
+        'reader_register_device_session_v2',
+        rpcParams
+      ).single()
+    }
+  } else {
+    result = await supabase.rpc(
+      'reader_register_device_session_v2',
+      rpcParams
+    ).single()
+  }
+
+  const { data, error } = result
 
   if (error) {
     if (String(error.message || '').includes('READER_SESSION_LIMIT_REACHED')) {
@@ -155,7 +199,21 @@ export async function createReaderDeviceSession({ req, userId, deviceKey }) {
   if (!data?.device_id || !data?.session_id || !data?.jwt_id || !data?.expires_at) {
     throw new Error('Reader session registration returned incomplete data')
   }
-  invalidateReaderSessionValidationCache({ userId, deviceId: data.device_id })
+    invalidateReaderSessionValidationCache({
+    userId,
+    deviceId: data.device_id,
+  })
+
+  if (verifiedNetwork && data.country_changed === true) {
+    try {
+      await recordReaderActivitySecurityAlert({
+        userId,
+        reason: 'session_risk',
+      })
+    } catch {
+      console.warn('READER_NETWORK_ALERT_UNAVAILABLE')
+    }
+  }
 
   writeSessionValidationCache(
     {
