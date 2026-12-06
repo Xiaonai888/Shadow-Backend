@@ -33,7 +33,14 @@ export function buildStoryPromotionV2({story,episode,language,postType='update',
   const author=clean(authorName,80),ep=clean(episode.title,160)
   const header=[heading,[title,ep].filter(Boolean).join('\n'),author?`✍️ ${author}`:'',safety.restricted?(lang==='km'?'🔞 មាតិកាសម្រាប់មនុស្សពេញវ័យ':'🔞 Mature content'):''].filter(Boolean).join('\n\n')
   const labels=LABELS[lang]
-  const urls=[`${BASE}/story/${encodeURIComponent(story.id)}`, ...['register','install','tutorial'].map(k=>links[k]||DEFAULT_LINKS[k])].map(url)
+  const urls=[
+  `${BASE}/story/${encodeURIComponent(story.id)}`,
+  ...['register','install','tutorial'].map(k=>
+    k==='tutorial' && lang==='en'
+      ? 'https://youtu.be/REwKIImBpQ4'
+      : links[k]||DEFAULT_LINKS[k]
+  )
+].map(url)
   const inlineLinks=postType==='update'||isAlbum
   const footer=inlineLinks?`${labels[0]}  ${labels[1]}\n${labels[2]}  ${labels[3]}`:''
   const limit=postType==='update'?960:1000
