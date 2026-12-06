@@ -986,6 +986,45 @@ async function getAuthorShareContext(
 }
 
 
+// Capture the same canonical current Stage/Boost used by the episode
+// revenue engine, before issuing an affiliate PDF checkout. Never derive this
+// from the PDF service fee or any HTTP body. The caller is staging-gated.
+export async function getSellerPdfAuthorShareSnapshot(authorPageId) {
+  const { data: authorPage, error: authorError } = await supabase
+    .from('author_pages')
+    .select('id,user_id,total_followers')
+    .eq('id', authorPageId).eq('status', 'active').maybeSingle()
+  if (authorError) throw authorError
+  if (!authorPage) throw new Error('SELLER_PDF_AUTHOR_NOT_FOUND')
+  const { data: loyaltyReward, error: loyaltyError } = await supabase
+    .from('author_loyalty_reward_progress')
+    .select('author_id,started_at,ends_at,share_percent,required_episodes')
+    .eq('author_id', authorPageId).maybeSingle()
+  if (loyaltyError) throw loyaltyError
+  const settings = await getRevenueSettings()
+  const context = await getAuthorShareContext(authorPage, settings, loyaltyReward)
+  const at = new Date()
+  const capturedAt = at.toISOString()
+  const { data: windows, error: windowError } = await supabase
+    .from('author_100_percent_event_windows').select('cycle_id')
+    .eq('author_id', authorPageId).lte('started_at', capturedAt).gt('ends_at', capturedAt).limit(2)
+  if (windowError) throw windowError
+  if ((windows || []).length > 1) throw new Error('Overlapping Admin 100% Event windows')
+  const stageSharePercent = percentValue(context.quest_share_percent)
+  const share = resolveEffectiveAuthorShare({
+    questSharePercent: stageSharePercent,
+    eventSharePercent: Math.max((windows || []).length ? 100 : 0,
+      getShareDuringWindow(context.event_49_day, at, 'ends_at', true),
+      getShareDuringWindow(context.event_daily_80, at),
+      getShareDuringWindow(context.event_daily_50, at),
+      resolveAuthorLoyaltyRewardAt(context, at).share_percent),
+    boostSharePercent: getShareDuringWindow(context.event_creator_boost, at, 'ended_at'),
+  })
+  return { authorPageId: authorPage.id, authorUserId: authorPage.user_id,
+    stageSharePercent, effectiveAuthorSharePercent: share.effective_author_share_percent,
+    usdPerDiamond: settings.diamond_to_usd_rate, capturedAt }
+}
+
 async function getExistingEarningTransactionIds(
   transactionIds
 ) {
