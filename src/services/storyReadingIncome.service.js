@@ -74,6 +74,7 @@ function validateRevenueDecision({
   authorEarnedDiamonds,
   platformEarnedDiamonds,
   referralEarnedDiamonds = 0,
+  sellerEarnedDiamonds = 0,
   shareSource,
 }) {
   if (!hasNumber(authorSharePercent)) {
@@ -138,17 +139,24 @@ function validateRevenueDecision({
     throw new Error('Invalid referral revenue')
   }
   const referralRevenue = roundValue(referralEarnedDiamonds)
+  if (!hasNumber(sellerEarnedDiamonds) ||
+      !['string', 'number'].includes(typeof sellerEarnedDiamonds) ||
+      Number(sellerEarnedDiamonds) < 0) {
+    throw new Error('Invalid seller revenue')
+  }
+  const sellerRevenue = roundValue(sellerEarnedDiamonds)
 
   if (
     Math.abs(
       suppliedNet -
         authorRevenue -
         platformRevenue -
-        referralRevenue
+        referralRevenue -
+        sellerRevenue
     ) > REVENUE_TOLERANCE
   ) {
     throw new Error(
-      'Author, platform and referral revenue do not balance with distributable revenue'
+      'Author, platform and affiliate revenue do not balance with distributable revenue'
     )
   }
 
@@ -170,6 +178,8 @@ function validateRevenueDecision({
       platformRevenue,
     referral_earned_diamonds:
       referralRevenue,
+    seller_earned_diamonds:
+      sellerRevenue,
     share_source: cleanShareSource,
   }
 }
@@ -191,6 +201,7 @@ export async function createStoryReadingIncome({
   authorEarnedDiamonds = 0,
   platformEarnedDiamonds = 0,
   referralEarnedDiamonds = 0,
+  sellerEarnedDiamonds = 0,
   directCostDiamonds = 0,
   distributableNetRevenueDiamonds = null,
   metadata = {},
@@ -224,6 +235,7 @@ export async function createStoryReadingIncome({
     authorEarnedDiamonds,
     platformEarnedDiamonds,
     referralEarnedDiamonds,
+    sellerEarnedDiamonds,
     shareSource,
   })
 
@@ -277,6 +289,8 @@ export async function createStoryReadingIncome({
         revenue.platform_earned_diamonds,
       referral_earned_diamonds:
         revenue.referral_earned_diamonds,
+      seller_earned_diamonds:
+        revenue.seller_earned_diamonds,
       direct_cost_diamonds:
         revenue.direct_cost_diamonds,
       distributable_net_revenue_diamonds:
