@@ -7,6 +7,7 @@ import { reportMonth, reportStatus } from '../services/referralAdminReportReposi
 
 import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
 import { registerReferralPrivateQrRoutes } from '../services/referralPrivateQr.service.js'
+import { registerReferralOwnerReviewRoutes } from '../services/referralOwnerReview.service.js'
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 export function createReferralReadRpc(db) {
@@ -36,7 +37,7 @@ function reportPage(data,page) {
   if(r.page!==page||r.pageSize!==10||!Array.isArray(r.items)||r.items.length>10||typeof r.mayHaveNext!=='boolean') throw new ReferralError('REFERRAL_INVALID_DATABASE_RESPONSE',503)
   return r
 }
-export function createReferralReadRouters({Router,db,requireUser,requireAdmin,readerLimit,adminLimit,readerWriteLimit,ready=false,writesReady=false,withdrawalReady=false,qrReviewReady=process.env.SHADOW_REFERRAL_QR_REVIEW_READY==='true',qrStorage}={}) {
+export function createReferralReadRouters({Router,db,requireUser,requireAdmin,readerLimit,adminLimit,readerWriteLimit,ready=false,writesReady=false,withdrawalReady=false,qrReviewReady=process.env.SHADOW_REFERRAL_QR_REVIEW_READY==='true',qrStorage,ownerReviewReady=process.env.SHADOW_REFERRAL_OWNER_REVIEW_READY==='true',ownerReviewAdapters}={}) {
   const readerRouter=Router(),adminRouter=Router()
   for(const r of [readerRouter,adminRouter]) r.use(referralPrivateResponse)
   if(ready!==true) {
@@ -98,7 +99,8 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
     }
   }
   if(qrReviewReady===true) registerReferralPrivateQrRoutes({readerRouter,adminRouter,db,readerWriteLimit,storage:qrStorage})
-  // Other routes, including admin approval and settlement, fail closed.
+  if(qrReviewReady===true && ownerReviewReady===true) registerReferralOwnerReviewRoutes({...ownerReviewAdapters,adminRouter,db,storage:qrStorage})
+  // All remaining routes, including payment settlement, fail closed.
   for(const r of [readerRouter,adminRouter]) r.use(referralDisabled)
   return {readerRouter,adminRouter}
 }
