@@ -60,3 +60,91 @@ export function attachSellerPdfCheckoutPriceSnapshots(attribution, orderItems) {
     }),
   }
 }
+
+// Single isolated staging switch. Never run concurrently with the older ABA
+// PayWay bridge. Existing production checkout must not acquire extra DB reads.
+export function sellerPdfSharedAbaStagingReady(env = process.env) {
+  return env.SHADOW_DEPLOYMENT_ENV === 'staging' &&
+    env.SHADOW_SELLER_PDF_SHARED_ABA_STAGING === 'true' &&
+    env.SHADOW_SELLER_PDF_ABA_STAGING_BRIDGE !== 'true' &&
+    env.SHADOW_SELLER_PDF_ACCOUNTING_READY !== 'true'
+}
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+function invalid(code) { const error = new Error(code); error.statusCode = 503; return error }
+
+// Obtain the canonical stage/share from the existing author revenue service,
+// not from the buyer, PDF fee rate, or mutable product price. Snapshot at
+// checkout creation, before returning the payment link. No historical backfill.
+export async function attachSellerPdfCheckoutFundingSnapshot(attribution, orderItems, {
+  authorPageId, resolveShare, env = process.env,
+} = {}) {
+  const priced = attachSellerPdfCheckoutPriceSnapshots(attribution, orderItems)
+  if (!sellerPdfSharedAbaStagingReady(env) || !Array.isArray(priced?.items) ||
+      !priced.items.length || !priced.items.every(item => item?.product_type === 'pdf') ||
+      !priced.items.some(item => item.source === 'author_store' && item.seller_price_snapshot_v1 &&
+        item.seller_price_snapshot_v1.paid_price_usd * 2 > item.seller_price_snapshot_v1.original_price_usd)) return priced
+  if (!uuid.test(authorPageId || '') || typeof resolveShare !== 'function') throw invalid('SELLER_PDF_SHARE_RESOLVER_REQUIRED')
+  const share = await resolveShare(authorPageId)
+  if (!share || share.authorPageId !== authorPageId || !uuid.test(share.authorUserId || '') ||
+      typeof share.stageSharePercent !== 'number' || typeof share.effectiveAuthorSharePercent !== 'number' ||
+      !Number.isFinite(share.stageSharePercent) || !Number.isFinite(share.effectiveAuthorSharePercent) ||
+      share.stageSharePercent < 0 || share.effectiveAuthorSharePercent < share.stageSharePercent ||
+      share.effectiveAuthorSharePercent > 100 ||
+      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,12})?$/.test(String(share.usdPerDiamond)) ||
+      Number(share.usdPerDiamond) <= 0 || !Number.isFinite(Date.parse(share.capturedAt))) {
+    throw invalid('SELLER_PDF_INVALID_SHARE_SNAPSHOT')
+  }
+  return { ...priced, seller_funding_snapshot_v3: {
+    version: 3, author_page_id: share.authorPageId, author_user_id: share.authorUserId,
+    stage_share_percent: share.stageSharePercent, author_share_percent: share.effectiveAuthorSharePercent,
+    usd_per_diamond: String(share.usdPerDiamond), captured_at: share.capturedAt,
+  } }
+}
+
+// Called only after the existing ABA bot validated merchant, persisted the
+// bank alert, and found exactly one matching order across payment systems.
+// SQL independently checks the durable receipt and locks the paid transition.
+// Never fall back after an uncertain RPC/reload error.
+export async function claimSellerSharedAba(db, order, receipt, matchWindowMinutes, { env = process.env } = {}) {
+  if (!sellerPdfSharedAbaStagingReady(env) || !order?.request_payload?.checkout_attribution?.seller_funding_snapshot_v3 ||
+      order.request_payload.payment_method !== 'aba_payment_link' ||
+      order.aba_payload?.mode !== 'shared_aba_payment_link') return null
+  if (!uuid.test(order.id || '') || !uuid.test(order.buyer_id || '') || !uuid.test(receipt?.id || '') ||
+      !Number.isInteger(matchWindowMinutes) || matchWindowMinutes < 3 || matchWindowMinutes > 120 ||
+      typeof receipt.trx_id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(receipt.trx_id)) {
+    throw invalid('SELLER_PDF_INVALID_TELEGRAM_CLAIM')
+  }
+  const {data,error} = await db.rpc('shadow_seller_pdf_claim_shared_aba_v3', {
+    p_order: order.id, p_receipt: receipt.id, p_ref: receipt.trx_id, p_window_minutes: matchWindowMinutes,
+  })
+  if (error) throw error
+  if (!data || data.orderId !== order.id || data.state !== 'claimed' || typeof data.replay !== 'boolean') {
+    throw invalid('SELLER_PDF_INVALID_TELEGRAM_CLAIM_RESULT')
+  }
+  const result = await db.from('author_store_orders').select('*, items:author_store_order_items(*)')
+    .eq('id',order.id).eq('buyer_id',order.buyer_id).maybeSingle()
+  if (result.error) throw result.error
+  if (!result.data || result.data.id !== order.id || result.data.buyer_id !== order.buyer_id ||
+      result.data.payment_status !== 'paid' || !['under_review','confirmed','preparing','shipped','completed'].includes(result.data.status) ||
+      !Array.isArray(result.data.items) || !result.data.items.length) throw invalid('SELLER_PDF_TELEGRAM_RELOAD_REQUIRED')
+  return result.data
+}
+
+// Exact thousandths of USD for 10% of a cent-priced PDF. Existing production
+// orders remain on the old cents path while the new staging flow is disabled.
+export function sellerPdfMoneyMills(value) {
+  const raw = String(value ?? 0)
+  const match = /^(-?)(0|[1-9]\d{0,14})(?:\.(\d{1,3})0*)?$/.exec(raw)
+  if (!match) throw invalid('SELLER_PDF_INVALID_FINANCE_PRECISION')
+  const mills = BigInt(match[2]) * 1000n + BigInt((match[3] || '').padEnd(3,'0'))
+  return match[1] ? -mills : mills
+}
+export function sellerPdfMillsToCents(mills, { spendable = false } = {}) {
+  if (typeof mills !== 'bigint') throw invalid('SELLER_PDF_INVALID_FINANCE_PRECISION')
+  // For available balances, leave the sub-cent remainder in the account.
+  // For display-only totals round once, not per sale.
+  const cents = spendable ? (mills < 0n ? 0n : mills / 10n)
+    : (mills < 0n ? -((-mills + 5n) / 10n) : (mills + 5n) / 10n)
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER) || cents < -BigInt(Number.MAX_SAFE_INTEGER)) throw invalid('SELLER_PDF_FINANCE_OVERFLOW')
+  return Number(cents)
+}
