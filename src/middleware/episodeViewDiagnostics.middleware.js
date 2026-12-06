@@ -138,7 +138,21 @@ function traceOperation(operation) {
 
       const unexpectedView = operation === 'episode_view' && status < 400 &&
         !counted && !EXPECTED_VIEW_REASONS.has(reason)
+      const missingEpisodeTarget =
+        status === 404 &&
+        (
+          (
+            ['episode_view', 'episode_detail'].includes(operation) &&
+            errorCode === 'EPISODE_NOT_FOUND'
+          ) ||
+          (
+            operation === 'reading_progress_post' &&
+            errorCode === 'READING_PROGRESS_TARGET_NOT_FOUND'
+          )
+        )
+
       if (status >= 500 || aborted || isSlow || unexpectedView ||
+          missingEpisodeTarget ||
           (status >= 400 && !expected4xx)) {
         if (state.sampled >= SAMPLE_LIMIT) {
           state.suppressed += 1
@@ -148,8 +162,16 @@ function traceOperation(operation) {
             operation, time: new Date().toISOString(), status,
             elapsed_ms: elapsed, reason, error_code: errorCode,
             aborted, slow: isSlow,
-            story_id: safeUuid(req.params?.storyId),
-            episode_id: safeUuid(req.params?.episodeId),
+            story_id: safeUuid(
+              operation === 'reading_progress_post'
+                ? req.body?.story_id
+                : req.params?.storyId
+            ),
+            episode_id: safeUuid(
+              operation === 'reading_progress_post'
+                ? req.body?.episode_id
+                : req.params?.episodeId
+            ),
           }))
         }
       }
