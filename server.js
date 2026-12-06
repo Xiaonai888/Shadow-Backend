@@ -30,6 +30,7 @@ import telegramRoutes from './src/routes/telegram.routes.js'
 import { startTelegramUserListener } from './src/listeners/telegramUserListener.js'
 import unlocksRoutes from './src/routes/unlocks.routes.js'
 import { mountReferralRoutes } from './src/routes/referralMount.routes.js'
+import { mountSellerRoutes } from './src/routes/sellerMount.routes.js'
 import { requireUser } from './src/middleware/user.middleware.js'
 import shadowMallProductsRoutes from './src/routes/shadowMallProducts.routes.js'
 import discoverInsightsRoutes from './src/routes/discoverInsights.routes.js'
@@ -1121,6 +1122,14 @@ mountReferralRoutes(app, {
   adminLimit: accountAccessSpamGuard,
   ready: process.env.SHADOW_REFERRAL_READ_API_READY === 'true',
 })
+mountSellerRoutes(app, {
+  Router: express.Router,
+  db: lifecycleSupabase,
+  requireUser,
+  readerLimit: readerReadSpamGuard,
+  ready: false,
+})
+
 app.use('/api/shadow-mall', shadowMallSpamGuard, shadowMallProductsRoutes)
 app.use('/api/discover-insights', discoverInsightsRoutes)
 app.use('/api/admin/community', adminCommunityRoutes)
