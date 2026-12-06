@@ -752,14 +752,24 @@ async function updateAuthorStoreOrderFromTelegram(orderId, status) {
   return finalOrder
 }
 
-async function releaseMatchedOrder(payment, telegramPayment) {
+async function releaseMatchedOrder(payment, telegramPayment, automaticMatch = false) {
   const isPremiumPayment =
     String(payment?.purchase_type || '').toLowerCase() === 'premium' ||
     String(payment?.payment_method || '').toLowerCase() === 'premium_aba_payment_link'
 
+  const useReferralFunding =
+    process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true' &&
+    automaticMatch === true &&
+    !isPremiumPayment &&
+    getMerchantNames().length > 0 &&
+    payment?.purchase_type === 'diamonds' &&
+    payment?.payment_method === 'aba_payment_link'
+
   const rpcName = isPremiumPayment
     ? 'release_premium_payment_from_telegram'
-    : 'release_payment_from_telegram'
+    : useReferralFunding
+      ? 'shadow_referral_release_telegram_verified_v1'
+      : 'release_payment_from_telegram'
 
   const { data, error } = await supabase.rpc(rpcName, {
     p_payment_id: payment.id,
@@ -1138,7 +1148,11 @@ async function processAbaMessage(parsed, message) {
   const authorStoreMatches = await findMatchingAuthorStoreOrders(parsed)
 
   if (diamondMatches.length === 1 && mallMatches.length === 0 && authorStoreMatches.length === 0) {
-    const released = await releaseMatchedOrder(diamondMatches[0], telegramPayment)
+        const released = await releaseMatchedOrder(
+      diamondMatches[0],
+      telegramPayment,
+      true
+    )
     const user = await getUser(released.user_id)
     const reportText = releasedMessage(released, user, '✅ AUTO RELEASED')
     const reportAttemptAt = new Date().toISOString()
