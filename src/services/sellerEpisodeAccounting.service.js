@@ -13,7 +13,8 @@ export function sellerEpisodeAccountingReady(env = process.env) {
 
 // Reuse the existing payout precision, batching and transaction-ID checks.
 // Only the fixed, server-only SQL 48 writer changes. No legacy fallback.
-// This helper is intentionally unmounted until the final release gate.
+// The canonical author-earnings writer selects this helper only under the
+// explicit accounting release gate. Keep the flag off until staging passes.
 export async function insertSellerAuthorEarnings(db, rows, { env = process.env } = {}) {
   if (!sellerEpisodeAccountingReady(env)) throw new Error('SELLER_EPISODE_ACCOUNTING_NOT_READY')
   if (typeof db?.rpc !== 'function') throw new TypeError('Existing Supabase client required')
@@ -59,4 +60,27 @@ export function episodeAffiliateRevenueBalances(row) {
   const amounts = [row?.net_paid_diamonds, row?.author_earned_diamonds, row?.platform_earned_diamonds]
   if (amounts.some(v => !['number', 'string'].includes(typeof v) || String(v).trim() === '' || !Number.isFinite(Number(v)) || Number(v) < 0)) return false
   return referralRevenueBalances(...amounts.map(Number), totalDiamonds)
+}
+
+// Aggregate canonical earning rows, not purchase request metadata. Preserve the
+// separate referral and seller buckets even when a package has both across
+// different episodes. Duplicate canonical keys are an accounting error.
+export function sumEpisodeAffiliateAllocations(rows) {
+  if (!Array.isArray(rows)) throw new Error('SELLER_INVALID_EARNING_BATCH')
+  const seen = new Set()
+  let referralDiamonds = 0
+  let sellerDiamonds = 0
+  for (const row of rows) {
+    const key = row?.unlock_transaction_id
+    if (typeof key !== 'string' || !key.trim() || seen.has(key)) {
+      throw new Error('SELLER_INVALID_EARNING_BATCH')
+    }
+    seen.add(key)
+    const allocation = readEpisodeAffiliateAllocation(row)
+    referralDiamonds += allocation.referralDiamonds
+    sellerDiamonds += allocation.sellerDiamonds
+  }
+  const totalDiamonds = referralDiamonds + sellerDiamonds
+  if (!Number.isFinite(totalDiamonds)) throw new Error('SELLER_INVALID_EARNING_BATCH')
+  return { referralDiamonds, sellerDiamonds, totalDiamonds }
 }
