@@ -1,6 +1,7 @@
 import { publishPaymentStatus } from '../services/paymentEvents.service.js'
 import { resolvePaymentReportIdentity, paymentReportIdentityLines, orderPaymentReportIdentityLines } from '../services/telegram.service.js'
 import { supabase } from '../config/supabase.js'
+import { claimSellerSharedAba } from '../services/sellerPdfCheckoutSnapshot.service.js'
 import {
   describeTelegramReportError,
   recordTelegramReportError,
@@ -507,6 +508,11 @@ async function getAuthorPageForStoreOrder(order) {
 }
 
 async function markAuthorPdfOrderCompleted(order, telegramPayment, parsed) {
+  // The caller has already passed the existing merchant/unique-match checks.
+  // A staged claim commits receipt, order, and seller wallet together. Do not
+  // catch a failed/uncertain RPC and proceed with the old paid writer.
+  const sellerClaim = await claimSellerSharedAba(supabase, order, telegramPayment, getWindowMinutes())
+  if (sellerClaim) return sellerClaim
   const payload = {
     source: 'telegram_aba_alert',
     telegram_payment_id: telegramPayment.id,
