@@ -1120,7 +1120,10 @@ mountReferralRoutes(app, {
   requireAdmin,
   readerLimit: readerReadSpamGuard,
   adminLimit: accountAccessSpamGuard,
+  readerWriteLimit: readerActionSpamGuard,
   ready: process.env.SHADOW_REFERRAL_READ_API_READY === 'true',
+  writesReady: process.env.SHADOW_REFERRAL_WRITE_API_READY === 'true',
+  withdrawalReady: process.env.SHADOW_REFERRAL_WITHDRAWAL_READY === 'true',
 })
 mountSellerRoutes(app, {
   Router: express.Router,
