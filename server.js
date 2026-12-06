@@ -1130,7 +1130,13 @@ mountSellerRoutes(app, {
   db: lifecycleSupabase,
   requireUser,
   readerLimit: readerReadSpamGuard,
+  readerWriteLimit: readerActionSpamGuard,
+  readerOrigins: [
+    'https://shadowerabook.site',
+    'https://www.shadowerabook.site',
+  ],
   ready: false,
+  catalogReady: false,
 })
 
 app.use('/api/shadow-mall', shadowMallSpamGuard, shadowMallProductsRoutes)
