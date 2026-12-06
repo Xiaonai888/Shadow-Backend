@@ -1,0 +1,34 @@
+name = "shadow-story-seo"
+main = "worker.mjs"
+compatibility_date = "2026-12-07"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "www.shadowerabook.site/story-preview/*", zone_name = "shadowerabook.site" },
+  { pattern = "www.shadowerabook.site/sitemap-stories*", zone_name = "shadowerabook.site" }
+]
+
+[vars]
+SEO_SITE_ORIGIN = "https://www.shadowerabook.site"
+SHADOW_STORY_STATIC_SEO_ENABLED = "false"
+
+[[r2_buckets]]
+binding = "SEO_STOCK"
+bucket_name = "shadow-story-seo"
+
+[[ratelimits]]
+name = "SEO_PREVIEW_LIMITER"
+namespace_id = "122260201"
+
+[ratelimits.simple]
+limit = 60
+period = 60
+
+[[ratelimits]]
+name = "SEO_SITEMAP_LIMITER"
+namespace_id = "122260202"
+
+[ratelimits.simple]
+limit = 30
+period = 60
