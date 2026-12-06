@@ -58,6 +58,9 @@ import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
 import authorCharacterPrivateUploadRoutes from './src/routes/authorCharacterPrivateUpload.routes.js'
 import publicCharacterDiscoveryRoutes from './src/routes/publicCharacterDiscovery.routes.js'
 import { startCharacterSeoPublisher } from './src/services/authorCharacterSeoPublisher.service.js'
+import { startStorySeoScheduler } from './src/services/seo/seoSchedulerRuntime.service.js'
+import { seoMutationWake } from './src/middleware/seoMutationWake.middleware.js'
+import { createMemberContentRuntime } from './src/middleware/memberContentRuntime.middleware.js'
 import { pruneOldCharacterViews } from './src/services/authorCharacterDiscovery.service.js'
 import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistration.routes.js'
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
@@ -1084,6 +1087,15 @@ app.use('/api/author-characters', authorCharacterRoutes)
 app.use('/api/character-discovery', publicCharacterDiscoveryRoutes)
 app.use('/api/admin/author-characters', adminCharacterRegistrationRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
+
+app.use(seoMutationWake)
+
+if (
+  process.env.SHADOW_MEMBER_CONTENT_PROTECTION_ENABLED === 'true'
+) {
+  app.use(createMemberContentRuntime())
+}
+
 app.use('/api/stories', storyManagementSpamGuard, storiesRoutes)
 app.use('/api/story-media', mediaUploadRouteSpamGuard, storyMediaRoutes)
 app.use('/api/story-media/manga-direct', mediaUploadRouteSpamGuard, mangaDirectUploadRoutes)
@@ -1355,6 +1367,7 @@ app.listen(PORT, () => {
   startAuthorStoriesCleanup()
   startAuthorCharacterMediaCleanup()
   startCharacterSeoPublisher()
+  startStorySeoScheduler()
   let characterViewPruneRunning = false
   const characterViewPruneTimer = setInterval(async () => {
     if (characterViewPruneRunning) return
