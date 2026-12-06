@@ -8,6 +8,7 @@ import { reportMonth, reportStatus } from '../services/referralAdminReportReposi
 import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
 import { registerReferralPrivateQrRoutes } from '../services/referralPrivateQr.service.js'
 import { registerReferralOwnerReviewRoutes } from '../services/referralOwnerReview.service.js'
+import { registerReferralManualSettlementRoutes } from '../services/referralManualSettlement.service.js'
 import { resolveMountedReferralSearch, createReferralIncomeDownload } from '../services/referralAdminCompletion.service.js'
 
 // Search normalization is now shared with referralAdminSearch.service.js.
@@ -101,8 +102,13 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
     }
   }
   if(qrReviewReady===true) registerReferralPrivateQrRoutes({readerRouter,adminRouter,db,readerWriteLimit,storage:qrStorage})
-  if(qrReviewReady===true && ownerReviewReady===true) registerReferralOwnerReviewRoutes({...ownerReviewAdapters,adminRouter,db,storage:qrStorage})
-  // All remaining routes, including payment settlement, fail closed.
+   if(qrReviewReady===true && ownerReviewReady===true) registerReferralOwnerReviewRoutes({...ownerReviewAdapters,adminRouter,db,storage:qrStorage})
+  // Independent switch: off by default. Keep owner recovery accessible even
+  // when new withdrawal requests are disabled. The adapter checks PIN/safe mode.
+  if(qrReviewReady===true && ownerReviewReady===true && process.env.SHADOW_REFERRAL_MANUAL_SETTLEMENT_READY==='true') {
+    registerReferralManualSettlementRoutes({adminRouter,db,ready:true})
+  }
+  // All remaining routes fail closed.
   for(const r of [readerRouter,adminRouter]) r.use(referralDisabled)
   return {readerRouter,adminRouter}
 }
