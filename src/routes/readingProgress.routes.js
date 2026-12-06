@@ -50,20 +50,29 @@ const PROGRESS_READ_MAX_BODY_BYTES = 256 * 1024
 const PROGRESS_PENDING_LIMIT = 150
 const progressResponseCache = new Map()
 const progressPending = new Map()
-let progressCacheGeneration = 0
+// Count invalidated but still-running reads as well as current pending reads.
+let progressPendingCount = 0
 
 function invalidateProgressAfterWrite(req, res, next) {
   res.once('finish', () => {
     if (res.statusCode >= 200 && res.statusCode < 300) {
-      progressCacheGeneration += 1
+      const userId = String(req.user?.user_id || req.user?.id || '').trim()
+      if (!userId) return
 
-const userId = String(req.user?.user_id || req.user?.id || '').trim()
+      for (const [key, entry] of progressResponseCache) {
+        if (entry.userId === userId) {
+          progressResponseCache.delete(key)
+        }
+      }
 
-for (const [key, entry] of progressResponseCache) {
-  if (entry.userId === userId) {
-    progressResponseCache.delete(key)
-  }
-}
+      // Invalidate only this reader's pending reads, across tokens and URLs.
+      // Detached reads still count toward the concurrency limit until settled.
+      for (const [key, entry] of progressPending) {
+        if (entry.userId === userId) {
+          entry.invalidated = true
+          progressPending.delete(key)
+        }
+      }
     }
   })
   return next()
@@ -74,7 +83,6 @@ function coalesceProgressRead(req, res, next) {
   const token = String(req.headers.authorization || '')
   if (!userId || !token) return next()
 
-  const generation = progressCacheGeneration
   const key = createHash('sha256')
     .update(JSON.stringify([userId, token, req.originalUrl]))
     .digest('hex')
@@ -89,29 +97,31 @@ function coalesceProgressRead(req, res, next) {
   }
   if (cached) progressResponseCache.delete(key)
 
-  const pendingKey = `${generation}:${key}`
-  const active = progressPending.get(pendingKey)
+  const active = progressPending.get(key)
   if (active) {
-    active.then((result) => {
+    active.promise.then((result) => {
       if (res.headersSent || res.writableEnded || res.destroyed) return
-      if (!result || progressCacheGeneration !== generation) return next()
+      if (!result || active.invalidated) return next()
       res.set('Cache-Control', 'private, no-store')
       return res.status(200).json(result)
     }).catch(next)
     return
   }
 
-  if (progressPending.size >= PROGRESS_PENDING_LIMIT) return next()
+  if (progressPendingCount >= PROGRESS_PENDING_LIMIT) return next()
 
   let release
   const pending = new Promise((resolve) => { release = resolve })
-  progressPending.set(pendingKey, pending)
+  const entry = { userId, promise: pending, invalidated: false }
+  progressPending.set(key, entry)
+  progressPendingCount += 1
 
   let settled = false
   const finish = (result) => {
     if (settled) return
     settled = true
-    if (progressPending.get(pendingKey) === pending) progressPending.delete(pendingKey)
+    progressPendingCount -= 1
+    if (progressPending.get(key) === entry) progressPending.delete(key)
     release(result)
   }
 
@@ -119,16 +129,16 @@ function coalesceProgressRead(req, res, next) {
   res.set('Cache-Control', 'private, no-store')
   res.json = (body) => {
     const successful = res.statusCode === 200 && body?.ok === true && Array.isArray(body.items)
-    if (successful && progressCacheGeneration === generation) {
+    const current = !settled && !entry.invalidated && progressPending.get(key) === entry
+    if (successful && current) {
       try {
         if (Buffer.byteLength(JSON.stringify(body)) <= PROGRESS_READ_MAX_BODY_BYTES) {
           progressResponseCache.delete(key)
           progressResponseCache.set(key, {
-  userId,
-  body,
-  generation,
-  expiresAt: Date.now() + PROGRESS_READ_TTL_MS,
-})
+            userId,
+            body,
+            expiresAt: Date.now() + PROGRESS_READ_TTL_MS,
+          })
           while (progressResponseCache.size > PROGRESS_READ_MAX_ENTRIES) {
             progressResponseCache.delete(progressResponseCache.keys().next().value)
           }
@@ -137,7 +147,7 @@ function coalesceProgressRead(req, res, next) {
         progressResponseCache.delete(key)
       }
     }
-    finish(successful && progressCacheGeneration === generation ? body : null)
+    finish(successful && current ? body : null)
     return originalJson(body)
   }
 
