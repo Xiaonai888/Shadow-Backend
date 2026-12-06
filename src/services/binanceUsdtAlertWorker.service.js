@@ -559,9 +559,14 @@ export async function processBinanceUsdtAlertsOnce() {
 
     // Only an independently verified payer UID permits automatic credit.
     try {
-      const { data, error } = await supabase.rpc('auto_credit_binance_checkout_v1', {
-        p_limit: 10,
-      })
+      const { data, error } = await supabase.rpc(
+        process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true'
+          ? 'shadow_referral_auto_credit_binance_v1'
+          : 'auto_credit_binance_checkout_v1',
+        {
+          p_limit: 10,
+        }
+      )
       if (error) throw error
       verifiedBatch(data, 'credited', 'credited_orders', 'Diamond')
       matching = data
