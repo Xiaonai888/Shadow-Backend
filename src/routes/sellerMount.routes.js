@@ -1,8 +1,9 @@
+import {registerSellerRuntimeExtensions,registerSellerAdminReadRoutes} from './sellerRuntimeExtensions.routes.js'
 import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
 import {createSellerReadRpc} from '../services/sellerReadRpc.service.js'
 import {createSellerCatalogRpc} from '../services/sellerCatalogRpc.service.js'
 import {SellerError,sellerUuid,sellerPage} from '../services/sellerPolicy.service.js'
-// Existing read preview plus separately gated owner catalog operations.
+// Single mount: existing read/catalog and explicitly gated runtime extensions.
 // Only exact configured reader origins may write. No cookies required for owner writes.
 export function createSellerWriteGuard(origins){
  if(!Array.isArray(origins)||!origins.length||origins.some(v=>{try{const u=new URL(v);return u.origin!==v||u.protocol!=='https:'}catch{return true}}))throw new TypeError('Exact HTTPS reader origins required')
@@ -14,10 +15,13 @@ export function createSellerWriteGuard(origins){
   return next()
  }
 }
-export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins}={}){
+export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,codec,adminReady=false,requireAdmin,adminLimit}={}){
  if(typeof Router!=='function')throw new TypeError('Existing Express Router required')
  const readerRouter=Router(),adminRouter=Router()
- readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate);adminRouter.use(sellerDisabled)
+ readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate)
+ // Admin remains independently read-only; require the master gate too.
+ if(ready===true&&adminReady===true)registerSellerAdminReadRoutes(adminRouter,{ready:true,db,requireAdmin,adminLimit})
+ adminRouter.use(sellerDisabled)
  if(ready!==true){readerRouter.use(sellerDisabled);return {readerRouter,adminRouter}}
  if(typeof requireUser!=='function'||typeof readerLimit!=='function')throw new TypeError('Existing reader auth and spam guard required')
  const read=createSellerReadRpc(db)
@@ -38,8 +42,13 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
   readerRouter.put(store+'/categories',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.saveCategory(actor(req),req.params.storeId,sellerBody(req,['categoryId','name','displayOrder'],['name']))}))
   readerRouter.delete(store+'/categories/:categoryId',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.removeCategory(actor(req),req.params.storeId,req.params.categoryId)}))
   readerRouter.delete(store+'/books/:storyId',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.removeBook(actor(req),req.params.storeId,req.params.storyId)}))
-  // Book addition/search, public storefront, attribution, admin and payments stay unavailable.
+  // Story catalog uses the same verified origin and session guards.
  }
+ // Extensions register before the catch-all; never enable story writes
+ // without catalog readiness. No client read proof or money mutations.
+ const storyEnabled=catalogReady===true&&storyReady===true
+ const writeGuard=storyEnabled||trackingReady===true?createSellerWriteGuard(readerOrigins):undefined
+ registerSellerRuntimeExtensions(readerRouter,{db,requireUser,readerLimit,readerWriteLimit,writeGuard,storyReady:storyEnabled,publicReady,trackingReady,codec})
  readerRouter.use(sellerDisabled)
  return {readerRouter,adminRouter}
 }
