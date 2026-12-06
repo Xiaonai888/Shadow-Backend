@@ -26,7 +26,7 @@ export async function searchAdminManualPdfProducts(req,res) {
     if (ids.length) filters.push(`author_page_id.in.(${ids.join(',')})`)
     const {data,error} = await supabase.from('author_store_products')
       .select('id,title,author_page_id,cover_url,sale_price,original_price,status,pdf_storage_key,pdf_file_url')
-      .eq('product_type','pdf').or(filters.join(',')).order('title').limit(30)
+      .eq('product_type','pdf').or(filters.join(',')).order('title').limit(10)
     if (error) throw error
     const products = (data || []).filter(p=>p.pdf_storage_key || p.pdf_file_url)
     const productIds = products.map(p=>p.id)
