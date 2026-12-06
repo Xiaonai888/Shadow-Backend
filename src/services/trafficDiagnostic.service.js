@@ -822,6 +822,34 @@ function cleanHistoricalErrorText(
     .slice(0, maxLength)
 }
 
+function isRecoveredEpisodeCacheMiss(context, res) {
+  if (
+    context?.route !== 'GET /api/public/stories/:id/episodes/:id' ||
+    Number(res?.statusCode || 0) !== 200 ||
+    res?.writableFinished !== true ||
+    context?.diagnostic_marker?.episode_shared_content_fill !== 'stored' ||
+    Number(context.external_errors || 0) !== 1
+  ) {
+    return false
+  }
+
+  const failures = context.external_failures
+
+  if (!Array.isArray(failures) || failures.length !== 1) {
+    return false
+  }
+
+  const failure = failures[0]
+
+  return (
+    failure.provider === 'CLOUDFLARE_R2' &&
+    Number(failure.status) === 404 &&
+    /^CLOUDFLARE_R2 GET \/episode-content-v1\/(?:[:\w-]+)\/(?:[:\w-]+)\/(?:legacy|:id|[0-9a-f-]{36})\.json$/i.test(
+      String(failure.target || '')
+    )
+  )
+}
+
 function historicalErrorClass(
   status,
   context
@@ -908,8 +936,9 @@ function recordHistoricalErrorEvidence(
       context.external_errors || 0
     )
 
-  if (isExpectedEpisodeLock(context, res)) return
+    if (isExpectedEpisodeLock(context, res)) return
 
+  if (isRecoveredEpisodeCacheMiss(context, res)) return
   if (
     status < 400 &&
     externalErrors <= 0
