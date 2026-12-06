@@ -8,11 +8,21 @@ BEGIN
  OR current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN
   RAISE NOTICE 'SKIPPED_STAGING_ONLY'; RETURN;
  END IF;
+ IF to_regclass('public.shadow_binance_purchase_orders') IS NULL
+ OR to_regclass('public.binance_usdt_alert_transactions') IS NULL
+ OR to_regclass('public.shadow_binance_payment_claims') IS NULL
+ OR to_regclass('public.author_store_orders') IS NULL
+ OR to_regclass('public.author_store_order_items') IS NULL
+ OR to_regclass('public.author_store_reader_downloads') IS NULL
+ OR to_regclass('public.author_store_pdf_manual_settlements') IS NULL
+ OR to_regclass('public.shadow_seller_policy_v1') IS NULL THEN
+  RAISE EXCEPTION 'SELLER_PDF_PROVIDER_HOOK_TABLES_MISSING';
+ END IF;
  IF NOT EXISTS(SELECT 1 FROM public.shadow_seller_policy_v1 WHERE id=1 AND NOT enabled)
  OR to_regprocedure('public.shadow_seller_pdf_apply_verified_provider_v3(uuid,timestamptz)') IS NULL
  OR to_regprocedure('public.auto_fulfill_shadow_binance_pdf_v1(integer)') IS NULL
  OR to_regprocedure('public.admin_author_store_pdf_manual_confirm_v1(uuid,uuid,text,numeric,timestamptz,text,text,text)') IS NULL
- OR NOT EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid='public.shadow_binance_purchase_orders'::regclass
+ OR NOT EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=to_regclass('public.shadow_binance_purchase_orders')
   AND t.tgname='shadow_binance_purchase_order_guard_v1' AND t.tgenabled IN ('O','A') AND NOT t.tgisinternal
   AND t.tgfoid=to_regprocedure('public.guard_shadow_binance_purchase_order_v1()'))
  THEN RAISE EXCEPTION 'SELLER_PDF_PROVIDER_HOOK_PREREQUISITES'; END IF;
@@ -21,7 +31,7 @@ BEGIN
  RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
  DECLARE o public.author_store_orders%ROWTYPE; r public.binance_usdt_alert_transactions%ROWTYPE; v_paid_at timestamptz;
  BEGIN
-  IF TG_OP<>'UPDATE' OR TG_RELID<>'public.shadow_binance_purchase_orders'::regclass THEN RAISE EXCEPTION 'SELLER_PDF_INVALID_HOOK'; END IF;
+  IF TG_OP<>'UPDATE' OR TG_RELID IS DISTINCT FROM to_regclass('public.shadow_binance_purchase_orders') THEN RAISE EXCEPTION 'SELLER_PDF_INVALID_HOOK'; END IF;
   IF NEW.purchase_kind IS DISTINCT FROM 'pdf' OR NEW.status IS DISTINCT FROM 'fulfilled' OR OLD.status NOT IN ('waiting_payment','pending_review') THEN RETURN NEW; END IF;
   -- An existing provider BEFORE trigger independently checks the official
   -- receipt, payer UID, amount, receiver and global claim. Recheck the claim
@@ -63,7 +73,7 @@ BEGIN
  RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
  DECLARE m public.author_store_pdf_manual_settlements%ROWTYPE;
  BEGIN
-  IF TG_OP<>'UPDATE' OR TG_RELID<>'public.author_store_orders'::regclass THEN RAISE EXCEPTION 'SELLER_PDF_INVALID_HOOK'; END IF;
+  IF TG_OP<>'UPDATE' OR TG_RELID IS DISTINCT FROM to_regclass('public.author_store_orders') THEN RAISE EXCEPTION 'SELLER_PDF_INVALID_HOOK'; END IF;
   IF OLD.payment_status IS DISTINCT FROM 'pending' OR NEW.payment_status IS DISTINCT FROM 'paid' THEN RETURN NEW; END IF;
   IF NEW.request_payload->'checkout_attribution'->'seller_funding_snapshot_v3' IS NULL THEN RETURN NEW; END IF;
   -- The existing service-only manual-confirm RPC inserts this evidence before
@@ -89,5 +99,6 @@ $install$;
 COMMIT;
 SELECT 'SQL 73' AS item, CASE WHEN current_setting('shadow.seller_pdf_staging',true) IS DISTINCT FROM 'on'
  OR current_setting('shadow.seller_funding_staging',true) IS DISTINCT FROM 'on' THEN 'SKIPPED_STAGING_ONLY'
- WHEN EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.shadow_binance_purchase_orders'::regclass AND tgname='shadow_seller_pdf_binance_fulfilled_v3' AND tgenabled IN ('O','A'))
- AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.author_store_orders'::regclass AND tgname='shadow_seller_pdf_manual_paid_v3' AND tgenabled IN ('O','A')) THEN 'INSTALLED_STAGING' ELSE 'REVIEW' END AS status;
+ WHEN EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.shadow_binance_purchase_orders') AND tgname='shadow_seller_pdf_binance_fulfilled_v3' AND tgenabled IN ('O','A'))
+ AND EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.author_store_orders') AND tgname='shadow_seller_pdf_manual_paid_v3' AND tgenabled IN ('O','A')) THEN 'INSTALLED_STAGING' ELSE 'REVIEW' END AS status,
+ CASE WHEN to_regclass('public.shadow_binance_purchase_orders') IS NULL THEN 'MISSING' ELSE 'EXISTS' END AS binance_orders_table;
