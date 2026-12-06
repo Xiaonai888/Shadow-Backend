@@ -6,10 +6,8 @@ import { getSmartAdReaderHash, SmartAdRequestError } from '../services/smartAdTr
 import { authorizeSmartPromotionPurchase } from '../services/smartPromotionPurchaseGuard.service.js'
 import { SmartPromotionOfferError } from '../services/smartPromotionOfferToken.service.js'
 import { createAuthorEarningsFromDiamondUnlock } from '../services/authorRevenue.service.js'
-import {
-  diamondUnlockPurchaseRpcName,
-  sumReferralCommissionDiamonds,
-} from '../services/referralEpisodeAccounting.service.js'
+import { diamondUnlockPurchaseRpcName } from '../services/referralEpisodeAccounting.service.js'
+import { sumEpisodeAffiliateAllocations } from '../services/sellerEpisodeAccounting.service.js'
 import { createStoryReadingIncome } from '../services/storyReadingIncome.service.js'
 import { recordReaderBoostInterest } from '../services/boostAnalyticsTracking.service.js'
 import { createAuthorStoryNotificationSafely } from '../services/authorStoryNotifications.service.js'
@@ -1386,8 +1384,8 @@ async function recordDiamondUnlockAccounting({
         ),
       0
     )
-  const referralEarnedDiamonds =
-    sumReferralCommissionDiamonds(earningRows)
+  const { referralDiamonds: referralEarnedDiamonds, sellerDiamonds: sellerEarnedDiamonds } =
+    sumEpisodeAffiliateAllocations(earningRows)
 
   const distributableNetRevenueDiamonds =
     earningRows.reduce(
@@ -1436,6 +1434,7 @@ async function recordDiamondUnlockAccounting({
     authorEarnedDiamonds,
     platformEarnedDiamonds,
     referralEarnedDiamonds,
+    sellerEarnedDiamonds,
     directCostDiamonds,
     distributableNetRevenueDiamonds,
     metadata: {
