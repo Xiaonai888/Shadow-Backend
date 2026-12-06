@@ -21,6 +21,7 @@ const PRODUCT_TYPES = new Set(['book', 'pdf'])
 const PRODUCT_STATUSES = new Set(['draft', 'active', 'hidden'])
 import { handleCallbackQuery } from './telegramPayments.controller.js'
 import { applyDiscoverAuthorStoreCheckoutPrices, buildAuthorStoreCheckoutAttribution } from '../services/discoverAuthorStoreCheckoutPricing.service.js'
+import { attachSellerPdfCheckoutPriceSnapshots } from '../services/sellerPdfCheckoutSnapshot.service.js'
 import { enrichPurchasedPdfVersions } from '../services/authorStorePdfVersion.service.js'
 import {
   applyAdminAuthorOrderFilter,
@@ -2993,6 +2994,11 @@ return {
   product_type: product.product_type || 'book',
   cover_url: product.cover_url || '',
   quantity: item.quantity,
+  // Only canonical product values; cart input cannot supply these fields.
+  ...(productType === 'pdf' ? {
+    seller_original_price_usd: product.original_price ?? null,
+    seller_author_price_usd: unitPrice,
+  } : {}),
   unit_price_usd: unitPrice,
   total_usd: itemTotal,
   platform_fee_rate: itemIncome.platform_fee_rate,
@@ -4216,7 +4222,9 @@ const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
         note: needsDelivery ? buyerProfile?.delivery_note || '' : '',
         request_payload: {
           ...payload,
-          checkout_attribution: buildAuthorStoreCheckoutAttribution(orderItems),
+          checkout_attribution: attachSellerPdfCheckoutPriceSnapshots(
+          buildAuthorStoreCheckoutAttribution(orderItems), orderItems
+        ),
         },
         aba_payload: aba.raw || {},
         expires_at: expiresAt,
@@ -5389,7 +5397,9 @@ export async function createAuthorStoreBinancePdfCheckout(req, res) {
         subtotal_usd: subtotal,
         platform_fee_usd: income.platform_fee_usd,
         author_income_usd: income.author_income_usd,
-        checkout_attribution: buildAuthorStoreCheckoutAttribution(orderItems),
+        checkout_attribution: attachSellerPdfCheckoutPriceSnapshots(
+          buildAuthorStoreCheckoutAttribution(orderItems), orderItems
+        ),
         buyer_name: user?.name || user?.username || '',
         buyer_email: user?.email || '',
         buyer_profile: {
