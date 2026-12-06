@@ -31,6 +31,7 @@ import { startTelegramUserListener } from './src/listeners/telegramUserListener.
 import unlocksRoutes from './src/routes/unlocks.routes.js'
 import { mountReferralRoutes } from './src/routes/referralMount.routes.js'
 import { mountSellerRoutes } from './src/routes/sellerMount.routes.js'
+import { createSellerRuntimeOptions } from './src/services/sellerRuntimeConfig.service.js'
 import { requireUser } from './src/middleware/user.middleware.js'
 import shadowMallProductsRoutes from './src/routes/shadowMallProducts.routes.js'
 import discoverInsightsRoutes from './src/routes/discoverInsights.routes.js'
@@ -1141,14 +1142,17 @@ mountSellerRoutes(app, {
   Router: express.Router,
   db: lifecycleSupabase,
   requireUser,
+  requireAdmin,
   readerLimit: readerReadSpamGuard,
   readerWriteLimit: readerActionSpamGuard,
+  adminLimit: accountAccessSpamGuard,
   readerOrigins: [
     'https://shadowerabook.site',
     'https://www.shadowerabook.site',
   ],
-  ready: false,
-  catalogReady: false,
+  ...createSellerRuntimeOptions({
+    onError: code => console.warn(code),
+  }),
 })
 
 app.use('/api/shadow-mall', shadowMallSpamGuard, shadowMallProductsRoutes)
