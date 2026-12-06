@@ -2,6 +2,10 @@ import { recordReaderDailyActivity } from '../services/readerDailyActivity.servi
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import jwt from 'jsonwebtoken'
 import { supabase } from '../config/supabase.js'
+import { createSellerQualifiedReadHook } from '../services/sellerQualifiedReadHook.service.js'
+import { createSellerRuntimeOptions } from '../services/sellerRuntimeConfig.service.js'
+import { validateReaderDeviceSession } from '../services/readerDeviceSessions.service.js'
+import lifecycleServiceModule from '../services/accountLifecycle.service.cjs'
 import { attachEpisodePageParts } from '../services/episodePageParts.service.js'
 import { isEpisodeSharedContentEnabled, loadEpisodeSharedContent } from '../services/episodeSharedContent.service.js'
 import { incrementAuthorPageAnalytics } from '../services/authorAnalytics.service.js'
@@ -3569,7 +3573,13 @@ if (accessError) throw accessError
       })
     }
 
-      const [viewResult] = await Promise.all([
+      const sellerViewStartedAt =
+  req.body?.sellerTracking === true &&
+  req.body?.mode === 'qualified'
+    ? new Date().toISOString()
+    : null
+
+const [viewResult] = await Promise.all([
       recordEpisodeView({
         userId: user.user_id,
         storyId,
@@ -3579,7 +3589,39 @@ if (accessError) throw accessError
       recordReaderDailyActivity(user.user_id).catch((error) => {
         console.error('READER DAILY ACTIVITY ERROR:', error)
       }),
-    ])
+       ])
+
+    if (sellerViewStartedAt && viewResult.counted === true) {
+      try {
+        const sellerRuntime = createSellerRuntimeOptions()
+
+        if (sellerRuntime.qualifiedReadReady === true) {
+          const lifecycle =
+            lifecycleServiceModule.createAccountLifecycleService(supabase)
+
+          const afterQualifiedRead = createSellerQualifiedReadHook({
+            ready: true,
+            db: supabase,
+            validateReaderDeviceSession,
+            canAccess: userId => lifecycle.canAccess(userId),
+            onError: code => console.warn(code),
+          })
+
+          await afterQualifiedRead({
+            trackingRequested: true,
+            decoded: user,
+            storyId,
+            episodeId,
+            mode: req.body?.mode,
+            viewResult,
+            viewStartedAt: sellerViewStartedAt,
+          })
+        }
+      } catch {
+        console.warn('SELLER_QUALIFIED_READ_FAILED')
+      }
+    }
+
     try {
   await recordReaderStoryEpisodeDaily({
     userId: user.user_id,
