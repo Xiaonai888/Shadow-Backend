@@ -1,7 +1,11 @@
 import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import { supabase } from '../config/supabase.js'
-import { createReaderDeviceSession } from '../services/readerDeviceSessions.service.js'
+import {
+  createReaderDeviceSession,
+  listReaderRecoveryDevices,
+  recoverReaderDeviceSession,
+} from '../services/readerDeviceSessions.service.js'
 import { getReaderSecuritySettings, createReaderEmailChallenge, consumeReaderEmailChallenge, verifyReaderPinForUser } from '../services/readerSecurity.service.js'
 import { recordReaderLoginIssue } from '../services/readerLoginIssueMonitor.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
@@ -560,7 +564,8 @@ if (!(await accountLifecycle.canAccess(data.id))) {
 
 mark('load_security_settings')
 const settings = await getReaderSecuritySettings(data.id)
-    const emailRequired = Boolean(settings.email_2fa_enabled)
+    const recoveryRequested = req.body?.device_recovery === true
+    const emailRequired = recoveryRequested || Boolean(settings.email_2fa_enabled)
     const pinRequired = Boolean(settings.pin_hash)
 
     if (emailRequired || pinRequired) {
@@ -595,6 +600,27 @@ const settings = await getReaderSecuritySettings(data.id)
         })
         challengeId = result.challengeId
         expiresAt = result.expiresAt
+
+        if (recoveryRequested) {
+          const { data: marked, error: markError } =
+            await supabase
+              .from('reader_security_challenges')
+              .update({
+                device_recovery_requested: true,
+              })
+              .eq('id', challengeId)
+              .eq('user_id', data.id)
+              .eq('purpose', 'login')
+              .is('consumed_at', null)
+              .select('id')
+              .single()
+
+          if (markError || !marked) {
+            throw markError || new Error(
+              'READER_RECOVERY_MARK_FAILED'
+            )
+          }
+        }
       } else {
         challengeId = crypto.randomUUID()
         expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString()
@@ -617,6 +643,7 @@ const settings = await getReaderSecuritySettings(data.id)
         challenge_id: challengeId,
         email_required: emailRequired,
         pin_required: pinRequired,
+        device_recovery: recoveryRequested,
         expires_at: expiresAt,
         deviceKey,
       })
@@ -666,6 +693,151 @@ const settings = await getReaderSecuritySettings(data.id)
 }
 
 
+function readerRecoveryProofKey() {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is missing')
+  }
+
+  return crypto
+    .createHmac('sha256', process.env.JWT_SECRET)
+    .update('shadow-reader-device-recovery-proof-v1')
+    .digest()
+}
+
+function readerRecoveryCredentialVersion(user, settings) {
+  return crypto
+    .createHmac('sha256', readerRecoveryProofKey())
+    .update(
+      JSON.stringify([
+        user.password_hash || '',
+        user.email || '',
+        settings.pin_hash || '',
+        Boolean(settings.email_2fa_enabled),
+      ])
+    )
+    .digest('hex')
+}
+
+async function completeReaderRecovery(
+  req,
+  res,
+  challengeId,
+  deviceKey
+) {
+  let proof
+
+  try {
+    proof = jwt.verify(
+      String(req.body.recovery_proof || ''),
+      readerRecoveryProofKey(),
+      {
+        algorithms: ['HS256'],
+        audience: 'shadow-reader-device-recovery-v1',
+      }
+    )
+  } catch {
+    return res.status(401).json({
+      ok: false,
+      code: 'READER_RECOVERY_RESTART_REQUIRED',
+    })
+  }
+
+  const keyHash = crypto
+    .createHash('sha256')
+    .update(deviceKey)
+    .digest('hex')
+
+  if (
+    proof?.type !== 'reader_device_recovery' ||
+    proof.challenge_id !== challengeId ||
+    proof.device_hash !== keyHash ||
+    !proof.sub
+  ) {
+    return res.status(401).json({
+      ok: false,
+      code: 'READER_RECOVERY_RESTART_REQUIRED',
+    })
+  }
+
+  const target = req.body?.target_device_id
+
+  if (
+    target != null &&
+    (
+      typeof target !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)
+    )
+  ) {
+    return res.status(400).json({
+      ok: false,
+      code: 'READER_RECOVERY_TARGET_INVALID',
+    })
+  }
+
+  const { data: user, error } = await supabase
+    .from('users')
+    .select('*')
+    .eq('id', proof.sub)
+    .eq('is_active', true)
+    .maybeSingle()
+
+  if (error) throw error
+
+  if (
+    !user ||
+    !(await accountLifecycle.canAccess(user.id))
+  ) {
+    return res.status(403).json({
+      ok: false,
+      code: 'ACCOUNT_ACCESS_DISABLED',
+    })
+  }
+
+  const settings = await getReaderSecuritySettings(
+    user.id
+  )
+
+  if (
+    proof.credential_version !==
+    readerRecoveryCredentialVersion(user, settings)
+  ) {
+    return res.status(401).json({
+      ok: false,
+      code: 'READER_RECOVERY_RESTART_REQUIRED',
+    })
+  }
+
+  try {
+    const session = await recoverReaderDeviceSession({
+      req,
+      userId: user.id,
+      deviceKey,
+      challengeId,
+      targetDeviceId: target,
+    })
+
+    return res.status(200).json({
+      ok: true,
+      token: createUserToken(user, session),
+      user: publicUser(user),
+      deviceKey: session.deviceKey,
+    })
+  } catch (err) {
+    const reason = String(err?.message || '')
+
+    if (
+      /READER_RECOVERY_(TARGET_INVALID|TARGET_STALE|PROOF_INVALID|PROOF_ALREADY_USED|OVER_LIMIT_REVIEW_REQUIRED|ACCOUNT_UNAVAILABLE)|READER_SESSION_LIMIT_REACHED/.test(reason)
+    ) {
+      return res.status(409).json({
+        ok: false,
+        code: 'READER_RECOVERY_RESTART_REQUIRED',
+      })
+    }
+
+    throw err
+  }
+}
+
 export async function verifyReaderLogin(req, res) {
   const mark = (stage, errorCode) => markRequestDiagnostic({
     feature: 'reader_login_verify',
@@ -685,10 +857,19 @@ export async function verifyReaderLogin(req, res) {
       return res.status(400).json({ ok: false, code: 'READER_LOGIN_CHALLENGE_INVALID' })
     }
 
+    if (req.body?.recovery_proof != null) {
+      return await completeReaderRecovery(
+        req,
+        res,
+        challengeId,
+        deviceKey
+      )
+    }
+
     mark('lookup_login_challenge')
     const { data: challenge, error: challengeError } = await supabase
       .from('reader_security_challenges')
-      .select('id,user_id,email_code_hash,device_key_hash,expires_at,consumed_at')
+      .select('id,user_id,email_code_hash,device_key_hash,expires_at,consumed_at,device_recovery_requested')
       .eq('id', challengeId)
       .eq('purpose', 'login')
       .is('consumed_at', null)
@@ -730,7 +911,13 @@ if (!(await accountLifecycle.canAccess(user.id))) {
 
 mark('load_security_settings')
 const settings = await getReaderSecuritySettings(user.id)
-    if (settings.email_2fa_enabled && !challenge.email_code_hash) {
+        if (
+      (
+        settings.email_2fa_enabled ||
+        challenge.device_recovery_requested
+      ) &&
+      !challenge.email_code_hash
+    ) {
       recordReaderLoginIssue({ userId: verifiedUserId, code: 'READER_LOGIN_RESTART_REQUIRED', source: 'VERIFY' })
       return res.status(401).json({ ok: false, code: 'READER_LOGIN_RESTART_REQUIRED' })
     }
@@ -782,6 +969,41 @@ const settings = await getReaderSecuritySettings(user.id)
         recordReaderLoginIssue({ userId: verifiedUserId, code: 'READER_LOGIN_CHALLENGE_EXPIRED', source: 'VERIFY' })
         return res.status(401).json({ ok: false, code: 'READER_LOGIN_CHALLENGE_EXPIRED' })
       }
+    }
+
+    if (challenge.device_recovery_requested === true) {
+      const selection = await listReaderRecoveryDevices(
+        user.id,
+        deviceKey
+      )
+
+      const recoveryProof = jwt.sign(
+        {
+          type: 'reader_device_recovery',
+          challenge_id: challengeId,
+          device_hash: actualKeyHash,
+          credential_version:
+            readerRecoveryCredentialVersion(
+              user,
+              settings
+            ),
+        },
+        readerRecoveryProofKey(),
+        {
+          algorithm: 'HS256',
+          audience: 'shadow-reader-device-recovery-v1',
+          subject: String(user.id),
+          expiresIn: '4m',
+        }
+      )
+
+      return res.status(200).json({
+        ok: true,
+        recovery_selection_required: true,
+        recovery_proof: recoveryProof,
+        recovery_user_id: user.id,
+        ...selection,
+      })
     }
 
     mark('create_device_session')
