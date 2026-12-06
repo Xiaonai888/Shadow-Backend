@@ -1,4 +1,5 @@
 import {SellerError,sellerUuid,sellerPage,sellerProfile,sellerCategory,publicSellerError} from './sellerPolicy.service.js'
+import {sellerAvatarReady} from './sellerAvatarRuntime.service.js'
 const invalid=()=>new SellerError('SELLER_INVALID_DATABASE_RESPONSE',503)
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 const date=x=>typeof x==='string'&&Number.isFinite(Date.parse(x))
@@ -26,10 +27,12 @@ function normalize(action,data,page){
 }
 // Fixed action/argument bridge, authenticated user supplied by the router.
 // No arbitrary SQL, direct service-role access to internal functions, or retries.
-export function createSellerCatalogRpc(db){
+export function createSellerCatalogRpc(db,{env=process.env}={}){
  if(typeof db?.rpc!=='function')throw new TypeError('Existing Supabase client required')
  async function call(action,user,id,payload){
-  const {data,error}=await db.rpc('shadow_seller_catalog_server_v1',{p_action:action,p_user:sellerUuid(user),p_store:id===null?null:sellerUuid(id),p_payload:payload})
+  const params={p_user:sellerUuid(user),p_store:id===null?null:sellerUuid(id),p_payload:payload}
+  const avatarUpdate=action==='update'&&sellerAvatarReady(env)
+  const {data,error}=await db.rpc(avatarUpdate?'shadow_seller_avatar_update_server_v1':'shadow_seller_catalog_server_v1',avatarUpdate?params:{p_action:action,...params})
   if(error){
    if(error.message==='SELLER_AVATAR_NOT_READY')throw new SellerError('SELLER_AVATAR_NOT_READY',503)
    if(error.message==='SELLER_FORBIDDEN')throw new SellerError('SELLER_FORBIDDEN',403)
