@@ -1,0 +1,50 @@
+// Private R2 stock contract for the story-only edge. The publisher must write
+// immutable hash-addressed shards before conditionally committing current.json.
+export const STOCK_ROOT = 'story-seo/v1/'
+export const MANIFEST_KEY = `${STOCK_ROOT}current.json`
+export const MAX_MANIFEST_BYTES = 32768
+export const MAX_SHARD_BYTES = 16 * 1024 * 1024
+export const MAX_SHARD_ROWS = 10000
+export const MAX_RECORDS = 100000
+export const CACHE_SECONDS = 7 * 86400
+export const MAX_AGE_MS = 35 * 86400000
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const PREFIX = /^[0-9a-f]{2}$/
+const HASH = /^[a-f0-9]{64}$/
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
+const LANGUAGES = new Set(['km','en','zh','ko','ja'])
+const exact = (obj, keys) => !!obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k))
+export function siteOrigin(value) {
+  if (typeof value !== 'string' || value.length > 256) throw Error('SEO_SITE_INVALID')
+  const u = new URL(value)
+  if (u.protocol !== 'https:' || u.username || u.password || u.port || u.pathname !== '/' || u.search || u.hash || !u.hostname.includes('.')) throw Error('SEO_SITE_INVALID')
+  return u.origin
+}
+export function shardKey(prefix, hash) {
+  if (!PREFIX.test(prefix) || !HASH.test(hash)) throw Error('SEO_SHARD_KEY_INVALID')
+  return `${STOCK_ROOT}shards/${prefix}/${hash}.json`
+}
+export function normalizeManifest(value, origin, now = Date.now()) {
+  if (!exact(value,['version','siteOrigin','revision','publishedAt','shards']) || value.version !== 1 || value.siteOrigin !== origin || !Number.isSafeInteger(value.revision) || value.revision < 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(value.publishedAt) || value.publishedAt < 0 || value.publishedAt > now + 60000 || now - value.publishedAt > MAX_AGE_MS || !Array.isArray(value.shards) || value.shards.length > 256) throw Error('SEO_MANIFEST_INVALID_OR_EXPIRED')
+  const seen = new Set(); let count = 0
+  const shards = value.shards.map(row => {
+    if (!exact(row,['prefix','hash','count']) || typeof row.prefix !== 'string' || !PREFIX.test(row.prefix) || typeof row.hash !== 'string' || !HASH.test(row.hash) || !Number.isSafeInteger(row.count) || row.count < 1 || row.count > MAX_SHARD_ROWS || seen.has(row.prefix)) throw Error('SEO_MANIFEST_SHARD_INVALID')
+    seen.add(row.prefix); count += row.count
+    if (count > MAX_RECORDS) throw Error('SEO_MANIFEST_CAPACITY')
+    return Object.freeze({prefix:row.prefix,hash:row.hash,count:row.count})
+  }).sort((a,b)=>a.prefix.localeCompare(b.prefix))
+  return Object.freeze({version:1,siteOrigin:origin,revision:value.revision,publishedAt:value.publishedAt,shards:Object.freeze(shards)})
+}
+export function normalizeShard(value, entry) {
+  if (!Array.isArray(value) || value.length !== entry.count || value.length > MAX_SHARD_ROWS) throw Error('SEO_SHARD_INVALID')
+  const seen = new Set()
+  return value.map(row => {
+    if (!exact(row,['id','title','language']) || typeof row.id !== 'string' || !UUID.test(row.id) || !row.id.startsWith(entry.prefix) || seen.has(row.id) || typeof row.title !== 'string' || row.title !== row.title.trim() || !row.title || CONTROL.test(row.title) || [...row.title].length > 500 || !LANGUAGES.has(row.language)) throw Error('SEO_RECORD_INVALID')
+    seen.add(row.id)
+    return Object.freeze({id:row.id,title:row.title,language:row.language})
+  }).sort((a,b)=>a.id.localeCompare(b.id))
+}
+export async function contentHash(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256',bytes)
+  return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+}
