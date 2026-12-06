@@ -6,6 +6,10 @@ import { getSmartAdReaderHash, SmartAdRequestError } from '../services/smartAdTr
 import { authorizeSmartPromotionPurchase } from '../services/smartPromotionPurchaseGuard.service.js'
 import { SmartPromotionOfferError } from '../services/smartPromotionOfferToken.service.js'
 import { createAuthorEarningsFromDiamondUnlock } from '../services/authorRevenue.service.js'
+import {
+  diamondUnlockPurchaseRpcName,
+  sumReferralCommissionDiamonds,
+} from '../services/referralEpisodeAccounting.service.js'
 import { createStoryReadingIncome } from '../services/storyReadingIncome.service.js'
 import { recordReaderBoostInterest } from '../services/boostAnalyticsTracking.service.js'
 import { createAuthorStoryNotificationSafely } from '../services/authorStoryNotifications.service.js'
@@ -1382,6 +1386,9 @@ async function recordDiamondUnlockAccounting({
         ),
       0
     )
+  const referralEarnedDiamonds =
+    sumReferralCommissionDiamonds(earningRows)
+
   const distributableNetRevenueDiamonds =
     earningRows.reduce(
       (sum, row) =>
@@ -1428,6 +1435,7 @@ async function recordDiamondUnlockAccounting({
       firstEarning.share_source,
     authorEarnedDiamonds,
     platformEarnedDiamonds,
+    referralEarnedDiamonds,
     directCostDiamonds,
     distributableNetRevenueDiamonds,
     metadata: {
@@ -1623,7 +1631,7 @@ async function commitDiamondUnlockPurchase({
   )
 
   const { data, error } = await supabase.rpc(
-    'commit_diamond_episode_unlock_purchase',
+    diamondUnlockPurchaseRpcName(),
     {
       p_user_id: userId,
       p_purchase_key: purchaseKey,
