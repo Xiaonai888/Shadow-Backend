@@ -1,0 +1,25 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {sellerEpisodeAccountingReady,insertSellerAuthorEarnings,readEpisodeAffiliateAllocation,episodeAffiliateRevenueBalances} from '../services/sellerEpisodeAccounting.service.js'
+import {insertReferralAuthorEarnings} from '../services/referralEpisodeAccounting.service.js'
+const env={SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY:'true',SHADOW_SELLER_EPISODE_ACCOUNTING_READY:'true'}
+const earning=(id='unlock-1')=>({unlock_transaction_id:id,paid_diamonds:90,original_diamonds:100,net_paid_diamonds:81,author_earned_diamonds:63,platform_earned_diamonds:18,diamond_to_usd_rate:0.01,withholding_enabled:true,withholding_percent:10,metadata:{}})
+const allocated=(type='seller')=>({...earning(),author_earned_diamonds:54,metadata:{[`shadow_${type}_v1`]:{source_unlock_key:'unlock-1',commission_bps:1000,commission_diamonds:9,original_author_diamonds:63}}})
+const notCalled=()=>assert.fail('unexpected RPC')
+test('both exact flags required',()=>{assert.equal(sellerEpisodeAccountingReady({}),false);assert.equal(sellerEpisodeAccountingReady({...env,SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY:'false'}),false);assert.equal(sellerEpisodeAccountingReady({...env,SHADOW_SELLER_EPISODE_ACCOUNTING_READY:true}),false);assert.equal(sellerEpisodeAccountingReady(env),true)})
+test('disabled fails closed',async()=>assert.rejects(insertSellerAuthorEarnings({rpc:notCalled},[earning()],{env:{}}),/NOT_READY/))
+test('no commission on legacy row',()=>assert.deepEqual(readEpisodeAffiliateAllocation(earning()),{referralDiamonds:0,sellerDiamonds:0,totalDiamonds:0}))
+test('seller snapshot separately validated',()=>assert.deepEqual(readEpisodeAffiliateAllocation(allocated()),{referralDiamonds:0,sellerDiamonds:9,totalDiamonds:9}))
+test('referral snapshot unchanged',()=>assert.deepEqual(readEpisodeAffiliateAllocation(allocated('referral')),{referralDiamonds:9,sellerDiamonds:0,totalDiamonds:9}))
+test('reject double allocation',()=>{const r=allocated();Object.assign(r.metadata,allocated('referral').metadata);assert.throws(()=>readEpisodeAffiliateAllocation(r),/DOUBLE_ALLOCATION/)})
+test('invalid identity, rate or amount rejected',()=>{for(const change of [{source_unlock_key:'other'},{commission_bps:500},{commission_diamonds:8},{original_author_diamonds:62},{commission_diamonds:null}]){const r=allocated();Object.assign(r.metadata.shadow_seller_v1,change);assert.throws(()=>readEpisodeAffiliateAllocation(r))}})
+test('discount threshold remains strict',()=>assert.throws(()=>readEpisodeAffiliateAllocation({...allocated(),original_diamonds:180})))
+test('conservation for all allocations',()=>{for(const r of [earning(),allocated(),allocated('referral')])assert.equal(episodeAffiliateRevenueBalances(r),true);assert.equal(episodeAffiliateRevenueBalances({...allocated(),platform_earned_diamonds:19}),false);assert.equal(episodeAffiliateRevenueBalances({...earning(),net_paid_diamonds:null}),false)})
+test('RPC uses only combined writer and old precision',async()=>{const row=earning();const db={rpc:async(name,{p_rows})=>{assert.equal(name,'shadow_seller_insert_author_earnings_v1');assert.equal(p_rows[0].author_gross_usd,'0.630000');assert.equal(p_rows[0].author_net_payout_usd,'0.567000');return {data:[allocated()]}}};assert.deepEqual(await insertSellerAuthorEarnings(db,[row],{env}),[allocated()]);assert.equal(row.author_gross_usd,undefined)})
+test('reject pre-adjusted client rows before RPC',async()=>{for(const r of [allocated(),allocated('referral'),{...earning(),metadata:null}])await assert.rejects(insertSellerAuthorEarnings({rpc:notCalled},[r],{env}),/INVALID_EARNING_INPUT/)})
+test('no fallback after uncertain commit',async()=>{let n=0;const error=new Error('disconnect');await assert.rejects(insertSellerAuthorEarnings({rpc:async()=>{n++;return {error}},from:notCalled},[earning()],{env}),error);assert.equal(n,1)})
+test('duplicate inputs rejected before writes',async()=>assert.rejects(insertSellerAuthorEarnings({rpc:notCalled},[earning(),earning()],{env}),/INVALID_EARNING_BATCH/))
+test('mismatched canonical result rejected',async()=>assert.rejects(insertSellerAuthorEarnings({rpc:async()=>({data:[earning('wrong')]})},[earning()],{env}),/RESULT_INVALID/))
+test('batch bounds unchanged',async()=>{const lengths=[];const db={rpc:async(name,{p_rows})=>{assert.equal(name,'shadow_seller_insert_author_earnings_v1');lengths.push(p_rows.length);return {data:p_rows}}};const rows=Array.from({length:501},(_,i)=>earning('id-'+i));assert.equal((await insertSellerAuthorEarnings(db,rows,{env})).length,501);assert.deepEqual(lengths,[500,1])})
+test('empty batch does not write',async()=>assert.deepEqual(await insertSellerAuthorEarnings({rpc:notCalled},[],{env}),[]))
+test('existing referral writer still uses original RPC',async()=>{const row=earning();const db={rpc:async(name,{p_rows})=>{assert.equal(name,'shadow_referral_insert_author_earnings_v1');return {data:p_rows}}};assert.equal((await insertReferralAuthorEarnings(db,[row]))[0].author_gross_usd,'0.630000')})
