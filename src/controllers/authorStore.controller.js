@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import { orderPaymentReportIdentityLines } from '../services/telegram.service.js'
 import { supabase } from '../config/supabase.js'
+import { claimSellerVerifiedAba } from '../services/sellerPdfVerifiedAba.service.js'
 import {
   verifyStoreOwnerPin,
   storeReceiptPath,
@@ -4767,7 +4768,10 @@ export async function handleAuthorStoreAbaCallback(req, res) {
       return res.status(503).json({ ok: false, message: 'ABA PayWay payment is not verified yet' })
     }
 
-    const { data: updatedOrder, error: updateError } = await supabase
+    const sellerClaim = await claimSellerVerifiedAba(supabase, order, { verified: paymentVerified })
+    const { data: updatedOrder, error: updateError } = sellerClaim
+      ? { data: sellerClaim, error: null }
+      : await supabase
       .from('author_store_orders')
       .update({
         status: 'under_review',
@@ -4784,6 +4788,7 @@ export async function handleAuthorStoreAbaCallback(req, res) {
       .single()
 
     if (updateError) throw updateError
+    if (sellerClaim && sellerClaim.status !== 'under_review') return res.status(200).json({ ok: true })
 
     const callbackItems = Array.isArray(updatedOrder.items) ? updatedOrder.items : []
     const pdfItems = callbackItems.filter((item) => String(item.product_type || '').toLowerCase() === 'pdf')
