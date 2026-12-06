@@ -3382,6 +3382,9 @@ export async function sendAuthorStorePdfCompletedReports(order) {
   const pdfItems = items.filter((item) => String(item.product_type || item.type || '').toLowerCase() === 'pdf')
   if (!pdfItems.length || String(order?.payment_status || '').toLowerCase() !== 'paid' || String(order?.pdf_unlock_status || '').toLowerCase() !== 'unlocked') return
 
+  const reportStartedMs = Date.now()
+  const reportStartedAt = new Date(reportStartedMs).toISOString()
+
   let authorPage = null
   try {
     const { data, error } = await supabase
@@ -3432,30 +3435,78 @@ export async function sendAuthorStorePdfCompletedReports(order) {
     },
   ]
   const results = {}
+  const reportPreparedMs = Date.now()
 
   for (const recipient of recipients) {
     if (!recipient.chatId) {
-      results[recipient.name] = { status: 'not_linked' }
+      results[recipient.name] = {
+        status: 'not_linked',
+      }
       continue
     }
+
+    const startedMs = Date.now()
+    const startedAt = new Date(startedMs).toISOString()
+
     try {
-      const response = await recipient.send(message, { chat_id: String(recipient.chatId) })
-      if (response?.ok !== true) throw new Error('Telegram did not confirm delivery')
-      results[recipient.name] = { status: 'sent' }
+      const response = await recipient.send(message, {
+        chat_id: String(recipient.chatId),
+      })
+
+      if (response?.ok !== true) {
+        throw new Error('Telegram did not confirm delivery')
+      }
+
+      const finishedMs = Date.now()
+
+      results[recipient.name] = {
+        status: 'sent',
+        attempted_at: startedAt,
+        sent_at: new Date(finishedMs).toISOString(),
+        duration_ms: Math.max(0, finishedMs - startedMs),
+      }
     } catch (error) {
-      results[recipient.name] = { status: 'failed', error: String(error?.message || error).slice(0, 500) }
-      console.error(`AUTHOR PDF ${recipient.name.toUpperCase()} TELEGRAM REPORT ERROR:`, error)
+      const finishedMs = Date.now()
+
+      results[recipient.name] = {
+        status: 'failed',
+        attempted_at: startedAt,
+        failed_at: new Date(finishedMs).toISOString(),
+        duration_ms: Math.max(0, finishedMs - startedMs),
+        error: String(error?.message || error).slice(0, 500),
+      }
+
+      console.error(
+        `AUTHOR PDF ${recipient.name.toUpperCase()} TELEGRAM REPORT ERROR:`,
+        error
+      )
     }
   }
 
-  const now = new Date().toISOString()
+  const reportFinishedMs = Date.now()
+  const now = new Date(reportFinishedMs).toISOString()
   const authorReport = results.author || { status: 'not_linked' }
   const { error: saveError } = await supabase
     .from('author_store_orders')
     .update({
       request_payload: {
         ...(order.request_payload && typeof order.request_payload === 'object' ? order.request_payload : {}),
-        pdf_telegram_reports: { ...results, attempted_at: now },
+                pdf_telegram_reports: {
+          ...results,
+          attempted_at: now,
+          timing_version: 1,
+          started_at: reportStartedAt,
+          prepared_at: new Date(reportPreparedMs).toISOString(),
+          finished_at: now,
+          prepare_duration_ms: Math.max(
+            0,
+            reportPreparedMs - reportStartedMs
+          ),
+          total_duration_ms: Math.max(
+            0,
+            reportFinishedMs - reportStartedMs
+          ),
+        },
       },
       telegram_status: authorReport.status,
       telegram_sent_at: authorReport.status === 'sent' ? now : null,
