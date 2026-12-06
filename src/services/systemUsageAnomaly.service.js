@@ -145,14 +145,31 @@ function buildBaseline(minutes = []) {
   }
 }
 
-function topDriver(rows = []) {
+function topDriver(rows = [], mode = 'traffic') {
   const row = [...rows]
-    .filter((item) => !isMonitorRow(item))
-    .sort(
-      (a, b) =>
+    .filter((item) =>
+      !isMonitorRow(item) &&
+      (
+        mode !== 'errors' ||
+        Number(item.errors || 0) > 0
+      )
+    )
+    .sort((a, b) => {
+      if (mode === 'errors') {
+        const errorDifference =
+          Number(b.errors || 0) -
+          Number(a.errors || 0)
+
+        if (errorDifference !== 0) {
+          return errorDifference
+        }
+      }
+
+      return (
         Number(b.count || 0) - Number(a.count || 0) ||
         Number(b.bytes || 0) - Number(a.bytes || 0)
-    )[0]
+      )
+    })[0]
 
   if (!row) return null
 
@@ -779,10 +796,45 @@ function analyzeCompletedWindow() {
     hardByteTriggered || hardRequestTriggered
 
   state.signals = [...new Set(signals)]
-  state.classification = classify(
-    effectiveDriver,
-    state.signals
-  )
+
+  const hasErrorSpike =
+    state.signals.includes('error_spike')
+
+  const errorDriver = hasErrorSpike
+    ? topDriver(observedRows, 'errors')
+    : null
+
+  const errorOnly =
+    state.signals.length === 1 &&
+    hasErrorSpike
+
+  state.current.error_driver = errorDriver
+
+  if (errorDriver) {
+    const errorRoute = routeCounts.get(
+      errorDriver.source_route
+    )
+
+    if (
+      errorRoute &&
+      !state.current.route_breakdown.some(
+        (item) => item.route === errorRoute.route
+      )
+    ) {
+      state.current.route_breakdown.push(errorRoute)
+    }
+  }
+
+  state.top_driver = errorOnly
+    ? errorDriver
+    : effectiveDriver
+
+  state.classification = errorOnly
+    ? 'error_burst'
+    : classify(
+        state.top_driver,
+        state.signals
+      )
   state.severity = severityFor({
     signals: state.signals,
     current,
