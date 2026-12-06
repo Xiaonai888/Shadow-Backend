@@ -3189,10 +3189,19 @@ function isCurrentEpisodeUnlock(unlock) {
 async function sendPublicEpisodeById(req, res, useShared) {
   try {
     const { storyId, episodeId } = req.params
-    const user = getOptionalUser(req)
-    const userId = user?.user_id || ''
+const user = getOptionalUser(req)
 
-    let context
+if (!user?.user_id) {
+  return res.status(401).json({
+    ok: false,
+    code: 'LOGIN_REQUIRED',
+    message: 'Please sign in to read this episode',
+  })
+}
+
+const userId = user.user_id
+
+let context
     try {
       context = await getPublicEpisodeReadContext({ userId, storyId, episodeId, useShared })
     } catch (error) {
