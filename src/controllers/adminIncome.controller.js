@@ -126,9 +126,15 @@ async function getEpisodeOrderCount(range) {
   ).size
 }
 
+const referralReportingReady =
+  process.env.SHADOW_REFERRAL_REPORTING_READY === 'true' ||
+  process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true'
+
 async function getEpisodeIncome(range) {
   const { data: databaseSummary, error: summaryError } = await supabase.rpc(
-    'get_admin_episode_income_summary_v1',
+        referralReportingReady
+      ? 'get_admin_episode_income_summary_referral_v2'
+      : 'get_admin_episode_income_summary_v1',
     {
       p_from: range.from,
       p_to: range.to,
@@ -167,10 +173,20 @@ async function getEpisodeIncome(range) {
       throw new Error('Invalid Episode Sales summary RPC response')
     }
 
+    if (referralReportingReady && (
+      databaseSummary.referral_income_usd == null ||
+      !Number.isFinite(Number(databaseSummary.referral_income_usd))
+    )) {
+      throw new Error('Invalid referral income summary RPC response')
+    }
+
     return databaseSummary
   }
 
-  const summaryRpcCode = String(summaryError.code || '')
+  // A referral allocation must never disappear into the legacy fallback.
+  if (referralReportingReady) throw summaryError
+
+  const summaryRpcCode
 
   if (summaryRpcCode !== 'PGRST202' && summaryRpcCode !== '42883') {
     throw summaryError
@@ -730,6 +746,8 @@ export async function getAdminIncomeSummary(
           episode.author_net_payout_usd,
         episode_author_earnings_usd:
           episode.author_earnings_usd,
+        episode_referral_income_usd:
+          episode.referral_income_usd ?? null,
         episode_distributable_revenue_usd:
           episode.distributable_revenue_usd,
         episode_direct_cost_usd:
@@ -1252,7 +1270,9 @@ export async function getAdminEpisodeSales(
     }
 
     const rpcResult = await supabase.rpc(
-      'get_admin_episode_sales_page_v1',
+            referralReportingReady
+        ? 'get_admin_episode_sales_page_referral_v2'
+        : 'get_admin_episode_sales_page_v1',
       {
         p_from: range.from,
         p_to: range.to,
@@ -1280,10 +1300,22 @@ export async function getAdminEpisodeSales(
         )
       }
 
+      if (referralReportingReady && payload.rows.some(row =>
+        !row ||
+        row.referral_income_usd == null ||
+        row.referral_diamonds == null ||
+        !Number.isFinite(Number(row.referral_income_usd)) ||
+        !Number.isFinite(Number(row.referral_diamonds))
+      )) {
+        throw new Error('Invalid referral episode sales response')
+      }
+
       databasePagination = payload.pagination
       databasePurchaseRows = payload.rows
       res.set('X-Shadow-Episode-Sales-Source', 'database-rpc')
     } else {
+            if (referralReportingReady) throw rpcResult.error
+
       const rpcCode = String(rpcResult.error.code || '')
       if (rpcCode !== 'PGRST202' && rpcCode !== '42883') {
         throw rpcResult.error
@@ -1884,6 +1916,10 @@ export async function getAdminEpisodeSales(
             roundAmount(authorEarningsUsd),
           platform_income_usd:
             roundAmount(platformIncomeUsd),
+          referral_income_usd: referralReportingReady
+            ? Number(purchase.referral_income_usd) : null,
+          referral_diamonds: referralReportingReady
+            ? Number(purchase.referral_diamonds) : null,
           author_net_payout_usd:
             roundAmount(authorNetPayoutUsd),
           withholding_usd:
