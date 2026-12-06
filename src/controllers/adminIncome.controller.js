@@ -186,7 +186,7 @@ async function getEpisodeIncome(range) {
   // A referral allocation must never disappear into the legacy fallback.
   if (referralReportingReady) throw summaryError
 
-  const summaryRpcCode
+  const summaryRpcCode = String(summaryError.code || '')
 
   if (summaryRpcCode !== 'PGRST202' && summaryRpcCode !== '42883') {
     throw summaryError
