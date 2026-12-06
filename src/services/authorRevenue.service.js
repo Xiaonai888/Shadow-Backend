@@ -1401,10 +1401,14 @@ export async function createAuthorEarningsFromDiamondUnlock({
 
   if (!rows.length) return []
 
-  const { data, error } = await supabase
-    .from('author_earnings')
-    .insert(rows)
-    .select()
+    // Enable only after funding, reporting and refund integration pass staging.
+  // Never fall back to the legacy insert on RPC failure: the RPC may have committed.
+  const { data, error } = process.env.SHADOW_REFERRAL_EPISODE_ACCOUNTING_READY === 'true'
+    ? await supabase.rpc('shadow_referral_insert_author_earnings_v1', { p_rows: rows })
+    : await supabase
+        .from('author_earnings')
+        .insert(rows)
+        .select()
 
   if (error) throw error
 
