@@ -3,14 +3,22 @@ import assert from 'node:assert/strict'
 import {registerSellerAdminStatusRoute} from '../routes/sellerAdminStatusRuntime.routes.js'
 const store='12345678-1234-1234-1234-123456789abc',actor='abcdef01-1234-1234-1234-123456789abc'
 const make=({ready=true,admin={role:'owner',session:{},device:{},admin_id:actor},body={expected:'active',target:'suspended',reason:'  policy violation  ',passkey_pin:'123456'},query={},mode=false,pinOK=true,rpcError,rpcData={storeId:store,status:'suspended'},id=store}={})=>{
- const calls=[],middleware=()=>{},r={post(...args){calls.push(['registered',...args])}},res={status(n){this.code=n;return this},set(){return this},json(v){this.body=v;return this}}
- registerSellerAdminStatusRoute(r,{ready,requireAdmin:middleware,adminWriteLimit:middleware,writeGuard:middleware,db:{async rpc(...a){calls.push(['rpc',...a]);return {data:rpcData,error:rpcError}}},pinVerifier:async a=>{calls.push(['pin',a.purpose]);return {ok:pinOK,status:{is_enabled:pinOK}}},isSafeMode:async()=>mode})
- return {calls,res,run:()=>calls[0]?.at(-1)({admin,params:{storeId:id},body,query},res)}
+ const calls=[],requireAdmin=()=>{},adminWriteLimit=()=>{},writeGuard=()=>{},r={post(...args){calls.push(['registered',...args])}},res={status(n){this.code=n;return this},set(){return this},json(v){this.body=v;return this}}
+ registerSellerAdminStatusRoute(r,{ready,requireAdmin,adminWriteLimit,writeGuard,db:{async rpc(...a){calls.push(['rpc',...a]);return {data:rpcData,error:rpcError}}},pinVerifier:async a=>{calls.push(['pin',a.purpose]);return {ok:pinOK,status:{is_enabled:pinOK}}},isSafeMode:async()=>mode})
+ return {calls,res,requireAdmin,adminWriteLimit,writeGuard,run:()=>calls[0]?.at(-1)({admin,params:{storeId:id},body,query},res)}
 }
 const count=(x,kind)=>x.calls.filter(a=>a[0]===kind).length
 test('disabled does not mount',()=>assert.equal(make({ready:false}).calls.length,0))
 test('missing adapters fail closed',()=>assert.throws(()=>registerSellerAdminStatusRoute({post(){}},{ready:true}),TypeError))
-test('mounts exactly one POST with three guards',()=>{const x=make();assert.equal(x.calls[0][1],'/stores/:storeId/status');assert.equal(x.calls[0].length,6)})
+test('mounts exactly one POST with four guards in security order',()=>{
+ const x=make();assert.equal(count(x,'registered'),1)
+ assert.equal(x.calls[0].length,7)
+ const [,path,ipLimit,guard,auth,writeLimit,handler]=x.calls[0]
+ assert.equal(path,'/stores/:storeId/status')
+ assert.equal(typeof ipLimit,'function');assert.equal(typeof handler,'function')
+ assert.equal(guard,x.writeGuard);assert.equal(auth,x.requireAdmin);assert.equal(writeLimit,x.adminWriteLimit)
+ assert.equal(new Set([ipLimit,guard,auth,writeLimit,handler]).size,5)
+})
 test('owner action uses server actor and excludes PIN from RPC',async()=>{const x=make();await x.run();assert.equal(x.res.code,200);assert.deepEqual(x.calls.find(a=>a[0]==='rpc'),['rpc','shadow_seller_admin_status_server_v1',{p_store:store,p_actor:actor,p_expected:'active',p_target:'suspended',p_reason:'policy violation'}]);assert.equal(count(x,'pin'),1)})
 test('restore uses reversed transition',async()=>{const x=make({body:{expected:'suspended',target:'active',reason:'reviewed',passkey_pin:'123456'},rpcData:{storeId:store,status:'active'}});await x.run();assert.equal(x.res.code,200)})
 for(const role of ['admin','staff','reader'])test('rejects '+role,async()=>{const x=make({admin:{role,session:{},device:{},admin_id:actor}});await x.run();assert.equal(x.res.code,403);assert.equal(count(x,'rpc'),0);assert.equal(count(x,'pin'),0)})
