@@ -3,8 +3,12 @@ import { rateLimit,ipKeyGenerator } from 'express-rate-limit'
 import { requireAdminSession } from '../middleware/adminPermission.middleware.js'
 import { telegramEventAdmin as telegramAdmin, telegramEventPlatformAdmin as admin, telegramEventSocialSettings, telegramEventPostNow } from '../services/telegramEvent/integration.service.js'
 import { EventAdminError } from '../services/telegramEvent/validation.service.js'
+import { supabase } from '../config/supabase.js'
+import { createTelegramCentralConnectionsIntegration } from '../services/socialMedia/telegramCentralConnectionsIntegration.service.js'
+import { TelegramCentralConnectionError } from '../services/socialMedia/telegramCentralConnections.service.js'
 
 const router=express.Router()
+const centralConnections=createTelegramCentralConnectionsIntegration({db:supabase})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const reads=rateLimit({windowMs:60000,limit:60,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
 const writes=rateLimit({windowMs:60000,limit:15,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
@@ -20,6 +24,7 @@ function handle(fn,status=200) {
     try { return res.status(status).json({ok:true,...await fn(req)}) }
     catch(error) {
       if (error instanceof EventAdminError) return res.status(error.status).json({ok:false,code:error.code,message:error.message})
+      if (error instanceof TelegramCentralConnectionError) return res.status(error.status).json({ok:false,code:error.code,message:error.code})
       console.error('TELEGRAM_EVENT_ADMIN_ERROR',String(error?.message||'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,200))
       return res.status(500).json({ok:false,code:'TELEGRAM_EVENT_ADMIN_ERROR',message:'Telegram Event request failed'})
     }
@@ -30,6 +35,9 @@ router.get('/channels',reads,handle(()=>telegramAdmin.channels()))
 router.patch('/channels/:language',writes,handle(()=>{throw new EventAdminError('Update Admin and use Social Connections',410,'EVENT_DESTINATIONS_REQUIRED')}))
 router.get('/destinations',reads,handle(()=>telegramAdmin.channels()))
 router.patch('/destinations/:language',writes,handle(async req=>({item:await telegramAdmin.updateDestinations(req.params.language,req.body)})))
+// Central connection registry only. Existing publishing destinations are not changed.
+router.get('/connections',reads,handle(()=>centralConnections.list()))
+router.post('/connections/:language',writes,handle(req=>centralConnections.register(req.params.language,req.body)))
 router.get('/social-settings',reads,handle(req=>telegramEventSocialSettings.list(req)))
 router.put('/social-settings/:language/:platform',writes,handle(req=>telegramEventSocialSettings.save(req)))
 router.get('/history',reads,handle(req=>admin.history(req.query)))
