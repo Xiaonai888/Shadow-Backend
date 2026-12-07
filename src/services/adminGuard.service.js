@@ -310,7 +310,7 @@ async function alertBlockedAttempt(req, ctx, state, payload = {}) {
   await createAdminSecurityAlert({
     req,
     email: ctx.attemptedEmail,
-    deviceId: ctx.deviceId || null,
+    deviceId: null,
     alertType: payload.alertType || 'admin_login_blocked',
     severity: payload.severity || 'high',
     title: payload.title || 'Blocked admin login attempt',
@@ -463,7 +463,7 @@ export async function recordAdminLoginFailure({ req, email, reason = 'Invalid ad
     })) await createAdminSecurityAlert({
       req,
       email: ctx.attemptedEmail,
-      deviceId: ctx.deviceId || null,
+      deviceId: null,
       alertType: block ? 'admin_login_auto_blocked' : 'admin_login_failed',
       severity: block ? (block.level >= 3 ? 'critical' : 'high') : (nextFailedCount >= 2 ? 'medium' : 'low'),
       title: block ? 'Admin login auto blocked' : 'Failed admin login attempt',
@@ -507,7 +507,14 @@ export async function recordAdminLoginFailure({ req, email, reason = 'Invalid ad
   }
 }
 
-export async function recordAdminLoginSuccess({ req, res, email, admin }) {
+export async function recordAdminLoginSuccess({
+  req,
+  res,
+  email,
+  admin,
+  securityDeviceId = null,
+  securitySessionId = null,
+}) {
   try {
     const ctx = await buildContext(req, email)
     const state = await ensureState(ctx)
@@ -587,7 +594,14 @@ export async function recordAdminLoginSuccess({ req, res, email, admin }) {
       },
     })
 
-    await alertNewAdminBrowserLogin({ req, admin, ctx, deviceId })
+    await alertNewAdminBrowserLogin({
+  req,
+  admin,
+  ctx,
+  deviceId,
+  securityDeviceId,
+  securitySessionId,
+})
 
     return {
       trusted_device: true,
