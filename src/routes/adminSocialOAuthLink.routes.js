@@ -21,7 +21,19 @@ router.use((req,res,next)=>{
   next()
 })
 const read=rate(30,identity),write=rate(6,identity)
-router.post('/start',write,handlers.start)
+router.post('/start',write,(req,res,next)=>{
+  const key = process.env.SOCIAL_MEDIA_TOKEN_KEY || ''
+
+  if(!/^[a-fA-F0-9]{64}$/.test(key)){
+    return res.status(503).json({
+      ok:false,
+      code:'SOCIAL_OAUTH_VAULT_UNAVAILABLE',
+      message:'SOCIAL_OAUTH_VAULT_UNAVAILABLE'
+    })
+  }
+
+  return next()
+},handlers.start)
 router.get('/:id',read,handlers.status)
 router.post('/:id/approve',write,handlers.approve)
 router.post('/:id/cancel',write,handlers.cancel)
