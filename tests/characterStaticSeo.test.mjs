@@ -14,7 +14,7 @@ function harness(){
  const run=async(p=path,method='GET')=>{const r=await handleStaticSeo(new Request(SITE+p,{method}),env,ctx,{cache});await Promise.all(jobs.splice(0));return r}
  set(shardKey('ab'),stock(),'v1');set(INDEX_KEY,{shards:['ab']},'i1');return {env,run,set,objects,counts:()=>({head,get})}
 }
-test('minimal stock projection and HTML escaping',()=>{const s=normalizeStock(stock(),'ab');assert.deepEqual(Object.keys(s.items[0]),['id','name','story']);const html=renderPreview(s.items[0]);assert.match(html,/A &lt;script&gt; &amp; B/);assert.ok(!html.includes('SECRET'));assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<img'));assert.ok(!html.includes('example.com'))})
+test('minimal stock projection and HTML escaping',()=>{const s=normalizeStock(stock(),'ab');assert.deepEqual(Object.keys(s.items[0]),['id','name','story']);const html=renderPreview(s.items[0]);assert.match(html,/A &lt;script&gt; &amp; B/);assert.ok(!html.includes('SECRET'));assert.ok(!html.includes('<script>'));assert.ok(!html.includes('<img'));assert.doesNotMatch(html,/example\.com/)})
 test('optional story omitted',()=>{const s=normalizeStock(stock([{id,name:'A'}]),'ab');assert.equal(s.items[0].story,undefined);assert.ok(!renderPreview(s.items[0]).includes('Story:'))})
 test('wrong shard, invalid ID, duplicates rejected',()=>{assert.throws(()=>normalizeStock(stock(),'ac'));assert.throws(()=>normalizeStock(stock([row,row]),'ab'));assert.throws(()=>normalizeStock(stock([{...row,id:'bad'}]),'ab'))})
 test('invalid revision and excessive rows rejected',()=>{assert.throws(()=>normalizeStock(stock([row],'0'),'ab'));assert.throws(()=>normalizeStock(stock(Array(10001).fill(row)),'ab'))})
