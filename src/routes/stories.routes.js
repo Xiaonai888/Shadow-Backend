@@ -44,6 +44,7 @@ import { requireUser } from '../middleware/user.middleware.js'
 import { invalidateMyStoriesCache } from '../services/myStoriesCache.service.js'
 import { invalidatePublicStoriesCache } from '../services/publicStoriesResponseCache.service.js'
 import { invalidatePublicStoryDataCache } from '../services/publicStoryDataCache.service.js'
+import { invalidatePublicStoryRecommendationsCache } from '../services/publicStoryRecommendationsCache.service.js'
 
 const router = express.Router()
 const restoreEpisodeIpRateLimit = rateLimit({
@@ -109,6 +110,7 @@ function invalidateMyStoriesAfterMutation(req, res, next) {
         invalidatePublicStoryDataCache(
           storyId
         )
+        invalidatePublicStoryRecommendationsCache(storyId)
       }
 
       if (
