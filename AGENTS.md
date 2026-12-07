@@ -447,3 +447,45 @@ This rule applies to all AI-assisted development, maintenance, integrations, tes
 - If credential exposure is detected, stop immediately and report the security risk without reproducing the secret.
 
 Security takes priority over convenience, documentation, development speed, and automation. Never bypass this rule.
+
+## Mandatory Shared Admin Media Storage Policy
+
+All new private Admin media features must use the
+existing Cloudflare R2 bucket `shadow-admin-media`.
+
+### Architecture
+
+- Reuse `src/services/adminMediaStorage.service.js`.
+- Register new folder prefixes in the shared storage
+  service instead of creating separate buckets.
+- Reuse the existing Admin R2 credentials.
+- Do not introduce feature-specific API tokens or
+  environment variables without owner approval.
+- Keep public promotional media in the existing
+  public media bucket.
+- Keep private PDF storage separate.
+
+### Upload and Security
+
+- Upload directly from the device to Cloudflare R2.
+- Compress images on the device before upload.
+- Never use Render as a media upload fallback.
+- Use authenticated, short-lived signed URLs.
+- Verify ownership, file type, size and object path.
+- Keep sensitive documents private.
+- Clean up temporary uploads safely.
+- Preserve existing financial safeguards.
+
+### Backward Compatibility
+
+- Do not move, rename or delete existing buckets
+  or stored objects without owner approval.
+- Preserve access to historical media.
+- Never use legacy storage for new uploads.
+- Avoid changing unrelated storage services.
+
+Before creating any new media feature, inspect the
+existing shared storage architecture and reuse it.
+
+New feature = New folder prefix.
+New feature does not require a new bucket or API token.
