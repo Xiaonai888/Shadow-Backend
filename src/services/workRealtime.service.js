@@ -15,28 +15,37 @@ function removeClient(res) {
   stopHeartbeatIfIdle()
 }
 
+// Do not enqueue more SSE data on a closed or backpressured socket.
+// The client can reconnect and recover using the existing retry/refresh flow.
+function writeFrame(res, frame) {
+  if (res.writableEnded || res.destroyed) {
+    removeClient(res)
+    return false
+  }
+  try {
+    if (res.write(frame)) return true
+  } catch {}
+  removeClient(res)
+  if (!res.destroyed && !res.writableEnded) res.destroy()
+  return false
+}
+
 function writeEvent(res, event, payload) {
-  res.write(`event: ${event}\n`)
-  res.write(`data: ${JSON.stringify(payload)}\n\n`)
+  return writeFrame(res, `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
 }
 
 function startHeartbeat() {
   if (heartbeatTimer) return
 
   heartbeatTimer = setInterval(() => {
-    for (const res of [...clients]) {
-      try {
-        res.write(': heartbeat\n\n')
-      } catch {
-        removeClient(res)
-      }
-    }
+    for (const res of clients) writeFrame(res, ': heartbeat\n\n')
   }, HEARTBEAT_INTERVAL_MS)
 
   heartbeatTimer.unref?.()
 }
 
 export function addWorkRealtimeClient(res) {
+  if (res.writableEnded || res.destroyed) return () => {}
   clients.add(res)
   startHeartbeat()
 
@@ -54,19 +63,25 @@ export function publishWorkRealtimeEvent(type, incident) {
     emitted_at: new Date().toISOString(),
   }
 
-  for (const res of [...clients]) {
-    try {
-      writeEvent(res, 'work-incident', payload)
-    } catch {
-      removeClient(res)
-    }
+  // Serialize once for all clients, not once per connection.
+  let frame
+  try {
+    frame = `event: work-incident\ndata: ${JSON.stringify(payload)}\n\n`
+  } catch {
+    return
   }
+  for (const res of clients) writeFrame(res, frame)
 }
 
 export function sendWorkRealtimeReady(res) {
-  res.write('retry: 5000\n')
-  writeEvent(res, 'ready', {
-    ok: true,
-    connected_at: new Date().toISOString(),
-  })
+  try {
+    if (!writeFrame(res, 'retry: 5000\n')) return
+    writeEvent(res, 'ready', {
+      ok: true,
+      connected_at: new Date().toISOString(),
+    })
+  } catch {
+    removeClient(res)
+    if (!res.destroyed && !res.writableEnded) res.destroy()
+  }
 }
