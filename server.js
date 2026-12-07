@@ -201,6 +201,8 @@ import gameSettingsRoutes from './src/routes/gameSettings.routes.js'
 import adminGameSettingsRoutes from './src/routes/adminGameSettings.routes.js'
 import adminWorkRoutes from './src/routes/adminWork.routes.js'
 import adminSystemControlRoutes from './src/routes/adminSystemControl.routes.js'
+import adminInfrastructureDiagnosticsRoutes from './src/routes/adminInfrastructureDiagnostics.routes.js'
+import { startInfrastructureMonitor } from './src/services/infrastructureDiagnostics/runtime.service.js'
 import adminResourceCostRoutes from './src/routes/adminResourceCost.routes.js'
 import shadowAiPreOrderRoutes from './src/routes/shadowAiPreOrder.routes.js'
 import paymentReceiptRoutes from './src/routes/paymentReceipt.routes.js'
@@ -1311,6 +1313,7 @@ app.use('/api/diagnostics/request-origin', requestOriginDiagnosticsRoutes)
 app.use('/api/diagnostics/story-creation', storyCreationErrorPublicRoutes)
 app.use('/api/admin/reader-health', readerHealthAdminRoutes)
 app.use('/api/admin/story-creation-errors', storyCreationErrorAdminRoutes)
+app.use('/api/admin/system-control/infrastructure', adminInfrastructureDiagnosticsRoutes)
 app.use('/api/admin/system-control', adminSystemControlRoutes)
 app.use('/api/admin/resource-cost', adminResourceCostRoutes)
 app.use('/api/shadow-ai/preorder', shadowAiPreOrderRoutes)
@@ -1428,6 +1431,7 @@ app.listen(PORT, () => {
   startMemoryIncidentMonitor()
   startWorkDetectorMonitor()
   startSystemUsagePersistence()
+  startInfrastructureMonitor()
   startDatabaseIoMonitor()
   startSystemUsageAnomalyDetector()
   startSystemUsageIncidentService()
