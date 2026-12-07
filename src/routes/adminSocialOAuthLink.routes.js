@@ -11,17 +11,18 @@ const store=createSocialOAuthLinkStore(supabase)
 const flow=createSocialOAuthLinkFlow({store})
 const handlers=createSocialOAuthLinkHttp({store,flow,onError:code=>console.error('SOCIAL_LINK_ADMIN_ERROR',code)})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
-const rate=(limit,keyGenerator)=>rateLimit({windowMs:60000,limit,...(keyGenerator?{keyGenerator}:{}),standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SOCIAL_LINK_RATE_LIMIT'}})
+const rateOptions={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SOCIAL_LINK_RATE_LIMIT'}}
+// Share the original IP budget across all OAuth link routes, before authentication.
+const edge=rateLimit({...rateOptions,limit:45})
+const read=rateLimit({...rateOptions,limit:30,keyGenerator:identity})
+const write=rateLimit({...rateOptions,limit:6,keyGenerator:identity})
 router.use(linkResponseHeaders)
-router.use(rate(45))
-router.use(requireAdminSession)
-router.use((req,res,next)=>{
+const requireLinkPermission=(req,res,next)=>{
   if(req.admin?.has_all_permissions!==true)return res.status(403).json({ok:false,code:'SOCIAL_ADMIN_PERMISSION_REQUIRED'})
   if(!socialOAuthLinkEnabled())return res.status(503).json({ok:false,code:'SOCIAL_LINK_DISABLED'})
   next()
-})
-const read=rate(30,identity),write=rate(6,identity)
-router.post('/start',write,(req,res,next)=>{
+}
+router.post('/start',edge,requireAdminSession,requireLinkPermission,write,(req,res,next)=>{
   const key = process.env.SOCIAL_MEDIA_TOKEN_KEY || ''
 
   if(!/^[a-fA-F0-9]{64}$/.test(key)){
@@ -34,7 +35,9 @@ router.post('/start',write,(req,res,next)=>{
 
   return next()
 },handlers.start)
-router.get('/:id',read,handlers.status)
-router.post('/:id/approve',write,handlers.approve)
-router.post('/:id/cancel',write,handlers.cancel)
+router.get('/:id',edge,requireAdminSession,requireLinkPermission,read,handlers.status)
+router.post('/:id/approve',edge,requireAdminSession,requireLinkPermission,write,handlers.approve)
+router.post('/:id/cancel',edge,requireAdminSession,requireLinkPermission,write,handlers.cancel)
+// Preserve protection for unmatched requests without counting handled routes twice.
+router.use(edge,requireAdminSession,requireLinkPermission)
 export default router
