@@ -2,6 +2,7 @@ import {registerSellerRuntimeExtensions,registerSellerAdminReadRoutes} from './s
 import {registerSellerAdminModeration} from './sellerAdminModeration.routes.js'
 import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
 import {createSellerReadRpc} from '../services/sellerReadRpc.service.js'
+import {createSellerBrowserCapabilities} from '../services/sellerBrowserCapabilities.service.js'
 import {createSellerCatalogRpc} from '../services/sellerCatalogRpc.service.js'
 import {SellerError,sellerUuid,sellerPage} from '../services/sellerPolicy.service.js'
 // Single mount: existing read/catalog and explicitly gated runtime extensions.
@@ -16,7 +17,7 @@ export function createSellerWriteGuard(origins){
   return next()
  }
 }
-export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,codec,adminReady=false,requireAdmin,adminLimit,adminStatusReady=false,adminWriteLimit,adminOrigins}={}){
+export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,qualifiedReadReady=false,codec,adminReady=false,requireAdmin,adminLimit,adminStatusReady=false,adminWriteLimit,adminOrigins}={}){
  if(typeof Router!=='function')throw new TypeError('Existing Express Router required')
  const readerRouter=Router(),adminRouter=Router()
  readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate)
@@ -51,6 +52,12 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
  const storyEnabled=catalogReady===true&&storyReady===true
  const writeGuard=storyEnabled||trackingReady===true?createSellerWriteGuard(readerOrigins):undefined
  registerSellerRuntimeExtensions(readerRouter,{db,requireUser,readerLimit,readerWriteLimit,writeGuard,storyReady:storyEnabled,publicReady,trackingReady,codec})
+ // Only publish UI hints when actual runtime routes and verified guest codec
+ // are mounted. The existing global API rate limiter covers this GET.
+ if(storyEnabled && publicReady===true && trackingReady===true && qualifiedReadReady===true && codec){
+  const readCapabilities=createSellerBrowserCapabilities({db})
+  readerRouter.get('/runtime',onlyGet,sellerHandler(req=>{sellerQuery(req);return readCapabilities()}))
+ }
  readerRouter.use(sellerDisabled)
  return {readerRouter,adminRouter}
 }
