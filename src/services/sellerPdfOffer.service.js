@@ -1,4 +1,5 @@
 import {SellerError,sellerUuid} from './sellerPolicy.service.js'
+import {sellerPdfProductionReady} from './sellerPdfCheckoutSnapshot.service.js'
 // Both gates default OFF. Accounting readiness is a release prerequisite,
 // not established by deploying this storefront adapter.
 export function sellerPdfStorefrontReady(env=process.env){
@@ -7,7 +8,7 @@ export function sellerPdfStorefrontReady(env=process.env){
  if(!key||key.length!==32||key.toString('base64url')!==encoded||new Set(key).size<2)return false
  return env.SHADOW_SELLER_API_READY==='true' && env.SHADOW_SELLER_PUBLIC_READY==='true' &&
  env.SHADOW_SELLER_CATALOG_READY==='true' && env.SHADOW_SELLER_STORY_READY==='true' &&
- env.SHADOW_SELLER_TRACKING_READY==='true' && env.SHADOW_SELLER_PDF_ACCOUNTING_READY==='true' &&
+ env.SHADOW_SELLER_TRACKING_READY==='true' && sellerPdfProductionReady(env) &&
  env.SHADOW_SELLER_PDF_STOREFRONT_READY==='true'
 }
 export function normalizeSellerPdfOffer(value,ready=false){
