@@ -1,0 +1,45 @@
+name: Ad and Promotion Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Backend
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Check Backend syntax
+        run: |
+          node --check src/services/adStoryEligibility.service.js
+          node --check src/controllers/openingAdRotation.controller.js
+          node --check src/controllers/adRotation.controller.js
+          node --check src/controllers/stories.controller.js
+
+      - name: Advertisement tests
+        run: |
+          node --test src/tests/adStoryEligibility.validation.test.mjs
+          node --test src/tests/smartAdEngineCore.validation.test.js
+
+      - name: Story Promotion tests
+        run: |
+          node --test src/tests/smartPromotionSelection.validation.test.mjs
+          node --test src/tests/smartPromotionRequest.validation.test.mjs
+
+      - name: PDF Promotion tests
+        run: |
+          node --test src/tests/smartPdfOfferToken.validation.test.mjs
+          node --test src/tests/smartPdfIntegration.validation.test.mjs
