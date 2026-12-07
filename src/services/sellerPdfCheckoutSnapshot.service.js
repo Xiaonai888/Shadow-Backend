@@ -69,6 +69,19 @@ export function sellerPdfSharedAbaStagingReady(env = process.env) {
     env.SHADOW_SELLER_PDF_ABA_STAGING_BRIDGE !== 'true' &&
     env.SHADOW_SELLER_PDF_ACCOUNTING_READY !== 'true'
 }
+// Production must use the existing accounting flag, not a staging override.
+// Only enable after the private RPC is granted and the provider hooks are installed.
+export function sellerPdfProductionReady(env = process.env) {
+  return env.SHADOW_DEPLOYMENT_ENV === 'production' &&
+    env.SHADOW_SELLER_PDF_ACCOUNTING_READY === 'true' &&
+    env.SHADOW_SELLER_PDF_SHARED_ABA_STAGING !== 'true' &&
+    env.SHADOW_SELLER_PDF_ABA_STAGING_BRIDGE !== 'true'
+}
+function sellerPdfCheckoutMode(env) {
+  if (sellerPdfProductionReady(env)) return 'production'
+  if (sellerPdfSharedAbaStagingReady(env)) return 'staging'
+  return null
+}
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 function invalid(code) { const error = new Error(code); error.statusCode = 503; return error }
 
@@ -79,7 +92,8 @@ export async function attachSellerPdfCheckoutFundingSnapshot(attribution, orderI
   authorPageId, resolveShare, env = process.env,
 } = {}) {
   const priced = attachSellerPdfCheckoutPriceSnapshots(attribution, orderItems)
-  if (!sellerPdfSharedAbaStagingReady(env) || !Array.isArray(priced?.items) ||
+  const runtimeMode = sellerPdfCheckoutMode(env)
+  if (!runtimeMode || !Array.isArray(priced?.items) ||
       !priced.items.length || !priced.items.every(item => item?.product_type === 'pdf') ||
       !priced.items.some(item => item.source === 'author_store' && item.seller_price_snapshot_v1 &&
         item.seller_price_snapshot_v1.paid_price_usd * 2 > item.seller_price_snapshot_v1.original_price_usd)) return priced
@@ -95,7 +109,7 @@ export async function attachSellerPdfCheckoutFundingSnapshot(attribution, orderI
     throw invalid('SELLER_PDF_INVALID_SHARE_SNAPSHOT')
   }
   return { ...priced, seller_funding_snapshot_v3: {
-    version: 3, author_page_id: share.authorPageId, author_user_id: share.authorUserId,
+    version: 3, runtime_mode: runtimeMode, author_page_id: share.authorPageId, author_user_id: share.authorUserId,
     stage_share_percent: share.stageSharePercent, author_share_percent: share.effectiveAuthorSharePercent,
     usd_per_diamond: String(share.usdPerDiamond), captured_at: share.capturedAt,
   } }
@@ -106,9 +120,21 @@ export async function attachSellerPdfCheckoutFundingSnapshot(attribution, orderI
 // SQL independently checks the durable receipt and locks the paid transition.
 // Never fall back after an uncertain RPC/reload error.
 export async function claimSellerSharedAba(db, order, receipt, matchWindowMinutes, { env = process.env } = {}) {
-  if (!sellerPdfSharedAbaStagingReady(env) || !order?.request_payload?.checkout_attribution?.seller_funding_snapshot_v3 ||
-      order.request_payload.payment_method !== 'aba_payment_link' ||
+  const snapshot = order?.request_payload?.checkout_attribution?.seller_funding_snapshot_v3
+  if (!snapshot || order.request_payload.payment_method !== 'aba_payment_link' ||
       order.aba_payload?.mode !== 'shared_aba_payment_link') return null
+  // Once a production checkout was issued, drain it through its original
+  // atomic path even if the issue-new-checkouts flag is switched off. The DB
+  // policy is the commission authority; retain the RPC grant while draining.
+  // Never silently use the legacy writer for a production snapshot.
+  if (snapshot.runtime_mode === 'production') {
+    if (env.SHADOW_DEPLOYMENT_ENV !== 'production' || snapshot.version !== 3 ||
+        env.SHADOW_SELLER_PDF_ABA_STAGING_BRIDGE === 'true' ||
+        env.SHADOW_SELLER_PDF_SHARED_ABA_STAGING === 'true') throw invalid('SELLER_PDF_RUNTIME_MODE_CONFLICT')
+  } else {
+    if (!sellerPdfSharedAbaStagingReady(env)) return null
+    if (snapshot.runtime_mode !== undefined && snapshot.runtime_mode !== 'staging') throw invalid('SELLER_PDF_RUNTIME_MODE_CONFLICT')
+  }
   if (!uuid.test(order.id || '') || !uuid.test(order.buyer_id || '') || !uuid.test(receipt?.id || '') ||
       !Number.isInteger(matchWindowMinutes) || matchWindowMinutes < 3 || matchWindowMinutes > 120 ||
       typeof receipt.trx_id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(receipt.trx_id)) {
@@ -130,8 +156,7 @@ export async function claimSellerSharedAba(db, order, receipt, matchWindowMinute
   return result.data
 }
 
-// Exact thousandths of USD for 10% of a cent-priced PDF. Existing production
-// orders remain on the old cents path while the new staging flow is disabled.
+// Exact thousandths of USD for 10% of a cent-priced PDF.
 export function sellerPdfMoneyMills(value) {
   const raw = String(value ?? 0)
   const match = /^(-?)(0|[1-9]\d{0,14})(?:\.(\d{1,3})0*)?$/.exec(raw)
@@ -147,4 +172,21 @@ export function sellerPdfMillsToCents(mills, { spendable = false } = {}) {
     : (mills < 0n ? -((-mills + 5n) / 10n) : (mills + 5n) / 10n)
   if (cents > BigInt(Number.MAX_SAFE_INTEGER) || cents < -BigInt(Number.MAX_SAFE_INTEGER)) throw invalid('SELLER_PDF_FINANCE_OVERFLOW')
   return Number(cents)
+}
+
+// Preserve historical legacy per-order rounding while honoring every committed
+// v3 settlement (including a negative platform subsidy) after a flag rollback.
+// Staging's existing all-exact mode is retained for regression testing.
+export function sellerPdfFinanceOrderMills(order, { exactLegacy = false, legacyCents } = {}) {
+  if (!order || typeof legacyCents !== 'function') throw invalid('SELLER_PDF_INVALID_FINANCE_PRECISION')
+  const exact = exactLegacy || order.seller_accounting?.version === 3
+  const toMills = exact ? sellerPdfMoneyMills : value => {
+    const cents = legacyCents(value)
+    if (!Number.isSafeInteger(cents)) throw invalid('SELLER_PDF_INVALID_FINANCE_PRECISION')
+    return BigInt(cents) * 10n
+  }
+  return {
+    platformMills: toMills(order.platform_fee_usd),
+    earnedMills: toMills(order.author_income_usd) + toMills(order.delivery_fee_usd),
+  }
 }
