@@ -41,10 +41,24 @@ router.use((req,res,next)=>{
 })
 router.get('/facebook/accounts',wrapSocialOAuthAdminOperation(directoryOperations.list,options))
 router.get('/facebook/accounts/:id/pages',wrapSocialOAuthAdminOperation(directoryOperations.pages,options))
-router.post('/start',limit,handlers.start)
-router.post('/complete',limit,handlers.complete)
-router.post('/threads/start',limit,threadsHandlers.start)
-router.post('/threads/complete',limit,threadsHandlers.complete)
+function requireTokenVault(req,res,next){
+  const key = process.env.SOCIAL_MEDIA_TOKEN_KEY || ''
+
+  if(!/^[a-fA-F0-9]{64}$/.test(key)){
+    return res.status(503).json({
+      ok:false,
+      code:'SOCIAL_OAUTH_VAULT_UNAVAILABLE',
+      message:'SOCIAL_OAUTH_VAULT_UNAVAILABLE'
+    })
+  }
+
+  return next()
+}
+
+router.post('/start',limit,requireTokenVault,handlers.start)
+router.post('/complete',limit,requireTokenVault,handlers.complete)
+router.post('/threads/start',limit,requireTokenVault,threadsHandlers.start)
+router.post('/threads/complete',limit,requireTokenVault,threadsHandlers.complete)
 router.post('/assignments/list',limit,listAssignments)
 router.put('/assignments/:id',limit,setAssignment)
 export default router
