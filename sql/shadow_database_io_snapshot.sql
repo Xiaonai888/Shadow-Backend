@@ -4,6 +4,8 @@ RETURNS jsonb
 LANGUAGE sql
 SECURITY DEFINER
 SET search_path = pg_catalog
+-- Function-local budget: avoid small sort/materialization spills without changing global work_mem.
+SET work_mem = '16MB'
 AS $fn$
 WITH raw AS MATERIALIZED (
   SELECT s.userid, s.queryid, s.calls, s.rows, s.total_exec_time,
