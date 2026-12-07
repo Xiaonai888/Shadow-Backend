@@ -675,11 +675,13 @@ async function issueAdminLogin({ req, res, email, admin, twoFactorMethod = '', p
   }
 
   const adminGuard = await recordAdminLoginSuccess({
-    req,
-    res,
-    email,
-    admin,
-  })
+  req,
+  res,
+  email,
+  admin,
+  securityDeviceId: deviceAccess.device_id,
+  securitySessionId: deviceAccess.session_id,
+})
 
   const token = createToken(admin, deviceAccess)
 
