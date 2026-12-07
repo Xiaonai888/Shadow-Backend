@@ -8,6 +8,25 @@ const MAX_BODY_BYTES = 256 * 1024
 const PENDING_TIMEOUT_MS = 15 * 1000
 const cache = new Map()
 const pending = new Map()
+let cacheGeneration = 0
+
+// A story may be the current page or a candidate in either recommendation list.
+// In-flight results are not yet known, so invalidate their generation without
+// releasing the pending limit or starting a second database request.
+export function invalidatePublicStoryRecommendationsCache(storyId) {
+  const id = String(storyId || '').trim().toLowerCase()
+  if (!id) return
+
+  cacheGeneration += 1
+  for (const [key, entry] of cache) {
+    const anchorId = String(JSON.parse(key)[0] || '').toLowerCase()
+    const lists = [entry.body?.author_stories, entry.body?.similar_stories]
+    if (anchorId === id || lists.some(rows => Array.isArray(rows) &&
+      rows.some(row => String(row?.id || '').toLowerCase() === id))) {
+      cache.delete(key)
+    }
+  }
+}
 
 function remember(key, entry) {
   cache.delete(key)
@@ -84,7 +103,11 @@ export async function cachePublicStoryRecommendations(req, res, next) {
 
     try {
       const entry = await existing.promise
-      if (res.headersSent || res.destroyed) return
+      if (res.headersSent || res.writableEnded || res.destroyed) return
+
+      if (existing.generation !== cacheGeneration) {
+        return cachePublicStoryRecommendations(req, res, next)
+      }
 
       if (entry) {
         return send(
@@ -134,6 +157,7 @@ export async function cachePublicStoryRecommendations(req, res, next) {
 
   let resolvePending
   const flight = {
+    generation: cacheGeneration,
     promise: new Promise((resolve) => {
       resolvePending = resolve
     }),
@@ -181,6 +205,7 @@ export async function cachePublicStoryRecommendations(req, res, next) {
       !settled &&
       res.statusCode === 200 &&
       body?.ok === true &&
+      flight.generation === cacheGeneration &&
       pending.get(key) === flight
     ) {
       entry = {
