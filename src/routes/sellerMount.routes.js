@@ -1,3 +1,4 @@
+import {rateLimit} from 'express-rate-limit'
 import {registerSellerRuntimeExtensions,registerSellerAdminReadRoutes} from './sellerRuntimeExtensions.routes.js'
 import {registerSellerAdminModeration} from './sellerAdminModeration.routes.js'
 import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
@@ -53,10 +54,17 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
  const writeGuard=storyEnabled||trackingReady===true?createSellerWriteGuard(readerOrigins):undefined
  registerSellerRuntimeExtensions(readerRouter,{db,requireUser,readerLimit,readerWriteLimit,writeGuard,storyReady:storyEnabled,publicReady,trackingReady,codec})
  // Only publish UI hints when actual runtime routes and verified guest codec
- // are mounted. The existing global API rate limiter covers this GET.
+ // are mounted. Apply a dedicated IP budget before the public capability read.
  if(storyEnabled && publicReady===true && trackingReady===true && qualifiedReadReady===true && codec){
+  const runtimeIpLimit=rateLimit({
+   windowMs:60000,
+   limit:60,
+   standardHeaders:'draft-8',
+   legacyHeaders:false,
+   message:{ok:false,code:'SELLER_RATE_LIMITED'},
+  })
   const readCapabilities=createSellerBrowserCapabilities({db})
-  readerRouter.get('/runtime',onlyGet,sellerHandler(req=>{sellerQuery(req);return readCapabilities()}))
+  readerRouter.get('/runtime',runtimeIpLimit,onlyGet,sellerHandler(req=>{sellerQuery(req);return readCapabilities()}))
  }
  readerRouter.use(sellerDisabled)
  return {readerRouter,adminRouter}
