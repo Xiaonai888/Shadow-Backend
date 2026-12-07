@@ -25,7 +25,14 @@ export function shouldSendRepeatedBlockedAlert(ctx, payload = {}) {
   return allowOnce(`blocked:${type}:${identity}:${status}`, blockedWindowMs)
 }
 
-export async function alertNewAdminBrowserLogin({ req, admin, ctx, deviceId }) {
+export async function alertNewAdminBrowserLogin({
+  req,
+  admin,
+  ctx,
+  deviceId,
+  securityDeviceId = null,
+  securitySessionId = null,
+}) {
   if (!admin || ctx?.trustedDevice) return false
 
   const adminEmail = String(admin.email || ctx?.attemptedEmail || '').trim().toLowerCase()
@@ -36,13 +43,15 @@ export async function alertNewAdminBrowserLogin({ req, admin, ctx, deviceId }) {
     req,
     admin,
     email: adminEmail,
-    deviceId: deviceId || null,
+    deviceId: securityDeviceId || null,
+    sessionId: securitySessionId || null,
     alertType: 'admin_new_browser_login_success',
     severity: 'high',
     title: 'New admin browser login succeeded',
     message: 'An admin account successfully signed in from a browser not previously trusted by Login Guard. Review whether this was you.',
     metadata: {
-      event: 'login_success',
+    guard_device_id: deviceId || null,
+    event: 'login_success',
       evidence_only: true,
       previously_trusted_browser: false,
       trusted_ip: Boolean(ctx?.trustedIp),
