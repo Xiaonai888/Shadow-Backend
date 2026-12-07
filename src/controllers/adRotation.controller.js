@@ -3,6 +3,7 @@ import { invalidateAdvertisementResponseCache } from '../services/advertisements
 import { deleteR2ObjectByUrl, uploadFileToR2 } from '../services/r2Storage.service.js'
 import { assertR2MediaReference } from '../services/mediaStoragePolicy.service.js'
 import { getRotationAdminSnapshot, reorderRotationItems } from '../services/adRotationAdmin.service.js'
+import { selectEligibleStoryAd } from '../services/adStoryEligibility.service.js'
 
 const PLACEMENTS = {
   freeUnlock: {
@@ -242,48 +243,11 @@ async function restartAutoRotation(placement, settings, shouldRestart) {
 }
 
 async function selectPublicItem(placement, settings) {
-  if (!settings?.enabled) return null
-  if (settings.mode === 'auto_system') return null
-
-  if (settings.mode === 'manual') {
-    if (!settings.manual_ad_id) return null
-
-    const { data, error } = await supabase
-      .from('shadow_advertisement_items')
-      .select('*')
-      .eq('placement', placement)
-      .eq('id', settings.manual_ad_id)
-      .eq('enabled', true)
-      .eq('is_archived', false)
-      .maybeSingle()
-
-    if (error) throw error
-    return data || null
-  }
-
-  const maxAds = integer(settings.max_ads, 1, 1)
-  const { data, error } = await supabase
-    .from('shadow_advertisement_items')
-    .select('*')
-    .eq('placement', placement)
-    .eq('enabled', true)
-    .eq('in_loop', true)
-    .eq('is_archived', false)
-    .order('sort_order', { ascending: true })
-    .order('id', { ascending: true })
-    .limit(maxAds)
-
-  if (error) throw error
-
-  const items = data || []
-  if (!items.length) return null
-
-  const startedAt = new Date(settings.rotation_started_at || Date.now()).getTime()
-  const elapsedMs = Math.max(0, Date.now() - startedAt)
-  const stepMs = integer(settings.rotate_every_seconds, 3600, 1) * 1000
-  const index = Math.floor(elapsedMs / stepMs) % items.length
-
-  return items[index] || items[0]
+  return selectEligibleStoryAd({
+    placement,
+    settings,
+    db: supabase,
+  })
 }
 
 async function syncLegacyAdvertisement(placement, item, enabled) {
