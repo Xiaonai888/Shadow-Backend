@@ -21,7 +21,7 @@ const PRODUCT_TYPES = new Set(['book', 'pdf'])
 const PRODUCT_STATUSES = new Set(['draft', 'active', 'hidden'])
 import { handleCallbackQuery } from './telegramPayments.controller.js'
 import { applyDiscoverAuthorStoreCheckoutPrices, buildAuthorStoreCheckoutAttribution } from '../services/discoverAuthorStoreCheckoutPricing.service.js'
-import { attachSellerPdfCheckoutFundingSnapshot, sellerPdfMoneyMills, sellerPdfMillsToCents } from '../services/sellerPdfCheckoutSnapshot.service.js'
+import { attachSellerPdfCheckoutFundingSnapshot, sellerPdfFinanceOrderMills, sellerPdfMillsToCents } from '../services/sellerPdfCheckoutSnapshot.service.js'
 import { getSellerPdfAuthorShareSnapshot } from '../services/authorRevenue.service.js'
 import { enrichPurchasedPdfVersions } from '../services/authorStorePdfVersion.service.js'
 import {
@@ -1179,8 +1179,9 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
     throw new Error('Author Store financial activation is not configured')
   }
 
-  // Preserve precision even if the staging checkout switch is later disabled.
-  const exactPdfAccounting = process.env.SHADOW_DEPLOYMENT_ENV === 'staging'
+  // Preserve committed v3 precision even if checkout/accounting flags change.
+  // Legacy orders keep their established cents behavior.
+  const exactLegacy = process.env.SHADOW_DEPLOYMENT_ENV === 'staging'
   let exactPlatformMills = 0n
   let exactAuthorMills = 0n
   let exactCurrentMills = 0n
@@ -1193,7 +1194,7 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
   for (let offset = 0; ; offset += AUTHOR_STORE_FINANCE_PAGE_SIZE) {
     const { data, error } = await supabase
       .from('author_store_orders')
-      .select('id,created_at,order_status,status,product_subtotal_usd,platform_fee_usd,author_income_usd,delivery_fee_usd')
+      .select('id,created_at,order_status,status,product_subtotal_usd,platform_fee_usd,author_income_usd,delivery_fee_usd,seller_accounting:request_payload->seller_pdf_accounting_v3')
       .eq('author_page_id', authorPageId)
       .eq('payment_status', 'paid')
       .order('id', { ascending: true })
@@ -1207,17 +1208,12 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
       const state = String(order.order_status || order.status || '').toLowerCase()
       const current = Date.parse(order.created_at) >= activatedAt &&
         !['cancelled', 'canceled', 'refunded', 'rejected', 'expired'].includes(state)
-      if (exactPdfAccounting) {
-        exactPlatformMills += sellerPdfMoneyMills(order.platform_fee_usd)
-        const earnedMills = sellerPdfMoneyMills(order.author_income_usd) + sellerPdfMoneyMills(order.delivery_fee_usd)
-        exactAuthorMills += earnedMills
-        if (current) exactCurrentMills += earnedMills
-      } else {
-        platformFeeCents += authorStoreMoneyCents(order.platform_fee_usd)
-        const earnedCents = authorStoreMoneyCents(order.author_income_usd) + authorStoreMoneyCents(order.delivery_fee_usd)
-        authorIncomeCents += earnedCents
-        if (current) currentIncomeCents += earnedCents
-      }
+      const { platformMills, earnedMills } = sellerPdfFinanceOrderMills(order, {
+        exactLegacy, legacyCents: authorStoreMoneyCents,
+      })
+      exactPlatformMills += platformMills
+      exactAuthorMills += earnedMills
+      if (current) exactCurrentMills += earnedMills
     }
     if (rows.length < AUTHOR_STORE_FINANCE_PAGE_SIZE) break
   }
@@ -1282,14 +1278,10 @@ async function getAuthorStoreFinanceSnapshot(authorPageId, userId, includeHistor
     if (rows.length < AUTHOR_STORE_FINANCE_PAGE_SIZE) break
   }
 
-  if (exactPdfAccounting) {
-    platformFeeCents = sellerPdfMillsToCents(exactPlatformMills)
-    authorIncomeCents = sellerPdfMillsToCents(exactAuthorMills, { spendable: true })
-    currentIncomeCents = sellerPdfMillsToCents(exactCurrentMills, { spendable: true })
-  }
-  const availableBalanceCents = exactPdfAccounting
-    ? sellerPdfMillsToCents(exactAuthorMills - (BigInt(paidOutCents) + BigInt(pendingBalanceCents) + BigInt(bookPendingBalanceCents)) * 10n, { spendable: true })
-    : Math.max(0, authorIncomeCents - paidOutCents - pendingBalanceCents - bookPendingBalanceCents)
+  platformFeeCents = sellerPdfMillsToCents(exactPlatformMills)
+  authorIncomeCents = sellerPdfMillsToCents(exactAuthorMills, { spendable: true })
+  currentIncomeCents = sellerPdfMillsToCents(exactCurrentMills, { spendable: true })
+  const availableBalanceCents = sellerPdfMillsToCents(exactAuthorMills - (BigInt(paidOutCents) + BigInt(pendingBalanceCents) + BigInt(bookPendingBalanceCents)) * 10n, { spendable: true })
 
   if (![grossSalesCents, platformFeeCents, authorIncomeCents, paidOutCents, pendingBalanceCents, currentIncomeCents, currentPaidOutCents, currentPendingCents, bookPendingBalanceCents, availableBalanceCents].every(Number.isSafeInteger)) {
     throw new Error('Author Store financial balance exceeds supported range')
