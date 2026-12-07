@@ -18,6 +18,7 @@ import {
   episodeContentToPlainText,
   hasEpisodeReadableContent,
 } from '../utils/episodeContent.js'
+import { invalidateAdvertisementResponseCache } from '../services/advertisementsResponseCache.service.js'
 
 const ALLOWED_LANGUAGES = ['Khmer', 'English', 'Chinese', 'Japanese', 'Korean']
 const ALLOWED_UPDATE_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -2175,7 +2176,7 @@ export async function moveStoryToTrash(req, res) {
       .select()
       .single()
 
-    if (storyError) throw storyError
+    
 
     const { error: episodeError } = await supabase
       .from('episodes')
@@ -2251,7 +2252,11 @@ export async function restoreStoryFromTrash(req, res) {
       .select()
       .single()
 
-    if (storyError) throw storyError
+  if (storyError) throw storyError
+
+invalidateAdvertisementResponseCache('opening')
+invalidateAdvertisementResponseCache('freeUnlock')
+invalidateAdvertisementResponseCache('me')
 
     const { error: episodeError } = await supabase
       .from('episodes')
