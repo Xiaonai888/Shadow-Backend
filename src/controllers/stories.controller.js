@@ -19,6 +19,7 @@ import {
   hasEpisodeReadableContent,
 } from '../utils/episodeContent.js'
 import { invalidateAdvertisementResponseCache } from '../services/advertisementsResponseCache.service.js'
+import { invalidateSmartPromotionCatalog } from '../services/smartPromotionCatalog.service.js'
 
 const ALLOWED_LANGUAGES = ['Khmer', 'English', 'Chinese', 'Japanese', 'Korean']
 const ALLOWED_UPDATE_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -2172,11 +2173,16 @@ export async function moveStoryToTrash(req, res) {
       })
       .eq('id', storyId)
       .eq('user_id', userId)
-      .is('deleted_at', null)
+           .is('deleted_at', null)
       .select()
       .single()
 
-    
+    if (storyError) throw storyError
+
+    invalidateAdvertisementResponseCache('opening')
+    invalidateAdvertisementResponseCache('freeUnlock')
+    invalidateAdvertisementResponseCache('me')
+    invalidateSmartPromotionCatalog()
 
     const { error: episodeError } = await supabase
       .from('episodes')
@@ -2252,11 +2258,12 @@ export async function restoreStoryFromTrash(req, res) {
       .select()
       .single()
 
-  if (storyError) throw storyError
+    if (storyError) throw storyError
 
-invalidateAdvertisementResponseCache('opening')
-invalidateAdvertisementResponseCache('freeUnlock')
-invalidateAdvertisementResponseCache('me')
+    invalidateAdvertisementResponseCache('opening')
+    invalidateAdvertisementResponseCache('freeUnlock')
+    invalidateAdvertisementResponseCache('me')
+    invalidateSmartPromotionCatalog()
 
     const { error: episodeError } = await supabase
       .from('episodes')
