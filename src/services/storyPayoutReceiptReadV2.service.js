@@ -8,9 +8,7 @@ const hmac=(k,v)=>createHmac('sha256',k).update(v).digest()
 const fail=(statusCode,message)=>Object.assign(new Error(message),{statusCode})
 export async function getPrivatePayoutReceiptReadUrl(payoutId,path) {
   if(!isDirectPayoutReceiptPath(payoutId,path)) throw fail(400,'Invalid private receipt')
-  const account=String(process.env.R2_ACCOUNT_ID||'').trim(), bucket=String(process.env.R2_PRIVATE_BUCKET_NAME||'').trim(), access=String(process.env.R2_PRIVATE_ACCESS_KEY_ID||'').trim(), secret=String(process.env.R2_PRIVATE_SECRET_ACCESS_KEY||'').trim()
-  if(!/^[a-z0-9-]+$/i.test(account)||!/^[a-z0-9][a-z0-9-]{1,62}$/.test(bucket)||bucket===String(process.env.R2_BUCKET_NAME||'').trim()||!access||!secret) throw fail(503,'Private receipt storage unavailable')
-  await verifySavedPayoutReceipt(payoutId,path)
+  const {accountId:account,bucket,accessKeyId:access,secretAccessKey:secret}=await verifySavedPayoutReceipt(payoutId,path)
   const host=`${account}.r2.cloudflarestorage.com`, date=new Date().toISOString().replace(/[:-]|\.\d{3}/g,''), day=date.slice(0,8), scope=`${day}/auto/s3/aws4_request`
   const uri=`/${[bucket,...path.split('/')].map(encode).join('/')}`
   const params={'X-Amz-Algorithm':'AWS4-HMAC-SHA256','X-Amz-Credential':`${access}/${scope}`,'X-Amz-Date':date,'X-Amz-Expires':'120','X-Amz-SignedHeaders':'host'}
