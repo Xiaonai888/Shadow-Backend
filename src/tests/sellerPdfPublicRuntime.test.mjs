@@ -4,7 +4,7 @@ import {createSellerPublicRpc} from '../services/sellerPublicRpc.service.js'
 import {sellerPdfStorefrontReady,normalizeSellerPdfOffer} from '../services/sellerPdfOffer.service.js'
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const flags=['API','PUBLIC','CATALOG','STORY','TRACKING','PDF_ACCOUNTING','PDF_STOREFRONT'].map(x=>`SHADOW_SELLER_${x}_READY`)
-const env={...Object.fromEntries(flags.map(x=>[x,'true'])),SHADOW_SELLER_GUEST_SECRET:Buffer.from(Array.from({length:32},(_,i)=>i)).toString('base64url')}
+const env={SHADOW_DEPLOYMENT_ENV:'production',...Object.fromEntries(flags.map(x=>[x,'true'])),SHADOW_SELLER_GUEST_SECRET:Buffer.from(Array.from({length:32},(_,i)=>i)).toString('base64url')}
 const offer={productId:id(8),priceUsd:'1.25',authorPageUsername:'writer.test',storageKey:'secret'}
 const category={id:id(1),name:'Fantasy',displayOrder:0}
 const store={slug:'moonbooks',name:'Moon',bio:'Books',avatarUrl:null,owner_user_id:id(999)}
@@ -22,3 +22,5 @@ test('error never falls back to old RPC',async()=>{const f=setup([],env,{message
 test('guest and invalid viewer remain distinct',async()=>{const f=setup([],env);await assert.rejects(f.api.storefront(undefined,'moonbooks'));assert.equal(f.calls.length,0)})
 test('pagination applies after PDF filter',async()=>{const f=setup(Array.from({length:45},(_,i)=>book(i,i%2?offer:null)),env);const r=await f.api.storefront(null,'moonbooks',{category:'pdf',page:2});assert.equal(r.total,22);assert.equal(r.items.length,2);assert.equal(r.hasNext,false)})
 test('invalid guest tracking key prevents PDF publication',()=>{for(const key of [undefined,'bad',Buffer.alloc(32).toString('base64url')])assert.equal(sellerPdfStorefrontReady({...env,SHADOW_SELLER_GUEST_SECRET:key}),false)})
+
+test('public PDF offer must agree with production settlement mode',()=>{for(const value of [undefined,'staging','development'])assert.equal(sellerPdfStorefrontReady({...env,SHADOW_DEPLOYMENT_ENV:value}),false);for(const flag of ['SHADOW_SELLER_PDF_SHARED_ABA_STAGING','SHADOW_SELLER_PDF_ABA_STAGING_BRIDGE'])assert.equal(sellerPdfStorefrontReady({...env,[flag]:'true'}),false)})
