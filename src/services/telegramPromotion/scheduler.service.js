@@ -5,6 +5,7 @@ const IDLE = 10 * 60000
 const MIN = 1000
 const SLOT_RETRY = 15 * 60000
 const RECOVERY_CONTINUE = 5000
+const PREPARE_RETRY = 60000
 const DAY = 86400000
 const safe = value => String(value?.message || value || 'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
 const dateMs = value => { const n = Date.parse(value || ''); return Number.isFinite(n) ? n : Infinity }
@@ -29,6 +30,8 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   const attemptedSlots=new Map()
   const completionChecks=new Map()
   const alertChecks=new Map()
+  // A due event that failed or made no progress must not trigger a 5s retry loop.
+  const prepareRetries=new Map()
   const report = (error,language=null) => { try { onError({code:'TELEGRAM_PROMOTION_SCHEDULER_FAILED',language,message:safe(error)}) } catch {} }
   const canSend = settings => settings?.enabled && settings.channel_id && /^\d+:[A-Za-z0-9_-]+$/.test(String(token(settings.language)||'').trim())
   function nextAlertCheckpoint(now){
@@ -67,9 +70,36 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
     if(restored?.more)later(clock()+RECOVERY_CONTINUE)
     if(!due||restored?.added>0||restored?.more)await refresh()
-    if(due&&dateMs(due.event_due_at)<=clock()){
-      await stage('UPDATE_PREPARE',()=>v2.prepare({source,queue,settings,now:clock(),onError}))
-      await refresh()
+    const eventDueAt=dateMs(due?.event_due_at)
+    const matchesRetry=(retry,eventAt)=>retry&&retry.enabledAt===settings.enabled_at&&retry.channelId===settings.channel_id&&retry.eventAt===eventAt
+    let retry=prepareRetries.get(language)
+    if(!matchesRetry(retry,eventDueAt)){
+      prepareRetries.delete(language)
+      retry=null
+    }
+    if(due&&eventDueAt<=clock()){
+      if(retry&&retry.nextAt>clock()){
+        // Other languages, slot recovery and explicit wakes can run during this cooldown.
+        // Preserve a failed stage's health status without suppressing independent queue sends.
+        if(retry.problem)problem=problem||retry.problem
+      }else{
+        let prepareProblem=null
+        const outcome=await stage('UPDATE_PREPARE',async()=>{
+          try{return await v2.prepare({source,queue,settings,now:clock(),onError})}
+          catch(error){prepareProblem=error;throw error}
+        })
+        const noProgress=outcome&&Number.isInteger(outcome.queued)&&Number.isInteger(outcome.skipped)&&outcome.queued===0&&outcome.skipped===0
+        if(outcome==null||noProgress){
+          if(!prepareProblem&&outcome?.retry>0)prepareProblem=new Error('UPDATE_PREPARE_RETRY_PENDING')
+          if(prepareProblem)problem=problem||prepareProblem
+          retry={enabledAt:settings.enabled_at,channelId:settings.channel_id,eventAt:eventDueAt,nextAt:clock()+PREPARE_RETRY,problem:prepareProblem?new Error('UPDATE_PREPARE_RETRY_PENDING'):null}
+          prepareRetries.set(language,retry)
+        }else{
+          prepareRetries.delete(language)
+          retry=null
+        }
+        await refresh()
+      }
     }
     if(!attemptedSend&&due&&dateMs(due.queue_due_at)<=clock())await send()
     const current=clock()
@@ -100,7 +130,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     if(v2.slotAlert)later(alertChecks.get(language)?.nextAt)
     if(due){
       const end=clock(),eventDue=dateMs(due.event_due_at),sendDue=dateMs(due.queue_due_at)
-      later(eventDue<=end?end+RECOVERY_CONTINUE:eventDue)
+      const pendingRetry=prepareRetries.get(language)
+      if(eventDue<=end&&matchesRetry(pendingRetry,eventDue)&&pendingRetry.nextAt>end){
+        later(pendingRetry.nextAt)
+      }else{
+        later(eventDue<=end?end+RECOVERY_CONTINUE:eventDue)
+      }
       later(sendDue<=end?end+(attemptedSend||attemptedEdit?60000:RECOVERY_CONTINUE):sendDue)
       if(dateMs(due.priority_until)>end)later(dateMs(due.priority_until))
     }
