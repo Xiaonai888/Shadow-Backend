@@ -7,18 +7,27 @@ function cleanUserId(value) {
   return String(value || '').trim()
 }
 
-function writeEvent(res, eventName, payload) {
+function writeFrame(userId, res, frame) {
   if (!res || res.writableEnded || res.destroyed) {
+    removeDeadClient(userId, res)
     return false
   }
-
   try {
-    res.write(`event: ${eventName}\n`)
-    res.write(`data: ${JSON.stringify(payload)}\n\n`)
-    return true
+    if (res.write(frame)) return true
+  } catch {}
+  removeDeadClient(userId, res)
+  if (!res.destroyed && !res.writableEnded) res.destroy()
+  return false
+}
+
+function writeEvent(userId, res, eventName, payload) {
+  let frame
+  try {
+    frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`
   } catch {
     return false
   }
+  return writeFrame(userId, res, frame)
 }
 
 function removeDeadClient(userId, res) {
@@ -43,20 +52,8 @@ function startHeartbeat() {
 
   heartbeatTimer = setInterval(() => {
     for (const [userId, clients] of clientsByUserId) {
-      for (const res of [...clients]) {
-        if (
-          res.writableEnded ||
-          res.destroyed
-        ) {
-          removeDeadClient(userId, res)
-          continue
-        }
-
-        try {
-          res.write(': heartbeat\n\n')
-        } catch {
-          removeDeadClient(userId, res)
-        }
+      for (const res of clients) {
+        writeFrame(userId, res, ': heartbeat\n\n')
       }
     }
   }, HEARTBEAT_INTERVAL_MS)
@@ -70,7 +67,7 @@ export function subscribeAuthorPageNotificationSse(
 ) {
   const cleanId = cleanUserId(userId)
 
-  if (!cleanId || !res) {
+  if (!cleanId || !res || res.writableEnded || res.destroyed) {
     return () => {}
   }
 
@@ -82,19 +79,22 @@ export function subscribeAuthorPageNotificationSse(
   }
 
   clients.add(res)
-  startHeartbeat()
-
-  writeEvent(res, 'connected', {
-    ok: true,
-  })
-
   let closed = false
-
-  return () => {
+  const unsubscribe = () => {
     if (closed) return
     closed = true
+    res.off('close', unsubscribe)
+    res.off('error', unsubscribe)
     removeDeadClient(cleanId, res)
   }
+  // Also follow the response lifecycle, not only the request lifecycle.
+  res.once('close', unsubscribe)
+  res.once('error', unsubscribe)
+  startHeartbeat()
+
+  if (!writeEvent(cleanId, res, 'connected', { ok: true })) unsubscribe()
+
+  return unsubscribe
 }
 
 export function publishAuthorPageNotificationCreated({
@@ -110,8 +110,9 @@ export function publishAuthorPageNotificationCreated({
 
   let delivered = 0
 
-  for (const res of [...clients]) {
+  for (const res of clients) {
     const sent = writeEvent(
+      cleanId,
       res,
       'author-page-notification',
       {
@@ -124,8 +125,6 @@ export function publishAuthorPageNotificationCreated({
 
     if (sent) {
       delivered += 1
-    } else {
-      removeDeadClient(cleanId, res)
     }
   }
 
@@ -157,15 +156,13 @@ export function publishAuthorStoryStatsChanged({
 
   let delivered = 0
 
-  for (const res of [...clients]) {
-    if (writeEvent(res, 'author-story-stats', {
+  for (const res of clients) {
+    if (writeEvent(cleanId, res, 'author-story-stats', {
       story_id: cleanStoryId,
       stat: cleanStat,
       delta: cleanDelta,
     })) {
       delivered += 1
-    } else {
-      removeDeadClient(cleanId, res)
     }
   }
 
