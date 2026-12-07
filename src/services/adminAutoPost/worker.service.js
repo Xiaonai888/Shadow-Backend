@@ -1,14 +1,23 @@
 import { AutoPostError } from './validation.service.js'
 // Durable DB claim precedes each external send. Only a confirmed failure may be retried.
 const safeCode=(e,fallback)=>typeof e?.code==='string'&&/^AAP_[A-Z0-9_]{1,90}$/.test(e.code)?e.code:fallback
-export function createAdminAutoPostWorker({store,credentials,publish,enabled=()=>false,onError=()=>{}}={}){
-  if(!store?.claim||!store?.finish||!store?.expireClaims||![credentials,publish,enabled,onError].every(x=>typeof x==='function'))throw new TypeError('AAP_WORKER_DEPENDENCIES')
-  let running=false
+const EXPIRY_CHECK_MS=120000
+export function createAdminAutoPostWorker({store,credentials,publish,enabled=()=>false,onError=()=>{},clock=Date.now}={}){
+  if(!store?.claim||!store?.finish||!store?.expireClaims||![credentials,publish,enabled,onError,clock].every(x=>typeof x==='function'))throw new TypeError('AAP_WORKER_DEPENDENCIES')
+  let running=false,lastEmptyExpiryCheck=null
   const report=code=>{try{onError(code)}catch{}}
   return Object.freeze({async tick(){
     if(running||enabled()!==true)return false;running=true
     try{
-      await store.expireClaims();if(enabled()!==true)return false
+      const now=clock()
+      // The DB considers claims stale after 15 minutes. A confirmed empty sweep
+      // can be reused for 2 minutes; nonempty/failed sweeps are never cached.
+      if(lastEmptyExpiryCheck===null||!Number.isFinite(now)||now<lastEmptyExpiryCheck||now-lastEmptyExpiryCheck>=EXPIRY_CHECK_MS){
+        lastEmptyExpiryCheck=null
+        const expired=await store.expireClaims()
+        if(expired===0&&Number.isFinite(now))lastEmptyExpiryCheck=now
+      }
+      if(enabled()!==true)return false
       const job=await store.claim();if(!job)return false
       let outcome,creds,entered=false
       const check=async()=>{if(enabled()!==true)throw new AutoPostError('AAP_PUBLISHING_UNAVAILABLE',409)}
