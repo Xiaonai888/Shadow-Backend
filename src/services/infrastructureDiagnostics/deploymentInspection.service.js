@@ -14,7 +14,15 @@ async function vercelProject(project, { env, fetchImpl }) {
   return observed({ deployments, latest_attempt: deployments[0], live_alias_verified: false })
 }
 async function renderService({ env, fetchImpl }) {
-  const token = env.SHADOW_INFRA_RENDER_READ_TOKEN, service = env.SHADOW_INFRA_RENDER_SERVICE_ID
+    const token =
+    env.SHADOW_INFRA_RENDER_READ_TOKEN ||
+    env.RENDER_API_KEY ||
+    env.SYSTEM_RENDER_API_KEY
+
+  const service =
+    env.SHADOW_INFRA_RENDER_SERVICE_ID ||
+    env.RENDER_SERVICE_ID ||
+    env.SYSTEM_RENDER_SERVICE_ID
   if (!token || !validId(service)) return unavailable('NOT_CONFIGURED')
   const result = await providerGet('render', `/services/${service}/deploys`, { token, fetchImpl, query: { limit: 5 } })
   if (result.status !== 'HEALTHY') return result
