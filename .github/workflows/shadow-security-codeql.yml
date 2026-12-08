@@ -52,7 +52,7 @@ jobs:
           const path = require('node:path');
           const counts = {low:0, moderate:0, high:0, critical:0};
           const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 100000;
-          const type = process.env.GITHUB_EVENT_NAME === 'push' ? 'change_scan' : process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? 'targeted_scan' : process.env.SCAN_SCHEDULE === '47 19 * * 6' ? 'weekly_scan' : 'daily_scan';
+          const type = process.env.GITHUB_EVENT_NAME === 'push' ? 'change_scan' : process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? 'targeted_scan' : process.env.SCAN_SCHEDULE === '57 19 * * 6' ? 'weekly_scan' : 'daily_scan';
           let outcome = 'failed';
           if(process.env.CODEQL_ENABLED !== 'true') outcome='skipped';
           else try {

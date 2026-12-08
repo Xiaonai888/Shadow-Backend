@@ -1,9 +1,9 @@
-name: Shadow Security Scan
-# Cambodia (UTC+7): daily 02:17, Sunday 02:47 for deep source scan.
+name: Shadow Admin Security Scan
+# Cambodia (UTC+7): daily 02:27, Sunday 02:57 for deep source scan.
 on:
   schedule:
-    - cron: '17 19 * * *'
-    - cron: '47 19 * * 6'
+    - cron: '27 19 * * *'
+    - cron: '57 19 * * 6'
   push:
     branches: [main]
     paths:
@@ -24,17 +24,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   npm-audit:
-    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '47 19 * * 6'
+    if: github.repository == 'Xiaonai888/AdminDashboard' && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '57 19 * * 6'
     uses: ./.github/workflows/shadow-security-npm-audit.yml
   secret-scan:
-    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '47 19 * * 6'
+    if: github.repository == 'Xiaonai888/AdminDashboard' && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '57 19 * * 6'
     uses: ./.github/workflows/shadow-security-secret-scan.yml
   codeql:
-    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event.schedule == '47 19 * * 6' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'Xiaonai888/AdminDashboard' && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event.schedule == '57 19 * * 6' || github.event_name == 'workflow_dispatch')
     uses: ./.github/workflows/shadow-security-codeql.yml
   publish:
     needs: [npm-audit, secret-scan, codeql]
-    if: always() && !cancelled() && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    if: always() && !cancelled() && github.repository == 'Xiaonai888/AdminDashboard' && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/shadow-security-publish.yml
     with:
       npm-payload: ${{ needs.npm-audit.outputs.payload }}

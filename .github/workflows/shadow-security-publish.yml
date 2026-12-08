@@ -41,8 +41,8 @@ jobs:
           const zero=()=>({low:0,moderate:0,high:0,critical:0});
           const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
           const iso=v=>typeof v==='string'&&v.length===24&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
-          const type=e.GITHUB_EVENT_NAME==='push'?'change_scan':e.GITHUB_EVENT_NAME==='workflow_dispatch'?'targeted_scan':e.SCAN_SCHEDULE==='47 19 * * 6'?'weekly_scan':'daily_scan';
-          const allowed=['Xiaonai888/Shadow-Backend','Xiaonai888/AdminDashboard'];
+          const type=e.GITHUB_EVENT_NAME==='push'?'change_scan':e.GITHUB_EVENT_NAME==='workflow_dispatch'?'targeted_scan':e.SCAN_SCHEDULE==='57 19 * * 6'?'weekly_scan':'daily_scan';
+          const allowed=['Xiaonai888/AdminDashboard'];
           if(!allowed.includes(repo)||e.GITHUB_REF!=='refs/heads/main')throw Error('Unexpected repository or branch');
           if(!/^[1-9]\d{0,19}$/.test(e.GITHUB_RUN_ID)||!/^[a-f0-9]{40}$/.test(e.GITHUB_SHA)||!Number.isInteger(Number(e.GITHUB_RUN_ATTEMPT))||Number(e.GITHUB_RUN_ATTEMPT)<1||Number(e.GITHUB_RUN_ATTEMPT)>1000)throw Error('Invalid run identity');
           const now=new Date().toISOString();
