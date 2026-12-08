@@ -54,15 +54,31 @@ export async function deletePrivateCharacterObject(key){
 }
 // TRUST BOUNDARY: ref MUST originate from a verified owner/public-reader RPC or a trusted finalized upload.
 // Never expose a generic endpoint accepting client-supplied ref/key for signing.
-export async function characterMediaGrant(ref,kind){
-  storage() // fail closed if private mode not configured
-  const p=parseObjectRef(ref,process.env.R2_PUBLIC_URL||'')
-  if(!p||p.kind!==kind)throw error('CHARACTER_MEDIA_INVALID_REF')
-  const origin=process.env.CHARACTER_MEDIA_SITE_ORIGIN||'https://www.shadowerabook.site'
-  let u;try{u=new URL(origin)}catch{throw error('CHARACTER_MEDIA_ORIGIN_INVALID')}
-  if(u.origin!==origin||u.protocol!=='https:'||u.username||u.password)throw error('CHARACTER_MEDIA_ORIGIN_INVALID')
-  const grant=await mintGrant(p.key,process.env.CHARACTER_MEDIA_GRANT_SECRET)
-  return {url:`${origin}${MEDIA_PREFIX}${p.key}`,grant,expires_in:GRANT_SECONDS}
+export async function characterMediaGrant(ref, kind) {
+  const { client, bucket } = storage()
+
+  const p = parseObjectRef(
+    ref,
+    process.env.R2_PUBLIC_URL || ''
+  )
+
+  if (!p || p.kind !== kind) {
+    throw error('CHARACTER_MEDIA_INVALID_REF')
+  }
+
+  const url = await getSignedUrl(
+    client,
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: p.key
+    }),
+    { expiresIn: 300 }
+  )
+
+  return {
+    url,
+    expires_in: 300
+  }
 }
 export async function decorateAuthorizedCharacterMedia(row,{owner=false,detail=false}={}){
   // For owners preserve the stable references used by existing CRUD; never save a grant as a reference.
