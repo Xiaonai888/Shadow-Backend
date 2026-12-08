@@ -26,7 +26,9 @@ import { createPresignedPutUrl } from '../services/storyVideoDirectUpload.servic
 import { rateLimit } from 'express-rate-limit'
 import { ADMIN_FEATURE_DIRECT_CATEGORIES, adminFeatureProofFields, isAdminFeatureTarget, studioBrushExtension, studioBrushExtraHeaderMatches } from '../services/adminFeatureDirectUpload.service.js'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
-import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput, buildCharacterMediaUrl } from '../services/authorCharacterMediaPolicy.service.js'
+import { CHARACTER_MEDIA_POLICIES, assertCharacterMediaInput } from '../services/authorCharacterMediaPolicy.service.js'
+import { privateCharacterMediaEnabled, characterMediaGrant } from '../services/authorCharacterPrivateMedia.service.js'
+import { objectRef } from '../../cloudflare/character-media/policy.mjs'
 import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
 
 const router = express.Router()
@@ -105,6 +107,7 @@ const initWindows = new Map()
 const cleanupWindows = new Map()
 const finalizing = new Set()
 let client
+let privateClient
 
 function fail(status, code, message) {
   const error = new Error(message)
@@ -121,7 +124,22 @@ function cleanId(value) {
   return id
 }
 
-function config() {
+function config(policy = {}) {
+  if (policy.characterMedia) {
+    const bucket = String(process.env.CHARACTER_MEDIA_R2_BUCKET_NAME || '').trim()
+    const account = String(process.env.R2_ACCOUNT_ID || '').trim()
+    const accessKeyId = String(process.env.CHARACTER_MEDIA_R2_ACCESS_KEY_ID || '').trim()
+    const secretAccessKey = String(process.env.CHARACTER_MEDIA_R2_SECRET_ACCESS_KEY || '').trim()
+    const publicBucket = String(process.env.R2_BUCKET_NAME || '').trim()
+    const seoBucket = String(process.env.CHARACTER_SEO_R2_BUCKET_NAME || '').trim()
+    if (!privateCharacterMediaEnabled() || !bucket || !publicBucket ||
+        bucket === publicBucket || bucket === seoBucket ||
+        !account || !accessKeyId || !secretAccessKey || !process.env.JWT_SECRET) {
+      throw fail(503, 'CHARACTER_PRIVATE_STORAGE_UNAVAILABLE', 'Media upload is temporarily unavailable')
+    }
+    return { bucket, account, accessKeyId, secretAccessKey }
+  }
+
   const bucket = String(process.env.R2_BUCKET_NAME || '').trim()
   const publicUrl = String(process.env.R2_PUBLIC_URL || '').trim().replace(/\/+$/, '')
   const account = String(process.env.R2_ACCOUNT_ID || '').trim()
@@ -133,7 +151,21 @@ function config() {
   return { bucket, publicUrl, account, accessKeyId, secretAccessKey }
 }
 
-function r2() {
+function r2(policy = {}) {
+  if (policy.characterMedia) {
+    const c = config(policy)
+    privateClient ||= new S3Client({
+      region: 'auto',
+      forcePathStyle: true,
+      endpoint: `https://${c.account}.r2.cloudflarestorage.com`,
+      credentials: { accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey },
+      maxAttempts: 2,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
+    })
+    return privateClient
+  }
+
   if (client) return client
   const c = config()
   client = new S3Client({
@@ -160,14 +192,6 @@ function categoryFor(role, name) {
   if (!policy || (role === 'admin' ? policy.scope !== 'admin' : policy.scope === 'admin')) {
     throw fail(403, 'DIRECT_UPLOAD_CATEGORY_DENIED', 'Upload category is not permitted')
   }
-  if (policy.characterMedia) {
-    throw fail(
-      403,
-      'CHARACTER_PRIVATE_UPLOAD_REQUIRED',
-      'Use the private character upload service'
-    )
-  }
-
   return { category, policy }
 }
 
@@ -277,21 +301,21 @@ function enforceRate(owner, role, category) {
   state.count += 1
 }
 
-async function deleteObject(key) {
-  await r2().send(new DeleteObjectCommand({ Bucket: config().bucket, Key: key }))
+async function deleteObject(key, policy = {}) {
+  await r2(policy).send(new DeleteObjectCommand({ Bucket: config(policy).bucket, Key: key }))
 }
 
-async function cleanupStale(owner, role) {
-  const id = `${role}:${owner}`
+async function cleanupStale(owner, role, policy = {}) {
+  const id = `${policy.characterMedia ? 'character' : 'shared'}:${role}:${owner}`
   const now = Date.now()
   if (cleanupWindows.size > 5000) cleanupWindows.clear()
   if (now - (cleanupWindows.get(id) || 0) < 60 * 60 * 1000) return
   cleanupWindows.set(id, now)
-  const { bucket } = config()
+  const { bucket } = config(policy)
   const prefix = `media-direct-temp/${role}/${owner}/`
   let token
   for (let page = 0; page < 3; page += 1) {
-    const response = await r2().send(new ListObjectsV2Command({
+    const response = await r2(policy).send(new ListObjectsV2Command({
       Bucket: bucket,
       Prefix: prefix,
       MaxKeys: 500,
@@ -300,7 +324,7 @@ async function cleanupStale(owner, role) {
     const stale = (response.Contents || []).filter((item) =>
       item.Key && item.LastModified && now - new Date(item.LastModified).getTime() > 30 * 60 * 1000
     )
-    await Promise.allSettled(stale.map((item) => deleteObject(item.Key)))
+    await Promise.allSettled(stale.map((item) => deleteObject(item.Key, policy)))
     if (!response.IsTruncated || !response.NextContinuationToken) break
     token = response.NextContinuationToken
   }
@@ -340,9 +364,9 @@ function verifyToken(token, owner, role) {
   return { ...claims, category, policy, extension }
 }
 
-async function verifyImageHeader(key, mime, expectedSize, etag = null, studioBrush = false) {
-  const response = await r2().send(new GetObjectCommand({
-    Bucket: config().bucket,
+async function verifyImageHeader(key, mime, expectedSize, etag = null, studioBrush = false, policy = {}) {
+  const response = await r2(policy).send(new GetObjectCommand({
+    Bucket: config(policy).bucket,
     Key: key,
     Range: studioBrush ? 'bytes=0-255' : 'bytes=0-31',
     ...(etag ? { IfMatch: etag } : {}),
@@ -361,6 +385,7 @@ async function initiate(req, res, role) {
   const owner = actor(req, role)
   const input = normalizeInput(req, role)
   const { category, policy, mimeType, extension, fileSize } = input
+  if (policy.characterMedia) req.characterUploadStage = 'INIT_AUTHOR'
 
   const featureTarget = policy.folderScoped ? req.body?.feature_target : ''
 
@@ -378,7 +403,11 @@ async function initiate(req, res, role) {
   if (policy.audio) await assertOwnedAudioStory(input.storyId, owner)
   enforceRate(owner, role, category)
   const key = `media-direct-temp/${role}/${owner}/${Date.now()}-${randomUUID()}.${extension}`
-  const uploadUrl = createPresignedPutUrl(key, mimeType, SIGNED_URL_SECONDS, fileSize)
+  if (policy.characterMedia) req.characterUploadStage = 'INIT_SIGN'
+  const uploadUrl = createPresignedPutUrl(
+    key, mimeType, SIGNED_URL_SECONDS, fileSize,
+    policy.characterMedia ? config(policy) : null
+  )
   const uploadToken = jwt.sign({
     v: 1,
     owner,
@@ -396,7 +425,7 @@ async function initiate(req, res, role) {
     issuer: 'shadow-backend',
     algorithm: 'HS256',
   })
-  void cleanupStale(owner, role).catch(() => {})
+  void cleanupStale(owner, role, policy).catch(() => {})
   return res.status(201).json({
     ok: true,
     upload_url: uploadUrl,
@@ -411,6 +440,7 @@ async function finalize(req, res, role, publishStory = false) {
   assertRolloutEnabled()
   const owner = actor(req, role)
   const claims = verifyToken(req.body?.upload_token, owner, role)
+  if (claims.policy.characterMedia) req.characterUploadStage = 'FINALIZE_STORAGE'
   if (
     publishStory &&
     !['reader_story_image', 'author_story_image'].includes(claims.category)
@@ -425,14 +455,15 @@ async function finalize(req, res, role, publishStory = false) {
   let finalKey = ''
   let copied = false
   try {
-    const c = config()
+    const c = config(claims.policy)
     if (claims.policy.audio) await assertOwnedAudioStory(claims.story_id, owner)
-    const head = await r2().send(new HeadObjectCommand({ Bucket: c.bucket, Key: claims.key }))
+    const head = await r2(claims.policy).send(new HeadObjectCommand({ Bucket: c.bucket, Key: claims.key }))
     if (Number(head.ContentLength || 0) !== claims.size || String(head.ContentType || '').toLowerCase() !== claims.mime) {
-      await deleteObject(claims.key).catch(() => {})
+      await deleteObject(claims.key, claims.policy).catch(() => {})
       throw fail(400, 'DIRECT_UPLOAD_FILE_MISMATCH', 'Uploaded file does not match the selected image')
     }
     try {
+      if (claims.policy.characterMedia) req.characterUploadStage = 'FINALIZE_VERIFY'
       if (claims.policy.audio) {
         if (!head.ETag) throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Upload could not be verified; retry the upload')
         await verifyAudioHeader(claims.key, claims.mime, claims.size, head.ETag)
@@ -445,13 +476,15 @@ async function finalize(req, res, role, publishStory = false) {
           claims.mime,
           claims.size,
           (publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? head.ETag : null,
-          Boolean(claims.policy.studioBrush)
+          Boolean(claims.policy.studioBrush),
+          claims.policy
         )
       }
     } catch (error) {
-      if (['DIRECT_UPLOAD_IMAGE_INVALID', 'DIRECT_UPLOAD_AUDIO_INVALID'].includes(error?.code)) await deleteObject(claims.key).catch(() => {})
+      if (['DIRECT_UPLOAD_IMAGE_INVALID', 'DIRECT_UPLOAD_AUDIO_INVALID'].includes(error?.code)) await deleteObject(claims.key, claims.policy).catch(() => {})
       throw error
     }
+    if (claims.policy.characterMedia) req.characterUploadStage = 'FINALIZE_AUTHOR'
     let authorPage = null
     if (claims.policy.scope === 'author') {
       authorPage = await authorPageFor(owner)
@@ -474,18 +507,24 @@ async function finalize(req, res, role, publishStory = false) {
 
     finalKey = `${claims.policy.folder}/${storageOwner}/${featureFolder}${Date.now()}-${randomUUID()}.${claims.extension}`
     const source = `${encodeURIComponent(c.bucket)}/${claims.key.split('/').map(encodeURIComponent).join('/')}`
-    await r2().send(new CopyObjectCommand({
+    if (claims.policy.characterMedia) req.characterUploadStage = 'FINALIZE_COPY'
+    const copyResult = await r2(claims.policy).send(new CopyObjectCommand({
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
       ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
-      CacheControl: ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
+      CacheControl: claims.policy.characterMedia
+        ? 'private, no-store'
+        : ['reader_story_image', 'author_story_image'].includes(claims.category) ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
     }))
     copied = true
-       const publicUrl = claims.policy.characterMedia
-      ? buildCharacterMediaUrl(c.publicUrl, finalKey)
+    if (claims.policy.characterMedia && !copyResult.CopyObjectResult?.ETag) {
+      throw fail(503, 'CHARACTER_MEDIA_COPY_UNCONFIRMED', 'Media upload is temporarily unavailable')
+    }
+    const publicUrl = claims.policy.characterMedia
+      ? objectRef(finalKey)
       : `${c.publicUrl}/${finalKey}`
     if (preparedStory) {
       const story = await publishDirectStoryImage({
@@ -494,11 +533,16 @@ async function finalize(req, res, role, publishStory = false) {
         publicUrl,
       })
       copied = false
-      await deleteObject(claims.key).catch(() => {})
+      await deleteObject(claims.key, claims.policy).catch(() => {})
       return res.status(201).json({ ok: true, story })
     }
-       let asset = null
+    let asset = null
+    let media = null
     if (claims.policy.characterMedia) {
+      req.characterUploadStage = 'FINALIZE_SIGN_READ'
+      // Return the signed read URL only after successful database registration.
+      media = await characterMediaGrant(publicUrl, assertCharacterMediaInput(claims.category, claims.mime, claims.size))
+      req.characterUploadStage = 'FINALIZE_DATABASE'
       await finalizeCharacterMedia({
         authorId: authorPage.id,
         category: claims.category,
@@ -526,7 +570,7 @@ async function finalize(req, res, role, publishStory = false) {
         ownerLabel: authorPage.page_name || authorPage.page_username || null,
       })
     }
-    await deleteObject(claims.key).catch(() => {})
+    await deleteObject(claims.key, claims.policy).catch(() => {})
     return res.status(201).json({
       ok: true,
       category: claims.category,
@@ -563,6 +607,7 @@ async function finalize(req, res, role, publishStory = false) {
         }),
       } : {}),
       asset,
+      ...(media ? { media } : {}),
             ...(['reader_story_image', 'author_story_image'].includes(claims.category) ? {
         story_image_proof: jwt.sign({
           v: 1, purpose: 'story_image', owner, role, category: claims.category,
@@ -572,7 +617,7 @@ async function finalize(req, res, role, publishStory = false) {
     })
   } catch (error) {
     if (copied && finalKey && !error?.preserveStoryImage && !error?.preserveCharacterMedia) {
-      await deleteObject(finalKey).catch(() => {})
+      await deleteObject(finalKey, claims.policy).catch(() => {})
     }
     if (error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404) {
       throw fail(404, 'DIRECT_UPLOAD_NOT_FOUND', 'Uploaded file could not be found')
@@ -587,13 +632,22 @@ function safeHandler(handler, role) {
   return (req, res) => Promise.resolve()
     .then(() => handler(req, res, role))
     .catch((error) => {
-      if (!error?.code || !error?.statusCode) {
+      if (req.characterUploadStage) {
+        const rawCode = String(error?.code || '')
+        const code = /^[A-Z][A-Z0-9_]{1,63}$/.test(rawCode) ? rawCode : 'DIRECT_UPLOAD_FAILED'
+        console.warn('[character-shared-upload]', {
+          stage: req.characterUploadStage,
+          code,
+          status: error?.statusCode || error?.$metadata?.httpStatusCode || 503,
+        })
+      } else if (!error?.code || !error?.statusCode) {
         console.error('MEDIA_DIRECT_UPLOAD_ERROR:', error)
       }
       res.status(error?.statusCode || 503).json({
         ok: false,
         code: error?.code && error?.statusCode ? error.code : 'DIRECT_UPLOAD_FAILED',
         message: error?.code && error?.statusCode ? error.message : 'Media upload is temporarily unavailable',
+        ...(req.characterUploadStage ? { stage: req.characterUploadStage } : {}),
       })
     })
 }
