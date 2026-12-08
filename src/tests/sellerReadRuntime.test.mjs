@@ -10,9 +10,74 @@ const db=(data=empty,error=null)=>({calls:[],async rpc(name,args){this.calls.pus
 const opts=d=>({Router:fakeRouter,db:d,requireUser:auth,readerLimit:limit,ready:true})
 const res=()=>({headers:{},set(k,v){this.headers[k]=v},status(n){this.code=n;return this},json(v){this.body=v;return this}})
 const handler=(r,path)=>r.routes.find(x=>x[0]==='get'&&x[1]===path).at(-1)
-test('disabled no database dependency and no exposed GET',()=>{const r=createSellerReadRouters({Router:fakeRouter});assert.equal(r.readerRouter.routes.length,2);assert.equal(r.adminRouter.routes.length,2)})
+
+test('disabled runtime returns safe OFF without database dependency', async () => {
+  const r = createSellerReadRouters({Router:fakeRouter})
+  assert.equal(r.readerRouter.routes.length,3)
+  assert.equal(r.adminRouter.routes.length,2)
+
+  const routes = r.readerRouter.routes.filter(x => x[0] === 'get')
+  assert.deepEqual(routes.map(x => x[1]), ['/runtime'])
+
+  const response = res()
+  await handler(r.readerRouter,'/runtime')({query:{}},response)
+
+  assert.equal(response.code,200)
+  assert.deepEqual(response.body,{
+    ok:true,
+    data:{
+      ready:false,
+      trackingReady:false,
+      avatarReady:false,
+      walletReady:false,
+    },
+  })
+
+  const denied = res()
+  r.readerRouter.routes.at(-1).at(-1)({},denied)
+  assert.equal(denied.code,503)
+  assert.equal(denied.body.code,'SELLER_NOT_READY')
+})
+
 test('explicit readiness requires existing auth',()=>assert.throws(()=>createSellerReadRouters({Router:fakeRouter,ready:true,db:db()})))
-test('only three authenticated reads, final deny and admin deny',()=>{const r=createSellerReadRouters(opts(db()));const routes=r.readerRouter.routes.filter(x=>x[0]==='get');assert.deepEqual(routes.map(x=>x[1]),['/me','/me/finance','/me/finance/history']);for(const x of routes){assert.equal(x[3],auth);assert.equal(x[4],limit);const response=res();x[2]({method:'HEAD'},response,()=>assert.fail());assert.equal(response.code,503)}assert.equal(r.adminRouter.routes.length,2)})
+
+test('runtime status and three authenticated reads preserve security', async () => {
+  const d = db()
+  const r = createSellerReadRouters(opts(d))
+  const routes = r.readerRouter.routes.filter(x => x[0] === 'get')
+
+  assert.deepEqual(routes.map(x => x[1]),[
+    '/runtime',
+    '/me',
+    '/me/finance',
+    '/me/finance/history',
+  ])
+
+  const runtime = routes.find(x => x[1] === '/runtime')
+  assert.equal(typeof runtime[2],'function')
+
+  const response = res()
+  await runtime.at(-1)({query:{}},response)
+  assert.equal(response.code,200)
+  assert.equal(response.body.data.ready,false)
+  assert.equal(d.calls.length,0)
+
+  const head = res()
+  runtime[3]({method:'HEAD'},head,()=>assert.fail())
+  assert.equal(head.code,503)
+
+  for(const x of routes.filter(x => x[1] !== '/runtime')){
+    assert.equal(x[3],auth)
+    assert.equal(x[4],limit)
+
+    const denied = res()
+    x[2]({method:'HEAD'},denied,()=>assert.fail())
+    assert.equal(denied.code,503)
+  }
+
+  assert.equal(r.adminRouter.routes.length,2)
+})
+
 test('mount exact isolated prefixes',()=>{let paths=[];mountSellerRoutes({use(p){paths.push(p)}},{Router:fakeRouter});assert.deepEqual(paths,['/api/seller','/api/admin/seller'])})
 test('overview exact RPC arguments and allowlisted response',async()=>{const d=db({...empty,secret:'hidden'});assert.deepEqual(await createSellerReadRpc(d)('overview',uid),empty);assert.deepEqual(d.calls,[['shadow_seller_read_server_v1',{p_action:'overview',p_user:uid,p_page:1}]])})
 test('invalid action and page never call RPC',async()=>{const d=db(),r=createSellerReadRpc(d);await assert.rejects(r('settle',uid));await assert.rejects(r('overview',uid,2));await assert.rejects(r('history','wrong'));assert.equal(d.calls.length,0)})
