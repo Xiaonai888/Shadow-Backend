@@ -4,11 +4,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const CHECKS = new Map([
-  ['reader_domain','Reader website'], ['admin_domain','Admin website'],
-  ['render_health','Render backend health'], ['public_api','Public story API'],
-  ['cdn_dns','CDN DNS'],
-])
+import { criticalAlertChecks, criticalProbeObservation } from '../src/services/infrastructureDiagnostics/alertProbePolicy.js'
+
+const CHECKS = criticalAlertChecks('public')
 const STATE_NAME='shadow-external-alert-state-v1'
 const STATE_FILE='InfrastructureExternalAlertState.json'
 const PLAN_FILE='InfrastructureExternalAlertPlan.json'
@@ -27,8 +25,8 @@ export function validateState(value) {
 export function publicObservation(report,now=Date.now()) {
   const at=Date.parse(report?.measured_at)
   if(report?.scope!=='github-actions-external-public-network' || !Number.isFinite(at) || at<now-15*60000 || at>now+60000 || !Array.isArray(report.first_checks) || !Array.isArray(report.rechecks) || !Array.isArray(report.confirmed_failed_checks)) throw Error('INVALID_EXTERNAL_REPORT')
-  const first=new Map(report.first_checks.map(p=>[p?.id,p?.status]))
-  const second=new Map(report.rechecks.map(p=>[p?.id,p?.status]))
+  const first=new Map(report.first_checks.map(p=>[p?.id,criticalProbeObservation(p)]))
+  const second=new Map(report.rechecks.map(p=>[p?.id,criticalProbeObservation(p)]))
   const confirmed=new Set(report.confirmed_failed_checks)
   const failed=[...CHECKS.keys()].filter(id=>first.get(id)==='FAILED' && second.get(id)==='FAILED' && confirmed.has(id))
   if(failed.length){
