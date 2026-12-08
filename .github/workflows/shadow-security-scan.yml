@@ -1,0 +1,47 @@
+name: Shadow Security Scan
+# Cambodia (UTC+7): daily 02:17, Sunday 02:47 for deep source scan.
+on:
+  schedule:
+    - cron: '17 19 * * *'
+    - cron: '47 19 * * 6'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.js'
+      - '**/*.jsx'
+      - '**/*.ts'
+      - '**/*.tsx'
+      - '**/*.mjs'
+      - '**/*.cjs'
+      - '**/*.sql'
+      - '**/*.json'
+      - '.github/workflows/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: shadow-security-scan-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  npm-audit:
+    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '47 19 * * 6'
+    uses: ./.github/workflows/shadow-security-npm-audit.yml
+  secret-scan:
+    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event.schedule != '47 19 * * 6'
+    uses: ./.github/workflows/shadow-security-secret-scan.yml
+  codeql:
+    if: vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event.schedule == '47 19 * * 6' || github.event_name == 'workflow_dispatch')
+    uses: ./.github/workflows/shadow-security-codeql.yml
+  publish:
+    needs: [npm-audit, secret-scan, codeql]
+    if: always() && !cancelled() && vars.SHADOW_SECURITY_SCANNER_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/shadow-security-publish.yml
+    with:
+      npm-payload: ${{ needs.npm-audit.outputs.payload }}
+      npm-result: ${{ needs.npm-audit.result }}
+      secret-payload: ${{ needs.secret-scan.outputs.payload }}
+      secret-result: ${{ needs.secret-scan.result }}
+      codeql-payload: ${{ needs.codeql.outputs.payload }}
+      codeql-result: ${{ needs.codeql.result }}
+    secrets:
+      scan-key: ${{ secrets.SHADOW_SECURITY_SCAN_KEY }}
