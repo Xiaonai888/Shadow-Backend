@@ -1,19 +1,34 @@
 const FIELDS = ['calls', 'rows', 'exec_ms', 'read_blocks', 'hit_blocks', 'dirty_blocks', 'written_blocks', 'temp_read_blocks', 'temp_written_blocks', 'wal_bytes']
 const DB_FIELDS = ['blks_read', 'blks_hit', 'temp_bytes', 'deadlocks', 'xact_commit', 'xact_rollback']
 const FEATURE_RULES = [
-  ['system_control', /shadow_database_io_snapshot_v1|system_usage_snapshots|system_usage_incidents/],
-  ['spam_guard', /evaluate_spam_guard/],
-  ['reader_presence', /reader_presence/],
-  ['reader_device_session', /reader_devices|reader_sessions/],
-  ['reading_reward', /reader_reading_reward_events|record_reader_reading_reward_session|reader_reading_rewards/],
-  ['reading_progress', /reading_progress/],
-  ['episode_unlock', /episode_unlocks|episode_unlock_transactions/],
-  ['work_guard', /work_kill_switches/],
-  ['payment_recovery', /claim_binance_usdt_alerts|telegram_payments/],
-  ['chat_cleanup', /expire_due_chat_messages/],
-  ['story_catalog', /author_page_stories|reader_stories|discover|stories|episodes/],
-  ['notifications', /notifications/],
-  ['database_maintenance', /cron\.job_run_details/],
+  ['system_control', /^(shadow_database_io_snapshot_v1|system_usage_snapshots|system_usage_incidents)$/],
+  ['spam_guard', /^(evaluate_spam_guard)$/],
+  ['reader_presence', /^(reader_presence)$/],
+  ['reader_device_session', /^(reader_devices|reader_sessions)$/],
+  ['reading_reward', /^(reader_reading_reward_events|record_reader_reading_reward_session|reader_reading_rewards)$/],
+  ['reading_progress', /^(reading_progress)$/],
+  ['episode_unlock', /^(episode_unlocks|episode_unlock_transactions)$/],
+  ['work_guard', /^(work_kill_switches)$/],
+  ['payment_recovery', /^(claim_binance_usdt_alerts|telegram_payments)$/],
+  ['chat_cleanup', /^(expire_due_chat_messages)$/],
+  ['story_catalog', /^(author_page_stories|reader_stories|discover|stories|episodes)$/],
+  ['notifications', /^(notifications)$/],
+  ['database_maintenance', /^(cron\.job_run_details)$/],
+
+  ['database_session', /^db_session_config$/],
+  ['database_transaction', /^db_transaction_control$/],
+  ['database_catalog', /^db_catalog_introspection$/],
+  ['supabase_realtime', /^realtime\.list_changes$/],
+  ['postgrest_unresolved', /^postgrest_unresolved$/],
+
+  ['reader_posts', /^(reader_posts|reader_post_reactions|reader_post_comments)$/],
+  ['echo_v2', /^(social_echoes|social_echoes_v2|social_echo_reader_posts_v2|shadow_echo_v2_source_counts_v1)$/],
+  ['author_posts', /^(author_page_posts|publish_due_author_posts)$/],
+  ['task_center', /^task_center_smart_auto_state$/],
+  ['admin_reader_classification', /^refresh_admin_reader_classification_snapshot$/],
+  ['admin_security', /^(admin_security_alerts|admin_devices|admin_sessions)$/],
+  ['admin_auto_post', /^(shadow_aap_claim_v1|shadow_aap_expire_claims_v1)$/],
+  ['author_auto_post', /^(author_auto_post_claim_v2|author_auto_post_expire_claim_v1)$/],
 ]
 
 function num(value) {
@@ -29,8 +44,31 @@ function difference(a, b, fractional = false) {
 }
 
 function classify(targets) {
-  const matches = FEATURE_RULES.filter(([, re]) => targets.some(target => re.test(target))).map(([name]) => name)
-  return matches.length === 1 ? matches[0] : matches.length > 1 ? 'multiple_candidates' : 'unclassified'
+  const ids = Array.isArray(targets) ? targets : []
+
+  const matches = FEATURE_RULES
+    .filter(([, re]) => ids.some(target => re.test(target)))
+    .map(([name]) => name)
+
+  if (matches.length > 1) return 'multiple_candidates'
+  if (matches.length === 1) return matches[0]
+
+  // Shared tables are fallback identifiers, not proof
+  // of ownership by a particular application feature.
+  const shared = [
+    ['user_accounts', 'users'],
+    ['reader_relationships', 'user_follows'],
+    ['saved_posts', 'saved_posts'],
+    ['author_pages', 'author_pages'],
+  ]
+    .filter(([, id]) => ids.includes(id))
+    .map(([name]) => name)
+
+  return shared.length === 1
+    ? shared[0]
+    : shared.length > 1
+      ? 'multiple_candidates'
+      : 'unclassified'
 }
 
 function metrics(row, prior, blockBytes) {
