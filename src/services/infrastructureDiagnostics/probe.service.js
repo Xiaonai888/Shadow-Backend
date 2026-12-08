@@ -49,6 +49,7 @@ async function httpProbe(target, fetchImpl, signal) {
   if (!target.url) return unknown('NOT_CONFIGURED')
   const headers = { 'Cache-Control': 'no-cache', Accept: target.kind === 'image' ? 'image/*' : '*/*' }
   if (target.origin) headers.Origin = target.origin
+  if (target.kind === 'image' && target.range === true) headers.Range = 'bytes=0-15'
   const response = await fetchImpl(target.url, { method: 'GET', redirect: 'manual', headers, signal })
   const evidence = { http_status: response.status, headers: Object.fromEntries(SAFE_HEADERS.map(name => [name, response.headers.get(name)]).filter(([, value]) => value !== null).map(([name, value]) => [name, value.slice(0, 200)])) }
   const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
@@ -85,6 +86,64 @@ async function httpProbe(target, fetchImpl, signal) {
     }
     return pass(evidence)
   } finally { if (!response.bodyUsed) await response.body?.cancel().catch(() => {}) }
+}
+
+// Only existing public story covers. One bounded list request, at most three
+// image probes, sequentially under the same deadline as the parent probe.
+// Never follow a URL supplied by a reader or fetch private/signed media.
+const PUBLIC_CDN_ORIGIN = 'https://cdn.shadowerabook.site'
+const PUBLIC_SAMPLE_LIST = 'https://shadow-backend-kucw.onrender.com/api/public/stories?limit=5'
+function sampleCover(value) {
+  if (typeof value !== 'string' || value.length > 600) return null
+  try {
+    const url = new URL(value)
+    if (url.origin !== PUBLIC_CDN_ORIGIN || url.username || url.password || url.search || url.hash) return null
+    // Require a canonical URL and one cover per story-directory key.
+    if (value !== url.href || !/^\/story-covers\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9._/-]{1,350}$/.test(url.pathname)) return null
+    const parts = url.pathname.slice(1).split('/')
+    if (parts.some(part => !part || part === '.' || part === '..')) return null
+    return { url: url.href, directory: parts[1] }
+  } catch { return null }
+}
+
+async function cdnSampleProbe(target, fetchImpl, signal) {
+  if (target.url !== PUBLIC_SAMPLE_LIST) return unknown('CDN_SAMPLE_TARGET_INVALID')
+  let data
+  try {
+    const response = await fetchImpl(PUBLIC_SAMPLE_LIST, { method: 'GET', redirect: 'manual', headers: { Accept: 'application/json', Origin: 'https://www.shadowerabook.site' }, signal })
+    try {
+      if (!response.ok || response.headers.get('cf-mitigated') === 'challenge' || !/^application\/json(?:;|$)/i.test(response.headers.get('content-type') || '')) return unknown('CDN_SAMPLE_SOURCE_UNAVAILABLE')
+      const { bytes, truncated } = await readBounded(response, MAX_JSON)
+      if (truncated) return unknown('CDN_SAMPLE_SOURCE_TOO_LARGE')
+      data = JSON.parse(bytes.toString('utf8'))
+    } finally { if (!response.bodyUsed) await response.body?.cancel().catch(() => {}) }
+  } catch { return unknown('CDN_SAMPLE_SOURCE_UNAVAILABLE') }
+  if (data?.ok !== true || !Array.isArray(data.stories)) return unknown('CDN_SAMPLE_SOURCE_INVALID')
+  const candidates = new Map()
+  for (const story of data.stories.slice(0, 5)) {
+    const cover = sampleCover(story?.cover_url)
+    if (cover && !candidates.has(cover.directory)) candidates.set(cover.directory, cover.url)
+    if (candidates.size === 3) break
+  }
+  if (candidates.size < 2) return result('UNKNOWN', 'CDN_SAMPLE_INSUFFICIENT', { sample_count: candidates.size })
+  const samples = []
+  for (const url of candidates.values()) {
+    let sample
+    if (signal.aborted) sample = unknown('CDN_SAMPLE_BUDGET_EXHAUSTED')
+    else {
+      try { sample = await httpProbe({ kind: 'image', url, range: true }, fetchImpl, signal) }
+      catch (error) { sample = fail(errorCode(error, signal)) }
+    }
+    // No cover URLs, story data, response headers or raw exception messages.
+    samples.push({ status: sample.status, code: sample.code })
+  }
+  const count = status => samples.filter(s => s.status === status).length
+  const evidence = { sample_count: samples.length, healthy_count: count('HEALTHY'), failed_count: count('FAILED'), unknown_count: count('UNKNOWN'), samples }
+  if (evidence.healthy_count === samples.length) return pass(evidence)
+  // Mixed/unknown results are not evidence of a broad outage. An all-404
+  // result may also be stale story references, not a Cloudflare provider fault.
+  if (evidence.failed_count === samples.length) return fail('CDN_MULTIPLE_IMAGES_FAILED', evidence)
+  return result('UNKNOWN', 'CDN_SAMPLE_MIXED_OR_UNVERIFIED', evidence)
 }
 
 async function databaseProbe(signal) {
@@ -134,6 +193,7 @@ export async function probeInfrastructureTarget(target, { fetchImpl = globalThis
     if (target.kind === 'database') outcome = await database(signal)
     else if (target.kind === 'r2') outcome = target.key ? await r2(target, signal, env) : unknown('NOT_CONFIGURED')
     else if (target.kind === 'dns') outcome = await dns(target, signal)
+    else if (target.kind === 'cdn_samples') outcome = await cdnSampleProbe(target, fetchImpl, signal)
     else outcome = await httpProbe(target, fetchImpl, signal)
   } catch (error) { outcome = fail(errorCode(error, signal)) }
   return { id: target.id, ...outcome, latency_ms: Math.max(0, Math.round(performance.now() - start)) }
