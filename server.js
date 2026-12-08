@@ -593,9 +593,9 @@ if (
   try {
     const externalIngest = createSecurityReportExternalIngest({
       db: lifecycleSupabase,
+      repository: securityReportsRuntime.externalRepository,
       env: process.env,
     })
-
     app.use(
       '/api/internal/security-reports',
       createSecurityReportExternalRouter(externalIngest)
