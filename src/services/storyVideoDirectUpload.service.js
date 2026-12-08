@@ -135,11 +135,39 @@ function getAmzDate(date = new Date()) {
   return date.toISOString().replace(/[:-]|\.\d{3}/g, '')
 }
 
-export function createPresignedPutUrl(objectKey, mimeType, expiresInSeconds = PRESIGNED_URL_TTL_SECONDS, contentLength = null) {
+export function createPresignedPutUrl(
+  objectKey,
+  mimeType,
+  expiresInSeconds = PRESIGNED_URL_TTL_SECONDS,
+  contentLength = null,
+  storage = null
+) {
   if (contentLength !== null && (!Number.isSafeInteger(contentLength) || contentLength <= 0)) {
     throw new Error('Invalid upload content length')
   }
-  const config = getR2Config()
+  const config = storage
+  ? {
+      bucket: storage.bucket,
+      accessKeyId: storage.accessKeyId,
+      secretAccessKey: storage.secretAccessKey,
+      host: `${storage.account}.r2.cloudflarestorage.com`,
+    }
+  : getR2Config()
+
+if (
+  !config.bucket ||
+  !config.accessKeyId ||
+  !config.secretAccessKey ||
+  !/^[a-z0-9-]+\.r2\.cloudflarestorage\.com$/i.test(config.host)
+) {
+  throw Object.assign(
+    new Error('Media storage is unavailable.'),
+    {
+      statusCode: 503,
+      code: 'DIRECT_UPLOAD_STORAGE_UNAVAILABLE',
+    }
+  )
+}
   const amzDate = getAmzDate()
   const dateStamp = amzDate.slice(0, 8)
   const credentialScope = `${dateStamp}/auto/s3/aws4_request`
