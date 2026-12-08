@@ -1,0 +1,68 @@
+name: Shadow npm audit
+on:
+  workflow_call:
+    outputs:
+      payload:
+        description: Bounded scanner result (counts and provenance only)
+        value: ${{ jobs.scan.outputs.payload }}
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      payload: ${{ steps.result.outputs.payload }}
+    steps:
+      - name: Start timestamp
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Audit committed lockfile (no install or fix)
+        id: audit
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f package-lock.json
+          umask 077
+          rc=0
+          timeout 180s npm audit --package-lock-only --ignore-scripts --json --registry=https://registry.npmjs.org/ > "$RUNNER_TEMP/shadow-npm-audit.json" 2>/dev/null || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Produce sanitized result
+        id: result
+        if: always() && !cancelled()
+        env:
+          STARTED_AT: ${{ steps.started.outputs.at }}
+          SCAN_SCHEDULE: ${{ github.event.schedule }}
+          AUDIT_RC: ${{ steps.audit.outputs.rc }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const counts = {low:0, moderate:0, high:0, critical:0};
+          const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 100000;
+          const type = process.env.GITHUB_EVENT_NAME === 'push' ? 'change_scan' : process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? 'targeted_scan' : process.env.SCAN_SCHEDULE === '47 19 * * 6' ? 'weekly_scan' : 'daily_scan';
+          let outcome = 'failed';
+          try {
+            const p=path.join(process.env.RUNNER_TEMP,'shadow-npm-audit.json');
+            if(fs.statSync(p).size>16*1024*1024) throw Error();
+            const j=JSON.parse(fs.readFileSync(p,'utf8')), v=j.metadata?.vulnerabilities;
+            if(j.error || !v || ![0,1].includes(Number(process.env.AUDIT_RC)) || !Object.keys(counts).every(k=>valid(v[k])) || !valid(v.info) || !valid(v.total) || v.total!==Object.keys(counts).reduce((s,k)=>s+v[k],v.info)) throw Error();
+            if(Number(process.env.AUDIT_RC)===1 && v.total===0) throw Error();
+            Object.assign(counts,Object.fromEntries(Object.keys(counts).map(k=>[k,v[k]]))); outcome=v.info?'partial':'complete';
+          } catch { /* no raw logs or error text */ }
+          if (!Object.values(counts).every(valid)) { for(const key of Object.keys(counts)) counts[key]=0; outcome='failed'; }
+          const payload = {version:1, repository:process.env.GITHUB_REPOSITORY, tool:'npm_audit', type, runId:process.env.GITHUB_RUN_ID, runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT), commitSha:process.env.GITHUB_SHA, startedAt:process.env.STARTED_AT || new Date().toISOString(), finishedAt:new Date().toISOString(), outcome, counts};
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'payload='+JSON.stringify(payload)+'\n');
+          console.log('npm_audit: '+outcome+'; counts only: '+JSON.stringify(counts));
+          NODE
+      - name: Remove raw result
+        if: always()
+        run: rm -f "$RUNNER_TEMP/shadow-npm-audit.json"

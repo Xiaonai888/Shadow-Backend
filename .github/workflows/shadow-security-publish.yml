@@ -1,0 +1,88 @@
+name: Shadow publish security counts
+on:
+  workflow_call:
+    inputs:
+      npm-payload: {type: string, required: true}
+      npm-result: {type: string, required: true}
+      secret-payload: {type: string, required: true}
+      secret-result: {type: string, required: true}
+      codeql-payload: {type: string, required: true}
+      codeql-result: {type: string, required: true}
+    secrets:
+      scan-key:
+        required: false
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Validate and optionally send signed counts
+        env:
+          PUBLISH_ENABLED: ${{ vars.SHADOW_SECURITY_SCAN_PUBLISH_ENABLED }}
+          SCAN_URL: ${{ vars.SHADOW_SECURITY_SCAN_URL }}
+          SCAN_KEY: ${{ secrets.scan-key }}
+          SCAN_SCHEDULE: ${{ github.event.schedule }}
+          NPM_PAYLOAD: ${{ inputs.npm-payload }}
+          NPM_RESULT: ${{ inputs.npm-result }}
+          SECRET_PAYLOAD: ${{ inputs.secret-payload }}
+          SECRET_RESULT: ${{ inputs.secret-result }}
+          CODEQL_PAYLOAD: ${{ inputs.codeql-payload }}
+          CODEQL_RESULT: ${{ inputs.codeql-result }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const {createHmac}=require('node:crypto');
+          const fs=require('node:fs');
+          const e=process.env, repo=e.GITHUB_REPOSITORY;
+          const zero=()=>({low:0,moderate:0,high:0,critical:0});
+          const exact=(o,ks)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===ks.length&&ks.every(k=>Object.hasOwn(o,k));
+          const iso=v=>typeof v==='string'&&v.length===24&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+          const type=e.GITHUB_EVENT_NAME==='push'?'change_scan':e.GITHUB_EVENT_NAME==='workflow_dispatch'?'targeted_scan':e.SCAN_SCHEDULE==='47 19 * * 6'?'weekly_scan':'daily_scan';
+          const allowed=['Xiaonai888/Shadow-Backend','Xiaonai888/AdminDashboard'];
+          if(!allowed.includes(repo)||e.GITHUB_REF!=='refs/heads/main')throw Error('Unexpected repository or branch');
+          if(!/^[1-9]\d{0,19}$/.test(e.GITHUB_RUN_ID)||!/^[a-f0-9]{40}$/.test(e.GITHUB_SHA)||!Number.isInteger(Number(e.GITHUB_RUN_ATTEMPT))||Number(e.GITHUB_RUN_ATTEMPT)<1||Number(e.GITHUB_RUN_ATTEMPT)>1000)throw Error('Invalid run identity');
+          const now=new Date().toISOString();
+          function report(tool,prefix){
+            const result=e[prefix+'_RESULT'];
+            if(result==='skipped')return null; // Not scheduled for this run.
+            const fallback={version:1,repository:repo,tool,type,runId:e.GITHUB_RUN_ID,runAttempt:Number(e.GITHUB_RUN_ATTEMPT),commitSha:e.GITHUB_SHA,startedAt:now,finishedAt:now,outcome:'failed',counts:zero()};
+            if(result!=='success')return fallback;
+            try{
+              const raw=e[prefix+'_PAYLOAD'];if(Buffer.byteLength(raw)>4096)throw Error();
+              const p=JSON.parse(raw);
+              if(!exact(p,Object.keys(fallback))||!Object.keys(fallback).filter(k=>!['startedAt','finishedAt','outcome','counts'].includes(k)).every(k=>p[k]===fallback[k])||!iso(p.startedAt)||!iso(p.finishedAt)||Date.parse(p.startedAt)>Date.parse(p.finishedAt)||Date.parse(p.finishedAt)<Date.now()-86400000||Date.parse(p.finishedAt)>Date.now()+300000||Date.parse(p.finishedAt)-Date.parse(p.startedAt)>86400000||!['complete','partial','failed','skipped'].includes(p.outcome)||!exact(p.counts,Object.keys(zero()))||!Object.values(p.counts).every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)||(p.outcome==='skipped'&&Object.values(p.counts).some(Boolean)))throw Error();
+              return p;
+            }catch{return fallback;}
+          }
+          async function main(){
+            const reports=[report('npm_audit','NPM'),report('secret_scan','SECRET'),report('codeql','CODEQL')].filter(Boolean);
+            let failed=false;
+            const publish=e.PUBLISH_ENABLED==='true';
+            let url,key;
+            if(publish){
+              url=new URL(e.SCAN_URL);
+              if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.port||url.pathname!=='/api/internal/security-reports/external-scan')throw Error('Invalid configured HTTPS ingest URL');
+              if(!/^[a-f0-9]{64}$/i.test(e.SCAN_KEY)||new Set(e.SCAN_KEY.toLowerCase()).size<8)throw Error('Invalid scanner key');
+              key=Buffer.from(e.SCAN_KEY,'hex');
+            }
+            for(const p of reports){
+              fs.appendFileSync(e.GITHUB_STEP_SUMMARY,`- ${p.tool}: ${p.outcome}; ${JSON.stringify(p.counts)}\n`);
+              if(p.outcome==='failed'||p.outcome==='partial')failed=true;
+              if(!publish)continue;
+              const raw=JSON.stringify(p), timestamp=String(Date.now());
+              const signature=createHmac('sha256',key).update(`shadow-security-scan-v1\n${repo}\n${timestamp}\n`).update(raw).digest('hex');
+              try{
+                const response=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json','x-shadow-scan-repo':repo,'x-shadow-scan-timestamp':timestamp,'x-shadow-scan-signature':signature},body:raw});
+                await response.body?.cancel();
+                if(!response.ok)throw Error();
+              }catch{failed=true;console.error('Security report delivery failed for '+p.tool);}
+            }
+            if(!publish)fs.appendFileSync(e.GITHUB_STEP_SUMMARY,'\nBackend delivery disabled; counts above are local to this Actions run.\n');
+            if(failed)process.exitCode=1;
+          }
+          main().catch(()=>{console.error('Security scanner publishing failed');process.exitCode=1;});
+          NODE

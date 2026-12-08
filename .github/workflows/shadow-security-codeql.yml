@@ -1,0 +1,86 @@
+name: Shadow CodeQL scan (opt-in)
+on:
+  workflow_call:
+    outputs:
+      payload:
+        description: Bounded scanner result (counts and provenance only)
+        value: ${{ jobs.scan.outputs.payload }}
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      payload: ${{ steps.result.outputs.payload }}
+    steps:
+      - name: Start timestamp
+        id: started
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Enable only after checking eligibility and existing Default Setup.
+      - name: Initialize CodeQL
+        id: init
+        if: vars.SHADOW_SECURITY_CODEQL_ENABLED == 'true'
+        continue-on-error: true
+        uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - name: Analyze without uploading raw SARIF
+        id: analyze
+        if: vars.SHADOW_SECURITY_CODEQL_ENABLED == 'true' && steps.init.outcome == 'success'
+        continue-on-error: true
+        uses: github/codeql-action/analyze@v4
+        with:
+          upload: never
+          output: ${{ runner.temp }}/shadow-codeql-sarif
+      - name: Produce sanitized result
+        id: result
+        if: always() && !cancelled()
+        env:
+          STARTED_AT: ${{ steps.started.outputs.at }}
+          SCAN_SCHEDULE: ${{ github.event.schedule }}
+          CODEQL_ENABLED: ${{ vars.SHADOW_SECURITY_CODEQL_ENABLED }}
+          ANALYZE_OUTCOME: ${{ steps.analyze.outcome }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const counts = {low:0, moderate:0, high:0, critical:0};
+          const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 100000;
+          const type = process.env.GITHUB_EVENT_NAME === 'push' ? 'change_scan' : process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? 'targeted_scan' : process.env.SCAN_SCHEDULE === '47 19 * * 6' ? 'weekly_scan' : 'daily_scan';
+          let outcome = 'failed';
+          if(process.env.CODEQL_ENABLED !== 'true') outcome='skipped';
+          else try {
+            if(process.env.ANALYZE_OUTCOME!=='success') throw Error();
+            const dir=path.join(process.env.RUNNER_TEMP,'shadow-codeql-sarif');
+            const names=fs.readdirSync(dir).filter(x=>x.endsWith('.sarif'));
+            if(!names.length||names.length>8)throw Error();
+            let unknown=false;
+            for(const name of names){
+              const p=path.join(dir,name);if(fs.statSync(p).size>32*1024*1024)throw Error();
+              const j=JSON.parse(fs.readFileSync(p,'utf8'));if(j.version!=='2.1.0'||!Array.isArray(j.runs)||!j.runs.length)throw Error();
+              for(const run of j.runs){
+                if(!Array.isArray(run.results))throw Error();
+                const rules=new Map((run.tool?.driver?.rules||[]).map(r=>[r.id,r]));
+                for(const item of run.results){
+                  const score=Number(rules.get(item.ruleId)?.properties?.['security-severity']);
+                  if(Number.isFinite(score)&&score>=0&&score<=10) counts[score>=9?'critical':score>=7?'high':score>=4?'moderate':'low']++;
+                  else {unknown=true; counts[item.level==='error'?'high':item.level==='warning'?'moderate':'low']++;}
+                }
+              }
+            }
+            outcome=unknown?'partial':'complete';
+          }catch{ outcome='failed'; }
+          if (!Object.values(counts).every(valid)) { for(const key of Object.keys(counts)) counts[key]=0; outcome='failed'; }
+          const payload = {version:1, repository:process.env.GITHUB_REPOSITORY, tool:'codeql', type, runId:process.env.GITHUB_RUN_ID, runAttempt:Number(process.env.GITHUB_RUN_ATTEMPT), commitSha:process.env.GITHUB_SHA, startedAt:process.env.STARTED_AT || new Date().toISOString(), finishedAt:new Date().toISOString(), outcome, counts};
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'payload='+JSON.stringify(payload)+'\n');
+          console.log('codeql: '+outcome+'; counts only: '+JSON.stringify(counts));
+          NODE
+      - name: Remove local SARIF
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/shadow-codeql-sarif"
