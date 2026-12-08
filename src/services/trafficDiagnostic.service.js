@@ -67,19 +67,74 @@ function safeFiveXXStage(value) {
     .slice(0, 64) || 'unknown'
 }
 
+
 function resolveDiagnosticStage(context) {
   const marker = context?.diagnostic_marker || {}
+
   const candidates = [
     marker.stage, marker.session_stage, marker.error_stage,
     marker.income_stage, marker.phase, marker.progress_stage,
     marker.access_stage, marker.reaction_stage, context?.response_error_stage,
   ]
+
   for (const value of candidates) {
     const stage = safeFiveXXStage(value)
     if (stage !== 'unknown') return stage
   }
-  return 'unknown'
+
+  // Observed dependency failures are evidence, not verified root causes.
+  if (!(Number(context?.external_errors || 0) > 0)) return 'unknown'
+
+  const failures = Array.isArray(context.external_failures)
+    ? context.external_failures
+    : []
+
+  const failure = failures[0]
+
+  if (!failure) return 'unknown'
+
+  const provider = String(failure.provider || '')
+  const target = String(failure.target || '')
+
+  const method = target.match(
+    /^[A-Z0-9_]+ (GET|HEAD|POST|PUT|PATCH|DELETE) /
+  )?.[1]?.toLowerCase()
+
+  if (provider === 'SUPABASE') {
+    if (/^SUPABASE [A-Z]+ \/rest\/v1\/rpc\//.test(target)) {
+      return 'observed_supabase_rpc_failure'
+    }
+
+    if (/^SUPABASE [A-Z]+ \/rest\/v1\//.test(target)) {
+      return `observed_supabase_rest_${method || 'request'}_failure`
+    }
+
+    if (/^SUPABASE [A-Z]+ \/auth\/v1\//.test(target)) {
+      return 'observed_supabase_auth_failure'
+    }
+
+    return 'observed_supabase_request_failure'
+  }
+
+  if (provider === 'CLOUDFLARE_R2') {
+    return `observed_r2_${method || 'request'}_failure`
+  }
+
+  if (provider === 'CLOUDFLARE_API') {
+    return 'observed_cloudflare_api_failure'
+  }
+
+  if (provider === 'TELEGRAM') {
+    return 'observed_telegram_request_failure'
+  }
+
+  if (provider === 'IPWHO') {
+    return 'observed_geoip_request_failure'
+  }
+
+  return 'observed_external_request_failure'
 }
+
 
 function flushFiveXXDiagnostics(now = Date.now()) {
   const newWindowStart =
