@@ -1,10 +1,16 @@
 name: Shadow External Infrastructure Health
 on:
   workflow_dispatch:
+    inputs:
+      initialize_alert_state:
+        description: Initialize alert state silently (healthy first run only)
+        type: boolean
+        default: false
   schedule:
     - cron: '3,13,23,33,43,53 * * * *'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: shadow-infrastructure-external
   cancel-in-progress: false
@@ -12,7 +18,7 @@ jobs:
   public-health:
     if: github.event_name == 'workflow_dispatch' || vars.SHADOW_INFRA_EXTERNAL_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     env:
       SHADOW_INFRA_READER_VERCEL_URL: ${{ vars.SHADOW_INFRA_READER_VERCEL_URL }}
       SHADOW_INFRA_ADMIN_VERCEL_URL: ${{ vars.SHADOW_INFRA_ADMIN_VERCEL_URL }}
@@ -25,6 +31,7 @@ jobs:
         with:
           node-version: '22'
       - name: Run isolated public probes
+        id: probe
         run: node scripts/runInfrastructureExternalMonitor.mjs
       - name: Save evidence on manual runs or failure
         if: ${{ !cancelled() && (failure() || github.event_name == 'workflow_dispatch') }}
@@ -34,3 +41,26 @@ jobs:
           path: InfrastructureExternalHealth.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Prepare external alert transition
+        id: alert_prepare
+        if: ${{ !cancelled() && steps.probe.outcome != 'skipped' && github.repository == 'Xiaonai888/Shadow-Backend' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.SHADOW_INFRA_EXTERNAL_ALERTS_ENABLED == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INITIALIZE_ALERT_STATE: ${{ inputs.initialize_alert_state || false }}
+          ALERT_DESTINATION_CONFIGURED: ${{ secrets.SHADOW_INFRA_EXTERNAL_BOT_TOKEN != '' && secrets.SHADOW_INFRA_EXTERNAL_CHAT_ID != '' }}
+        run: node scripts/infrastructureExternalAlerts.mjs prepare
+      - name: Persist transition claim before delivery
+        id: alert_state
+        if: ${{ !cancelled() && steps.alert_prepare.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: shadow-external-alert-state-v1
+          path: InfrastructureExternalAlertState.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Send confirmed transition only
+        if: ${{ !cancelled() && steps.alert_state.outcome == 'success' && steps.alert_prepare.outputs.notify == 'true' }}
+        env:
+          SHADOW_INFRA_EXTERNAL_BOT_TOKEN: ${{ secrets.SHADOW_INFRA_EXTERNAL_BOT_TOKEN }}
+          SHADOW_INFRA_EXTERNAL_CHAT_ID: ${{ secrets.SHADOW_INFRA_EXTERNAL_CHAT_ID }}
+        run: node scripts/infrastructureExternalAlerts.mjs send
