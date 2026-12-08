@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHmac} from 'node:crypto'
+import {createHmac,randomBytes} from 'node:crypto'
 import {externalScanPolicy} from '../src/services/securityReports/securityReportExternalPolicy.js'
 import {parseExternalScan} from '../src/services/securityReports/securityReportExternalContract.js'
 import {buildExternalScanReport} from '../src/services/securityReports/securityReportExternalBuilder.js'
 import {createSecurityReportExternalIngest} from '../src/services/securityReports/securityReportExternalIngest.js'
 import {encodeStoredReport} from '../src/services/securityReports/reportStorageContract.js'
 const now=Date.parse('2026-12-08T00:00:00Z'),at=new Date(now).toISOString(),repo='Xiaonai888/AdminDashboard'
-// Public synthetic test keys; never use these in a deployed environment.
-const adminKey='0123456789abcdef'.repeat(4),backendKey='fedcba9876543210'.repeat(4)
+// Ephemeral synthetic test keys; never read or use deployment credentials.
+const adminKey=randomBytes(32).toString('hex'),backendKey=randomBytes(32).toString('hex')
 const env={SHADOW_SECURITY_EXTERNAL_INGEST_ENABLED:'true',SHADOW_SECURITY_SCAN_ADMIN_KEY:adminKey,SHADOW_SECURITY_SCAN_BACKEND_KEY:backendKey}
 const payload=()=>({version:1,repository:repo,tool:'npm_audit',type:'daily_scan',runId:'1234567',runAttempt:1,commitSha:'a'.repeat(40),startedAt:at,finishedAt:at,outcome:'complete',counts:{low:0,moderate:0,high:0,critical:0}})
 function request(p=payload(),{key=adminKey,ts=now,repository=repo}={}){const rawBody=Buffer.from(JSON.stringify(p)),timestamp=String(ts);return {repo:repository,timestamp,rawBody,signature:createHmac('sha256',Buffer.from(key,'hex')).update(`shadow-security-scan-v1\n${repository}\n${timestamp}\n`).update(rawBody).digest('hex')}}
