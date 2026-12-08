@@ -1,7 +1,7 @@
 import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, CopyObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { randomUUID } from 'node:crypto'
-import { parseObjectKey,parseObjectRef,objectRef,mintGrant,MEDIA_PREFIX,GRANT_SECONDS,isVerifiedWebpHeader } from '../../cloudflare/character-media/policy.mjs'
+import { parseObjectKey,parseObjectRef,objectRef,isVerifiedWebpHeader } from '../../cloudflare/character-media/policy.mjs'
 const error = (code,statusCode=503) => Object.assign(new Error('Character media is unavailable.'),{code,statusCode})
 const requireKey = key => { const p=parseObjectKey(key);if(!p)throw error('CHARACTER_MEDIA_INVALID_KEY',400);return p }
 let client, bucket
