@@ -42,7 +42,7 @@ export async function getAdminCharacterPipelineStatus() {
     seo_publisher_enabled: enabled('AUTHOR_CHARACTER_SEO_PUBLISHER_ENABLED'),
     seo_storage_configured: Boolean(publicBucket && seoBucket && seoBucket!==publicBucket && seoBucket!==mediaBucket && configured(['R2_ACCOUNT_ID','CHARACTER_SEO_R2_ACCESS_KEY_ID','CHARACTER_SEO_R2_SECRET_ACCESS_KEY'])),
     private_media_enabled: enabled('AUTHOR_CHARACTER_PRIVATE_MEDIA_ENABLED'),
-    private_storage_configured: Boolean(publicBucket && mediaBucket && mediaBucket!==publicBucket && mediaBucket!==seoBucket && configured(['R2_ACCOUNT_ID','CHARACTER_MEDIA_R2_ACCESS_KEY_ID','CHARACTER_MEDIA_R2_SECRET_ACCESS_KEY']) && /^[0-9a-fA-F]{64}$/.test(process.env.CHARACTER_MEDIA_GRANT_SECRET||'')),
+    private_storage_configured: Boolean(publicBucket && mediaBucket && mediaBucket!==publicBucket && mediaBucket!==seoBucket && configured(['R2_ACCOUNT_ID','CHARACTER_MEDIA_R2_ACCESS_KEY_ID','CHARACTER_MEDIA_R2_SECRET_ACCESS_KEY']) ),
     cleanup_enabled: enabled('AUTHOR_CHARACTER_MEDIA_CLEANUP_ENABLED'),
     slot_purchase_enabled: enabled('AUTHOR_CHARACTER_SLOT_PURCHASE_ENABLED'),
   }
