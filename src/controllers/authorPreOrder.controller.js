@@ -78,3 +78,33 @@ export async function publishMyAuthorPreOrder(req, res) {
     return respondError(res, error, 'PUBLISH')
   }
 }
+
+export async function getMyAuthorPreOrderAccess(req, res) {
+  res.set('Cache-Control', 'private, no-store')
+  res.set('Vary', 'Authorization')
+
+  try {
+    const account = await owner(req)
+
+    return res.status(200).json({
+      ok: true,
+      allowed: true,
+      authorPageId: account.authorPageId,
+    })
+  } catch (error) {
+    if (
+      error?.statusCode === 403 &&
+      [
+        'PRE_ORDER_COUNTRY_DENIED',
+        'PRE_ORDER_AUTHOR_REQUIRED',
+      ].includes(error.code)
+    ) {
+      return res.status(200).json({
+        ok: true,
+        allowed: false,
+      })
+    }
+
+    return respondError(res, error, 'ACCESS')
+  }
+}
