@@ -13,14 +13,17 @@ const iso = n => new Date(n).toISOString()
 
 // A missing individual canary is NOT sufficient evidence of a major CDN outage.
 // Only confirmed active critical incidents may trigger an infrastructure alert.
-export function buildInfrastructureAlert(report, now=Date.now()) {
+export function buildInfrastructureAlert(report, now=Date.now(), {externalOwnsPublic=false}={}) {
+  // When external alerts are verified and enabled, they own public outage transitions.
+  // Backend retains its private database check and login/security alerts.
+  const critical=externalOwnsPublic ? new Map([['supabase_db',CRITICAL.get('supabase_db')]]) : CRITICAL
   const at=Date.parse(report?.measured_at)
   if (!Number.isFinite(at)||at<now-15*60000||at>now+60000||report?.history?.persistence?.status!=='HEALTHY') return null
   const active=report?.history?.incidents?.active
   const probes=report?.probes
   if(!Array.isArray(active)||!Array.isArray(probes)) return null
   const checks=new Map(probes.map(p=>[p?.id,p]))
-  const confirmed=active.filter(a=>CRITICAL.has(a?.check_id))
+  const confirmed=active.filter(a=>critical.has(a?.check_id))
   if(confirmed.length){
     // At least one currently failed critical check, not an unverified stale incident.
     const failed=confirmed.filter(a=>checks.get(a.check_id)?.status==='FAILED')
@@ -28,11 +31,11 @@ export function buildInfrastructureAlert(report, now=Date.now()) {
     const ids=failed.map(a=>a.check_id).sort()
     const findings=(report?.diagnosis?.findings||[]).filter(f=>Array.isArray(f?.evidence)&&f.evidence.some(id=>ids.includes(id)))
     const codes=[...new Set(findings.map(f=>safeCode(f.code)))].slice(0,3)
-    return {scope:'infrastructure',kind:'OUTAGE',key:hash(`OUTAGE:${at}`),at:iso(at),text:['🚨 <b>Shadow infrastructure incident</b>', ...ids.map(id=>`• ${CRITICAL.get(id)}: FAILED`),...(codes.length?['Diagnostic signals: '+codes.join(', ')]:[]),'Confirmed repeated probe failure; root cause may still be unverified.',`Measured: ${iso(at)}`,'Check System Control → Infrastructure Health.'].join('\n')}
+    return {scope:'infrastructure',kind:'OUTAGE',key:hash(`OUTAGE:${at}`),at:iso(at),text:['🚨 <b>Shadow infrastructure incident</b>', ...ids.map(id=>`• ${critical.get(id)}: FAILED`),...(codes.length?['Diagnostic signals: '+codes.join(', ')]:[]),'Confirmed repeated probe failure; root cause may still be unverified.',`Measured: ${iso(at)}`,'Check System Control → Infrastructure Health.'].join('\n')}
   }
   // Recovery is never inferred from UNKNOWN, missing, or failed critical probes.
-  if([...CRITICAL.keys()].some(id=>checks.get(id)?.status!=='HEALTHY'))return null
-  return {scope:'infrastructure',kind:'RECOVERY',key:hash(`RECOVERY:${at}`),at:iso(at),text:['✅ <b>Shadow infrastructure recovered</b>','All critical checks in this monitor are healthy.',`Measured: ${iso(at)}`,'Check System Control for remaining non-critical findings.'].join('\n')}
+  if([...critical.keys()].some(id=>checks.get(id)?.status!=='HEALTHY'))return null
+  return {scope:'infrastructure',kind:'RECOVERY',key:hash(`RECOVERY:${at}`),at:iso(at),text:['✅ <b>Shadow infrastructure recovered</b>',externalOwnsPublic?'Private database check recovered.':'All critical checks in this monitor are healthy.',`Measured: ${iso(at)}`,'Check System Control for remaining non-critical findings.'].join('\n')}
 }
 
 export function createImportantAlerts({env=process.env,claim,send,now=Date.now,log=()=>{}}={}) {
@@ -55,7 +58,7 @@ export function createImportantAlerts({env=process.env,claim,send,now=Date.now,l
   }
   async function infrastructure(report){
     if(!configured())return skip('DISABLED_OR_NOT_CONFIGURED')
-    const event=buildInfrastructureAlert(report,now())
+    const event=buildInfrastructureAlert(report,now(),{externalOwnsPublic:env.SHADOW_INFRA_EXTERNAL_ALERTS_ENABLED==='true'})
     if(!event)return skip('NO_CONFIRMED_TRANSITION')
     if(pending)return skip('RUNNING')
     if(observedKind===event.kind)return skip('UNCHANGED')
