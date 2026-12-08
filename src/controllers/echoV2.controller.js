@@ -121,6 +121,31 @@ async function readUser(userId) {
   return data
 }
 
+
+async function readEchoUserBatch(echoes) {
+  const ids = [...new Set(
+    (echoes || [])
+      .map(echo => String(echo?.user_id || '').trim())
+      .filter(Boolean)
+  )]
+
+  if (!ids.length) return new Map()
+
+  const { data, error } = await supabase
+    .from('users')
+    .select('id, name, username, avatar_url, is_active')
+    .in('id', ids)
+
+  if (error) throw error
+
+  return new Map(
+    (data || [])
+      .filter(user => user.is_active !== false)
+      .map(user => [String(user.id), user])
+  )
+}
+
+
 async function readActiveReaderIds(ids) {
   if (!ids.length) return []
 
@@ -742,7 +767,8 @@ async function canViewEcho(
 async function hydrateEcho(
   echo,
   viewerId,
-  sourceOverride = null
+  sourceOverride = null,
+  userMap = null
 ) {
   if (!echo) return null
 
@@ -757,7 +783,11 @@ async function hydrateEcho(
 
   const [user, source] =
     await Promise.all([
-      readUser(echo.user_id),
+      userMap instanceof Map
+  ? Promise.resolve(
+      userMap.get(String(echo.user_id)) || null
+    )
+  : readUser(echo.user_id),
       sourceOverride
         ? Promise.resolve(sourceOverride)
         : readSource(
@@ -1511,17 +1541,22 @@ export async function getEchoV2BySource(
         exhausted = true
       }
 
-      const hydratedBatch = (
-        await Promise.all(
-          rows.map((echo) =>
-            hydrateEcho(
-              echo,
-              viewerId,
-              source
-            )
-          )
-        )
-      ).filter(Boolean)
+      
+const userMap = await readEchoUserBatch(rows)
+
+const hydratedBatch = (
+  await Promise.all(
+    rows.map((echo) =>
+      hydrateEcho(
+        echo,
+        viewerId,
+        source,
+        userMap
+      )
+    )
+  )
+).filter(Boolean)
+
 
       visibleEchoes.push(
         ...hydratedBatch
@@ -1631,16 +1666,22 @@ async function readEchoV2VisiblePage({
       exhausted = true
     }
 
-    const hydrated = (
-      await Promise.all(
-        rows.map((echo) =>
-          hydrateEcho(
-            echo,
-            viewerId
-          )
-        )
+    
+const userMap = await readEchoUserBatch(rows)
+
+const hydrated = (
+  await Promise.all(
+    rows.map((echo) =>
+      hydrateEcho(
+        echo,
+        viewerId,
+        null,
+        userMap
       )
-    ).filter(Boolean)
+    )
+  )
+).filter(Boolean)
+
 
     visibleEchoes.push(...hydrated)
   }
