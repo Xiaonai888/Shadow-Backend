@@ -38,6 +38,7 @@ export function buildInfrastructureTargets(env = process.env) {
     target('supabase_db', 'database', null),
     target('r2_object', 'r2', null, { key, optional: true }),
     target('cdn_image', 'image', key ? `${CDN}/${key.split('/').map(encodeURIComponent).join('/')}` : null, { optional: true }),
+    target('cdn_delivery', 'cdn_samples', `${BACKEND}/api/public/stories?limit=5`, { origin: READER }),
     ...['www.shadowerabook.site', 'admin.shadowerabook.site', 'cdn.shadowerabook.site'].map((hostname, i) => ({ id: ['reader_dns', 'admin_dns', 'cdn_dns'][i], kind: 'dns', hostname })),
   ]
 }
