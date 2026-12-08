@@ -94,7 +94,9 @@ async function loadIncidentsForRange(from, to) {
     const { data, error } = await supabase
       .from('system_usage_incidents')
       .select(
-        'id,fingerprint,status,severity,feature,source_route,dependency,first_seen_at,last_seen_at,resolved_at,recurrence_count,evidence,created_at,updated_at'
+        
+'id,fingerprint,status,severity,feature,source_route,dependency,first_seen_at,last_seen_at,resolved_at,recurrence_count,evidence,created_at,updated_at,fix_applied_at,fix_summary,fix_commit,fix_version,verified_at'
+
       )
       .lt('first_seen_at', to)
       .gte('last_seen_at', from)
@@ -243,6 +245,28 @@ if (status === 404 && /STORY_ROUTE_MISSING|STORY_HANDLER_MISSING|STORY_ROUTE_CHA
     }
   }
 
+  
+  const provider = String(item.provider || '').toUpperCase()
+
+  if (provider === 'CLOUDFLARE_R2') {
+    return {
+      priority: serverError || upstream === 403 ? 'high' : 'medium',
+      signal: 'Cloudflare R2 dependency failure observed; root cause not verified.',
+      next_check: 'Inspect R2 operation, object availability, bucket permissions, credentials and request logs.',
+      category: 'cloudflare_r2_failure',
+    }
+  }
+
+  if (provider === 'CLOUDFLARE_API') {
+    return {
+      priority: serverError || upstream === 403 ? 'high' : 'medium',
+      signal: 'Cloudflare API dependency failure observed.',
+      next_check: 'Inspect Cloudflare error code, token permissions, API limits and provider status.',
+      category: 'cloudflare_api_failure',
+    }
+  }
+
+
   if (serverError && (status === 503 || upstream === 503 || upstream === 502 || upstream === 504)) {
     return {
       priority: 'high',
@@ -320,12 +344,13 @@ function buildActionableErrorDiagnostics(entries = [], limit = 60) {
       const responseCode = safeDiagnosticText(item.response_code || '-', 64)
         .replace(/[^a-z0-9_:-]/gi, '_')
       const signal = diagnosticSignal({
-        route,
-        http_status: httpStatus,
-        provider_http_status: providerStatus,
-        error_code: errorCode,
-        response_code: responseCode,
-      })
+  route,
+  http_status: httpStatus,
+  provider_http_status: providerStatus,
+  error_code: errorCode,
+  response_code: responseCode,
+  provider: item.provider,
+})
       return {
         route,
         http_status: httpStatus || '-',
@@ -818,6 +843,11 @@ function problemsMarkdown(range, incidents, stats = {}) {
       'First Seen',
       'Last Seen',
       'Recurrence',
+      'Fix Commit',
+      'Fix Version',
+      'Fix Applied',
+      'Verified At',
+      'Resolved At',
     ],
     incidents.map((item) => [
       item.id,
@@ -829,6 +859,11 @@ function problemsMarkdown(range, incidents, stats = {}) {
       item.first_seen_at,
       item.last_seen_at,
       item.recurrence_count,
+      item.fix_commit || '-',
+      item.fix_version || '-',
+      item.fix_applied_at || '-',
+      item.verified_at || '-',
+      item.resolved_at || '-',
     ])
   )
 
