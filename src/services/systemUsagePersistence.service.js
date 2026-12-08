@@ -24,6 +24,9 @@ import {
 } from './systemUsageRollup.service.js'
 import { flushResourceCostUploadAudit } from './resourceCostUploadAudit.service.js'
 import { summarizeStoredErrorEvidence } from './systemUsageHistoricalErrorEvidence.service.js'
+import { getRuntimeMemoryEvidenceSnapshot } from './runtimeMemoryEvidence.service.js'
+import { getRuntimeMemoryGrowthSnapshot } from './runtimeMemoryGrowth.service.js'
+
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -548,6 +551,62 @@ function unpackUsageSnapshotPayload(payload) {
   }
 }
 
+
+function buildStoredMemoryEvidence(from, to) {
+  try {
+    const evidence = getRuntimeMemoryEvidenceSnapshot({ limit: 8 })
+    const growth = getRuntimeMemoryGrowthSnapshot({ limit: 1 })
+
+    const contexts = evidence.history
+      .filter(row =>
+        Number.isFinite(row.time_ms) &&
+        row.time_ms >= from &&
+        row.time_ms < to
+      )
+      .map(row => ({
+        captured_at: row.captured_at,
+        pid: row.pid,
+        sequence: row.sequence,
+        reason: row.reason,
+        pressure: row.pressure,
+        process: row.process,
+        container: row.container,
+        inspectables_registered: row.inspectables_registered,
+        inspectables: row.inspectables.slice(0, 12),
+        running_job_count: row.tracked_jobs?.running_count ?? null,
+        active_request_count: row.requests?.active_count ?? null,
+      }))
+
+    const incident = growth.latest_incident
+    const time = incident?.sample?.time_ms
+
+    const latestGrowth =
+      Number.isFinite(time) && time >= from && time < to
+        ? incident
+        : null
+
+    return {
+      version: 1,
+      status: contexts.length || latestGrowth
+        ? 'observed'
+        : 'no_retained_evidence',
+      source: 'bounded_runtime_memory_evidence',
+      evidence_semantics: 'correlation_not_cause_proof',
+      coverage: 'retained_contexts_only',
+      contexts,
+      latest_growth_incident: latestGrowth,
+    }
+  } catch {
+    return {
+      version: 1,
+      status: 'unavailable',
+      contexts: [],
+      latest_growth_incident: null,
+    }
+  }
+}
+
+
 function buildSnapshot(now = Date.now()) {
   const windowEnd = alignedWindowEnd(now)
   const windowStart = windowEnd - SNAPSHOT_MS
@@ -622,7 +681,11 @@ function buildSnapshot(now = Date.now()) {
         to: windowEnd,
         limit: 10,
       }),
-      monitor: source.monitor,
+      runtime_memory_evidence: buildStoredMemoryEvidence(
+  windowStart,
+  windowEnd
+),
+monitor: source.monitor,
       top_rows: aggregateRows(minutes),
       summary_rows: summarizeUsageMinutes(minutes).rows,
       resource_cost_attribution: buildResourceCostWindowAttribution(minutes),
