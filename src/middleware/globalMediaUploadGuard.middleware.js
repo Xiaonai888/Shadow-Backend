@@ -3,6 +3,7 @@ import {
   assertNoInlineMediaReferences,
   assertNoNonR2MediaReferences,
 } from '../services/mediaStoragePolicy.service.js'
+import { parseObjectRef } from '../../cloudflare/character-media/policy.mjs'
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
@@ -122,6 +123,46 @@ function isLegacyCompatibleMutation(req, path) {
 
 function mediaPolicyBody(req, path) {
   const method = String(req.method || '').toUpperCase()
+
+  // Character images use verified private R2 references.
+  // Ownership remains enforced by the Character service.
+
+  const isCharacterWrite =
+    (
+      method === 'POST' &&
+      /^\/api\/author-characters\/me\/?$/i.test(path)
+    ) ||
+    (
+      method === 'PUT' &&
+      /^\/api\/author-characters\/me\/[0-9a-f-]{36}\/?$/i.test(path)
+    )
+
+  if (
+    isCharacterWrite &&
+    req.body &&
+    typeof req.body === 'object' &&
+    !Array.isArray(req.body)
+  ) {
+    const checkedBody = { ...req.body }
+
+    if (
+      parseObjectRef(checkedBody.profile_url)?.kind === 'profile'
+    ) {
+      delete checkedBody.profile_url
+    }
+
+    if (
+      Array.isArray(checkedBody.gallery_urls) &&
+      checkedBody.gallery_urls.length <= 4 &&
+      checkedBody.gallery_urls.every(
+        ref => parseObjectRef(ref)?.kind === 'gallery'
+      )
+    ) {
+      delete checkedBody.gallery_urls
+    }
+
+    return checkedBody
+  }
 
   // Author photo interactions use a SHA-256 identity,
   // not a Cloudflare R2 storage key.
