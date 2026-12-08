@@ -3485,31 +3485,36 @@ export async function getMyReaderPosts(
 
     if (error) throw error
 
-    const [
-      readerPosts,
-      echoPosts,
-      linkedEchoPostIds,
-    ] = await Promise.all([
-      attachVisibleUsers(
-        data,
-        userId
-      ),
-      readSocialEchoPosts({
-        viewerId: userId,
-        ownerId: userId,
-        limit: FEED_SCAN_LIMIT,
-      }),
-      readLinkedEchoPostIds(
-        data.map((post) => post.id)
-      ),
-    ])
-    const standardPosts =
-      readerPosts.filter(
-        (post) =>
-          !linkedEchoPostIds.has(
-            String(post.id)
-          )
-      )
+   
+const rawPosts = Array.isArray(data) ? data : []
+
+const [standardPosts, echoPosts] = await Promise.all([
+  (async () => {
+    if (!rawPosts.length) return []
+
+    const linkedEchoPostIds = await readLinkedEchoPostIds(
+      rawPosts.map((post) => post.id)
+    )
+
+    const standardRows = rawPosts.filter(
+      (post) => !linkedEchoPostIds.has(String(post.id))
+    )
+
+    if (!standardRows.length) return []
+
+    return attachVisibleUsers(
+      standardRows,
+      userId
+    )
+  })(),
+
+  readSocialEchoPosts({
+    viewerId: userId,
+    ownerId: userId,
+    limit: FEED_SCAN_LIMIT,
+  }),
+])
+
 
     const timelinePosts = mergeTimelinePosts(
   [standardPosts, echoPosts],
