@@ -1,5 +1,6 @@
 import { createInfrastructureDiagnostics } from './diagnostics.service.js'
 import { createInfrastructurePersistence } from './persistence.service.js'
+import { notifyInfrastructureImportantAlert } from './importantAlerts.service.js'
 
 // One owner process. No timer until explicitly started; no network on import.
 export function createInfrastructureRuntime({ env=process.env, createService, now=Date.now,
@@ -22,7 +23,15 @@ export function createInfrastructureRuntime({ env=process.env, createService, no
     if(!enabled()) return {ok:false,code:'INFRA_MONITOR_DISABLED',...snapshot()}
     if(pending) return structuredClone(await pending)
     pending=(async()=>{
-      try {const s=await getService();const report=await s.run({force:force===true});lastError=null;return {ok:true,report}}
+      try {
+  const s = await getService()
+  const report = await s.run({ force: force === true })
+
+  await notifyInfrastructureImportantAlert(report)
+
+  lastError = null
+  return { ok: true, report }
+}
       catch {lastError='INFRA_DIAGNOSTICS_RUN_FAILED';return {ok:false,code:lastError,report:service?.getLatest()??null}}
     })()
     let result
