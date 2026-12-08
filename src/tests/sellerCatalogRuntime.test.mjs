@@ -13,11 +13,49 @@ const opts=d=>({Router:fakeRouter,db:d,requireUser:auth,readerLimit:limit,reader
 const res=()=>({status(n){this.code=n;return this},json(v){this.body=v;return this}})
 const req={method:'POST',headers:{origin,'content-type':'application/json'},user:{type:'reader',user_id:uid},query:{},body:{slug:'moonbooks',name:'Moon',bio:'Hi'}}
 const action=(r,m,p)=>r.routes.find(x=>x[0]===m&&x[1]===p)
-test('base disabled: catalogReady alone cannot expose routes',()=>{const r=createSellerReadRouters({...opts(db()),ready:false});assert.equal(r.readerRouter.routes.length,2)})
-test('catalog disabled keeps exactly three existing reads',()=>{const r=createSellerReadRouters({...opts(db()),catalogReady:false});assert.equal(r.readerRouter.routes.filter(x=>x[0]!=='use').length,3)})
+
+test('base disabled exposes only safe runtime status', async () => {
+  const d = db()
+  const r = createSellerReadRouters({...opts(d),ready:false})
+
+  assert.equal(r.readerRouter.routes.length,3)
+
+  const routes = r.readerRouter.routes.filter(x => x[0] !== 'use')
+  assert.deepEqual(routes.map(x => x.slice(0,2)),[
+    ['get','/runtime'],
+  ])
+
+  const response = res()
+  await action(r.readerRouter,'get','/runtime').at(-1)({
+    query:{},
+  },response)
+
+  assert.equal(response.code,200)
+  assert.equal(response.body.ok,true)
+  assert.equal(response.body.data.ready,false)
+  assert.equal(d.calls.length,0)
+})
+
+
+test('catalog disabled keeps runtime and three existing reads', () => {
+  const r = createSellerReadRouters({
+    ...opts(db()),
+    catalogReady:false,
+  })
+
+  const routes = r.readerRouter.routes.filter(x => x[0] !== 'use')
+
+  assert.deepEqual(routes.map(x => x.slice(0,2)),[
+    ['get','/runtime'],
+    ['get','/me'],
+    ['get','/me/finance'],
+    ['get','/me/finance/history'],
+  ])
+})
+
 test('catalog requires existing write limiter and safe origins',()=>{assert.throws(()=>createSellerReadRouters({...opts(db()),readerWriteLimit:undefined}));for(const origins of [[],['*'],['http://example.com'],['https://example.com/']])assert.throws(()=>createSellerWriteGuard(origins))})
 test('write middleware exact origin and JSON; delete has no body requirement',()=>{const guard=createSellerWriteGuard([origin]);for(const o of [undefined,'null','https://shadowerabook.site.evil.test']){let r=res();guard({...req,headers:{origin:o,'content-type':'application/json'}},r,()=>assert.fail());assert.equal(r.code,403)}let r=res();guard({...req,headers:{origin,'content-type':'text/plain'}},r,()=>assert.fail());assert.equal(r.code,415);let calls=0;guard(req,res(),()=>calls++);guard({...req,method:'DELETE',headers:{origin}},res(),()=>calls++);assert.equal(calls,2)})
-test('seven bounded catalog endpoints, no add book, search, public or payment; guard precedes auth',()=>{const r=createSellerReadRouters(opts(db()));const all=r.readerRouter.routes.filter(x=>x[0]!=='use');assert.equal(all.length,10);assert.equal(r.adminRouter.routes.length,2);assert.equal(action(r.readerRouter,'put','/me/store/:storeId/books'),undefined);for(const x of all.filter(x=>['post','put','delete'].includes(x[0]))){assert.equal(x[3],auth);assert.equal(x[4],writeLimit);let response=res();x[2]({...req,headers:{}},response,()=>assert.fail());assert.equal(response.code,403)}})
+test('seven bounded catalog endpoints, no add book, search, public or payment; guard precedes auth',()=>{const r=createSellerReadRouters(opts(db()));const all=r.readerRouter.routes.filter(x=>x[0]!=='use');assert.equal(all.length,11);assert.equal(r.adminRouter.routes.length,2);assert.equal(action(r.readerRouter,'put','/me/store/:storeId/books'),undefined);for(const x of all.filter(x=>['post','put','delete'].includes(x[0]))){assert.equal(x[3],auth);assert.equal(x[4],writeLimit);let response=res();x[2]({...req,headers:{}},response,()=>assert.fail());assert.equal(response.code,403)}})
 test('create fixed payload and public response only',async()=>{const d=db({...store,owner_user_id:uid,secret:'not public'});const r=await createSellerCatalogRpc(d).createStore(uid,{slug:'MoonBooks',name:' Moon ',bio:'Hi'});assert.deepEqual(r,store);assert.deepEqual(d.calls,[['shadow_seller_catalog_server_v1',{p_action:'create',p_user:uid,p_store:null,p_payload:{slug:'moonbooks',name:'Moon',bio:'Hi',avatarUrl:null}}]])})
 test('no arbitrary new avatar on create',()=>{const d=db();assert.throws(()=>createSellerCatalogRpc(d).createStore(uid,{slug:'moonbooks',name:'Moon',avatarUrl:'https://example.com/image'}),/SELLER_AVATAR_NOT_READY/);assert.equal(d.calls.length,0)})
 test('update owner store and exact fields',async()=>{const d=db();await createSellerCatalogRpc(d).updateStore(uid,sid,{name:'Moon',bio:'Hi',avatarUrl:null});assert.deepEqual(d.calls[0][1],{p_action:'update',p_user:uid,p_store:sid,p_payload:{name:'Moon',bio:'Hi',avatarUrl:null}})})
