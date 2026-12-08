@@ -78,7 +78,17 @@ import { sensitivePathGuard } from './src/middleware/sensitivePathGuard.middlewa
 import { workKillSwitch } from './src/middleware/workKillSwitch.middleware.js'
 import { startWorkKillSwitchService } from './src/services/workKillSwitch.service.js'
 import { startSecurityResponseAssistant } from './src/services/securityResponseAssistant.service.js'
-import { startSecuritySupervisor } from './src/services/securitySupervisor.service.js'
+import {
+  startSecuritySupervisor,
+  getSecuritySupervisorSnapshot,
+} from './src/services/securitySupervisor.service.js'
+
+import { subscribeSecurityEvents } from './src/services/securityControlPlane.service.js'
+import { evaluateHeavyJobAdmission } from './src/services/memoryGuard.service.js'
+import { createSecurityReportsRuntime } from './src/services/securityReports/securityReportsRuntime.js'
+import { createSecurityReportExternalIngest } from './src/services/securityReports/securityReportExternalIngest.js'
+import { createAdminSecurityReportsRouter } from './src/routes/adminSecurityReports.routes.js'
+import { createSecurityReportExternalRouter } from './src/routes/securityReportExternal.routes.js'
 import adminTaskCenterRoutes from './src/routes/adminTaskCenter.routes.js'
 import adminLoginGuardRoutes from './src/routes/adminLoginGuard.routes.js'
 import adminDeviceAccessRoutes from './src/routes/adminDeviceAccess.routes.js'
@@ -550,6 +560,50 @@ app.use(workDetector)
 app.use(ipsEnforcement)
 app.use('/api', directUploadIngressGuard)
 app.locals.directUploadIngressGuardMounted = true
+
+// Security Reports — disabled by default.
+let securityReportsRuntime = null
+let securityReportsAdminRouter = null
+
+if (process.env.SHADOW_SECURITY_REPORTS_ENABLED === 'true') {
+  try {
+    const runtime = createSecurityReportsRuntime({
+      db: lifecycleSupabase,
+      subscribeSecurityEvents,
+      getSecuritySupervisorSnapshot,
+      evaluateHeavyJobAdmission,
+      env: process.env,
+    })
+
+    securityReportsAdminRouter =
+      createAdminSecurityReportsRouter(runtime)
+
+    securityReportsRuntime = runtime
+  } catch {
+    console.error('SECURITY_REPORTS_INIT_FAILED')
+  }
+}
+
+// Mount before the global JSON parser so HMAC
+// verification receives the original request bytes.
+if (
+  securityReportsRuntime &&
+  process.env.SHADOW_SECURITY_EXTERNAL_INGEST_ENABLED === 'true'
+) {
+  try {
+    const externalIngest = createSecurityReportExternalIngest({
+      db: lifecycleSupabase,
+      env: process.env,
+    })
+
+    app.use(
+      '/api/internal/security-reports',
+      createSecurityReportExternalRouter(externalIngest)
+    )
+  } catch {
+    console.error('SECURITY_REPORT_EXTERNAL_INIT_FAILED')
+  }
+}
 
 const receiptRouteNotFound = (req, res) =>
   res.status(404).json({
@@ -1307,6 +1361,13 @@ app.use('/api/games', readerReadSpamGuard, gameSettingsRoutes)
 app.use('/api/admin/games', adminGameSettingsRoutes)
 app.use('/api/admin/apps', adminAppSettingsRoutes)
 app.use('/api/admin/work', adminWorkRoutes)
+
+if (securityReportsAdminRouter) {
+  app.use(
+    '/api/admin/security-reports',
+    securityReportsAdminRouter
+  )
+}
 app.use('/api/diagnostics/images', imageLoadDiagnosticsRoutes)
 app.use('/api/diagnostics/reader-health', readerHealthPublicRoutes)
 app.use('/api/diagnostics/request-origin', requestOriginDiagnosticsRoutes)
@@ -1372,6 +1433,20 @@ const PORT = process.env.PORT || 5000
 startSecurityResponseAssistant()
 await startWorkKillSwitchService()
 startSecuritySupervisor()
+
+if (securityReportsRuntime) {
+  try {
+    const started = securityReportsRuntime.start()
+
+    if (started) {
+      console.log('SECURITY_REPORTS_RUNTIME_STARTED')
+    } else {
+      console.warn('SECURITY_REPORTS_RUNTIME_NOT_STARTED')
+    }
+  } catch {
+    console.error('SECURITY_REPORTS_RUNTIME_START_FAILED')
+  }
+}
 
 app.listen(PORT, () => {
   if (process.env.BOOST_ANALYTICS_RETENTION_ENABLED === 'true') startBoostAnalyticsRetention()
