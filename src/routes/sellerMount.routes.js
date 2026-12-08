@@ -25,8 +25,57 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
  // Admin read and moderation are independently gated; both require master/read readiness.
  if(ready===true&&adminReady===true)registerSellerAdminReadRoutes(adminRouter,{ready:true,db,requireAdmin,adminLimit})
  registerSellerAdminModeration(adminRouter,{ready,adminReady,adminStatusReady,db,requireAdmin,adminWriteLimit,adminOrigins})
- adminRouter.use(sellerDisabled)
- if(ready!==true){readerRouter.use(sellerDisabled);return {readerRouter,adminRouter}}
+ 
+adminRouter.use(sellerDisabled)
+
+const runtimeIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {ok:false,code:'SELLER_RATE_LIMITED'},
+})
+
+const runtimeEnabled =
+  ready === true &&
+  catalogReady === true &&
+  storyReady === true &&
+  publicReady === true &&
+  trackingReady === true &&
+  qualifiedReadReady === true &&
+  Boolean(codec)
+
+const runtimeOff = Object.freeze({
+  ready: false,
+  trackingReady: false,
+  avatarReady: false,
+  walletReady: false,
+})
+
+const readCapabilities = runtimeEnabled
+  ? createSellerBrowserCapabilities({db})
+  : async () => runtimeOff
+
+readerRouter.get(
+  '/runtime',
+  runtimeIpLimit,
+  (req,res,next) => {
+    if(req.method !== 'GET'){
+      return sellerDisabled(req,res)
+    }
+    return next()
+  },
+  sellerHandler(req => {
+    sellerQuery(req)
+    return readCapabilities()
+  })
+)
+
+if(ready!==true){
+  readerRouter.use(sellerDisabled)
+  return {readerRouter,adminRouter}
+}
+
  if(typeof requireUser!=='function'||typeof readerLimit!=='function')throw new TypeError('Existing reader auth and spam guard required')
  const read=createSellerReadRpc(db)
  const actor=req=>{if(req.user?.type!=='reader')throw new SellerError('SELLER_UNAUTHORIZED',401);return sellerUuid(req.user.user_id)}
@@ -55,17 +104,7 @@ export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready
  registerSellerRuntimeExtensions(readerRouter,{db,requireUser,readerLimit,readerWriteLimit,writeGuard,storyReady:storyEnabled,publicReady,trackingReady,codec})
  // Only publish UI hints when actual runtime routes and verified guest codec
  // are mounted. Apply a dedicated IP budget before the public capability read.
- if(storyEnabled && publicReady===true && trackingReady===true && qualifiedReadReady===true && codec){
-  const runtimeIpLimit=rateLimit({
-   windowMs:60000,
-   limit:60,
-   standardHeaders:'draft-8',
-   legacyHeaders:false,
-   message:{ok:false,code:'SELLER_RATE_LIMITED'},
-  })
-  const readCapabilities=createSellerBrowserCapabilities({db})
-  readerRouter.get('/runtime',runtimeIpLimit,onlyGet,sellerHandler(req=>{sellerQuery(req);return readCapabilities()}))
- }
+ 
  readerRouter.use(sellerDisabled)
  return {readerRouter,adminRouter}
 }
