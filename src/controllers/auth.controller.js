@@ -13,6 +13,10 @@ import {
 } from '../services/adminGuard.service.js'
 import { registerAdminDeviceSession } from '../services/adminDeviceAccess.service.js'
 import {
+  notifyAdminLoginImportantAlert,
+  notifyAdminSecurityImportantAlert,
+} from '../services/infrastructureDiagnostics/importantAlerts.service.js'
+import {
   createAdminLoginTwoFactorChallenge,
   sendAdminLoginEmailOtp,
   shouldRequireAdminTwoFactor,
@@ -665,6 +669,12 @@ async function issueAdminLogin({ req, res, email, admin, twoFactorMethod = '', p
   })
 
   if (!deviceAccess.allowed) {
+      if (deviceAccess.code === 'ADMIN_DEVICE_LIMIT_REACHED') {
+    void notifyAdminSecurityImportantAlert({
+      adminId: admin.id,
+      alertType: 'device_limit_reached',
+    })
+  }
     return res.status(403).json({
       ok: false,
       code: deviceAccess.code || 'ADMIN_DEVICE_ACCESS_DENIED',
@@ -684,6 +694,17 @@ async function issueAdminLogin({ req, res, email, admin, twoFactorMethod = '', p
 })
 
   const token = createToken(admin, deviceAccess)
+  res.once('finish', () => {
+  if (res.statusCode !== 200) return
+
+  void notifyAdminLoginImportantAlert({
+    adminId: admin.id,
+    sessionId: deviceAccess.session_id,
+    deviceId: deviceAccess.device_id,
+    role: admin.role,
+    deviceLabel: deviceAccess.device_label,
+  })
+})
 
   function createRenewedAdminToken(admin) {
   const jwtId =
