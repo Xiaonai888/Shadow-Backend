@@ -1,0 +1,9 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+// Static route-registration regression checks, not an Express HTTP test.
+const read=name=>readFileSync(new URL(`../src/routes/${name}`,import.meta.url),'utf8')
+const admin=read('adminSecurityReports.routes.js'),external=read('securityReportExternal.routes.js')
+test('all eight admin routes have pre-auth and verified-account post-auth limits',()=>{const routes=[...admin.matchAll(/router\.(get|post)\('([^']+)',\s*(preRead|preWrite|preDownload),\s*view,\s*ownerOrAdmin,\s*(read|write|download),\s*(reports|exports)\.([A-Za-z]+)\)/g)];assert.equal(routes.length,8);assert.equal([...admin.matchAll(/router\.(get|post)\(/g)].length,8);assert.match(admin,/requireAdminPermission\('system_control\.view'\)/);for(const [,method,,pre,post] of routes){if(method==='post'){assert.equal(pre,'preWrite');assert.equal(post,'write')}else assert.ok((pre==='preRead'&&post==='read')||(pre==='preDownload'&&post==='download'))}})
+test('fixed export and summary routes precede dynamic report ID',()=>{const end=admin.indexOf("router.get('/:reportId'");assert.ok(end>0);for(const path of ['/summary','/export-jobs','/export-jobs/:jobId','/export-jobs/:jobId/download']){const start=admin.indexOf(`router.get('${path}'`);assert.ok(start>=0&&start<end)}assert.match(admin,/private, no-store/);assert.match(admin,/nosniff/)})
+test('external scanner limits request before raw body parsing; duplicate headers denied',()=>{assert.match(external,/router\.post\('\/external-scan',\s*limiter,\s*check,\s*express\.raw\(\{ type: 'application\/json', limit: EXTERNAL_SCAN_MAX_BYTES, inflate: false \}\),\s*createSecurityReportExternalController\(ingest\)\)/);assert.match(external,/if \(count !== 1\)/);assert.match(external,/ingest\.enabled !== true/);assert.match(external,/entity\.too\.large' \? 413/);assert.match(external,/no-store/)})
