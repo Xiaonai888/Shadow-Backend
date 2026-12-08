@@ -31,4 +31,56 @@ test('single mount registers extension before final deny and admin independently
  assert.ok(paths.includes('PUT /me/store/:storeId/books'));assert.ok(paths.includes('GET /stores/:slug'));assert.ok(paths.includes('POST /tracking/claim'));assert.ok(!paths.includes('POST /tracking/read'))
  assert.equal(adminRouter.routes.filter(x=>x[0]==='GET').length,4)
 })
-test('master readiness false blocks even explicitly requested extension flags',()=>{const {readerRouter,adminRouter}=createSellerReadRouters({Router:fullRouter,storyReady:true,publicReady:true,trackingReady:true,adminReady:true});assert.equal(readerRouter.routes.length,2);assert.equal(adminRouter.routes.length,2)})
+
+test('master readiness false exposes only safe runtime status and blocks all extensions', async () => {
+  const d = db()
+
+  const {readerRouter,adminRouter} = createSellerReadRouters({
+    Router:fullRouter,
+    db:d,
+    ready:false,
+    catalogReady:true,
+    storyReady:true,
+    publicReady:true,
+    trackingReady:true,
+    qualifiedReadReady:true,
+    adminReady:true,
+  })
+
+  assert.equal(readerRouter.routes.length,3)
+  assert.equal(adminRouter.routes.length,2)
+
+  const paths = readerRouter.routes
+    .filter(x => x[0] !== 'USE')
+    .map(x => x.slice(0,2))
+
+  assert.deepEqual(paths,[
+    ['GET','/runtime'],
+  ])
+
+  const response = res()
+
+  await handler(readerRouter,'GET','/runtime')({
+    query:{},
+  },response)
+
+  assert.equal(response.code,200)
+  assert.deepEqual(response.body,{
+    ok:true,
+    data:{
+      ready:false,
+      trackingReady:false,
+      avatarReady:false,
+      walletReady:false,
+    },
+  })
+
+  assert.equal(d.calls.length,0)
+
+  const denied = res()
+  readerRouter.routes.at(-1).at(-1)({},denied)
+
+  assert.equal(denied.code,503)
+  assert.equal(denied.body.code,'SELLER_NOT_READY')
+})
+
