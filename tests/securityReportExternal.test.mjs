@@ -1,0 +1,21 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHmac} from 'node:crypto'
+import {externalScanPolicy} from '../src/services/securityReports/securityReportExternalPolicy.js'
+import {parseExternalScan} from '../src/services/securityReports/securityReportExternalContract.js'
+import {buildExternalScanReport} from '../src/services/securityReports/securityReportExternalBuilder.js'
+import {createSecurityReportExternalIngest} from '../src/services/securityReports/securityReportExternalIngest.js'
+import {encodeStoredReport} from '../src/services/securityReports/reportStorageContract.js'
+const now=Date.parse('2026-12-08T00:00:00Z'),at=new Date(now).toISOString(),repo='Xiaonai888/AdminDashboard'
+// Public synthetic test keys; never use these in a deployed environment.
+const adminKey='0123456789abcdef'.repeat(4),backendKey='fedcba9876543210'.repeat(4)
+const env={SHADOW_SECURITY_EXTERNAL_INGEST_ENABLED:'true',SHADOW_SECURITY_SCAN_ADMIN_KEY:adminKey,SHADOW_SECURITY_SCAN_BACKEND_KEY:backendKey}
+const payload=()=>({version:1,repository:repo,tool:'npm_audit',type:'daily_scan',runId:'1234567',runAttempt:1,commitSha:'a'.repeat(40),startedAt:at,finishedAt:at,outcome:'complete',counts:{low:0,moderate:0,high:0,critical:0}})
+function request(p=payload(),{key=adminKey,ts=now,repository=repo}={}){const rawBody=Buffer.from(JSON.stringify(p)),timestamp=String(ts);return {repo:repository,timestamp,rawBody,signature:createHmac('sha256',Buffer.from(key,'hex')).update(`shadow-security-scan-v1\n${repository}\n${timestamp}\n`).update(rawBody).digest('hex')}}
+function service(repository,config=env){return createSecurityReportExternalIngest({env:config,repository,clock:()=>now})}
+test('external ingest is disabled unless explicitly configured',async()=>{assert.equal(externalScanPolicy({}).enabled,false);assert.throws(()=>externalScanPolicy({...env,SHADOW_SECURITY_SCAN_BACKEND_KEY:adminKey}),{code:'EXTERNAL_SCAN_CONFIG_INVALID'});await assert.rejects(service(null,{}).ingest(request()),{code:'EXTERNAL_SCAN_DISABLED'})})
+test('incorrect signature, repository key, stale timestamp and mutated body are rejected before storage',async()=>{let writes=0;const s=service({store:async()=>{writes++}});const modified=request();modified.rawBody=Buffer.concat([modified.rawBody,Buffer.from(' ')]);for(const r of [request(payload(),{key:backendKey}),request(payload(),{ts:now-300001}),modified])await assert.rejects(s.ingest(r),{code:'EXTERNAL_SCAN_AUTH_FAILED'});assert.equal(writes,0)})
+test('strict contract rejects arbitrary logs, invalid dates and skipped counts',()=>{for(const p of [{...payload(),logs:'private'},{...payload(),finishedAt:'2026-02-30T00:00:00.000Z'},{...payload(),outcome:'skipped',counts:{low:1,moderate:0,high:0,critical:0}}])assert.throws(()=>parseExternalScan(Buffer.from(JSON.stringify(p)),{repo,now}),{code:'EXTERNAL_SCAN_PAYLOAD_INVALID'})})
+test('critical findings and failed runs retain evidence and pass storage contract',()=>{const p=payload();p.counts.critical=2;let r=buildExternalScanReport(p);assert.equal(r.status,'critical');assert.equal(r.findings[0].occurrences,2);assert.equal(encodeStoredReport(r).p_report.retention_held,true);p.outcome='failed';r=buildExternalScanReport(p);assert.equal(r.status,'failed');assert.equal(encodeStoredReport(r).p_findings.length,1)})
+test('signed delivery retries have stable IDs and reruns have distinct IDs',async()=>{const seen=new Set();const s=service({store:async r=>{encodeStoredReport(r);const inserted=!seen.has(r.id);seen.add(r.id);return {id:r.id,inserted}}});const a=await s.ingest(request()),b=await s.ingest(request()),c=await s.ingest(request({...payload(),runAttempt:2}));assert.equal(a.status,'passed');assert.equal(a.id,b.id);assert.equal(b.inserted,false);assert.notEqual(a.id,c.id)})
+test('concurrent storage is bounded and storage failure does not leak details',async()=>{let release;const gate=new Promise(r=>{release=r});const s=service({store:async()=>{await gate;throw Error('private')}});const first=s.ingest(request());try{await assert.rejects(s.ingest(request()),{code:'EXTERNAL_SCAN_BUSY'})}finally{release();await assert.rejects(first,e=>e.code==='EXTERNAL_SCAN_STORAGE_FAILED'&&!e.message.includes('private'))}})
