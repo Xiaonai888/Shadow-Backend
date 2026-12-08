@@ -11,7 +11,7 @@ function storage(){
   const name=String(process.env.CHARACTER_MEDIA_R2_BUCKET_NAME||'').trim(),account=String(process.env.R2_ACCOUNT_ID||'').trim()
   const accessKeyId=String(process.env.CHARACTER_MEDIA_R2_ACCESS_KEY_ID||'').trim(),secretAccessKey=String(process.env.CHARACTER_MEDIA_R2_SECRET_ACCESS_KEY||'').trim()
   if(!name||name===process.env.R2_BUCKET_NAME||name===process.env.CHARACTER_SEO_R2_BUCKET_NAME||!account||!accessKeyId||!secretAccessKey)throw error('CHARACTER_PRIVATE_BUCKET_REQUIRED')
-  if(!client){bucket=name;client=new S3Client({region:'auto',endpoint:`https://${account}.r2.cloudflarestorage.com`,credentials:{accessKeyId,secretAccessKey},maxAttempts:2,requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED'})}
+  if(!client){bucket=name;client=new S3Client({region:'auto',forcePathStyle:true,endpoint:`https://${account}.r2.cloudflarestorage.com`,credentials:{accessKeyId,secretAccessKey},maxAttempts:2,requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED'})}
   if(bucket!==name)throw error('CHARACTER_PRIVATE_BUCKET_CHANGED')
   return {client,bucket}
 }
