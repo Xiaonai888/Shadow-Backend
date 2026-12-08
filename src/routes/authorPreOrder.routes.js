@@ -2,6 +2,7 @@ import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
 import {
+  getMyAuthorPreOrderAccess,
   listMyAuthorPreOrders,
   getMyAuthorPreOrder,
   createMyAuthorPreOrderDraft,
@@ -38,6 +39,12 @@ const writeLimiter = rateLimit({
 })
 
 router.use(requireUser, requestLimiter)
+
+router.get(
+  '/me/pre-orders/access',
+  getMyAuthorPreOrderAccess
+)
+
 router.get('/me/pre-orders', listMyAuthorPreOrders)
 router.get('/me/pre-orders/:campaignId', getMyAuthorPreOrder)
 router.post('/me/pre-orders', writeLimiter, createMyAuthorPreOrderDraft)
