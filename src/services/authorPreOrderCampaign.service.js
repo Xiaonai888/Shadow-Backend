@@ -26,27 +26,115 @@ function databaseFailure(error, label) {
 
 export async function requireCambodianAuthorPreOrderOwner(userId) {
   const ownerId = preOrderUuid(userId, 'user ID')
+
   let classification
+  let exception
+
   try {
-    classification = await readReaderClassificationCountry(ownerId)
+    const [savedCountry, exceptionResult] = await Promise.all([
+      readReaderClassificationCountry(ownerId),
+
+      supabase
+        .from('shadow_country_user_exceptions')
+        .select('mode,overrides,expires_at')
+        .eq('user_id', ownerId)
+        .maybeSingle(),
+    ])
+
+    if (exceptionResult.error) {
+      throw exceptionResult.error
+    }
+
+    classification = savedCountry
+
+    const row = exceptionResult.data
+
+    exception =
+      row &&
+      (!row.expires_at ||
+        Date.parse(row.expires_at) > Date.now())
+        ? row
+        : null
+
   } catch (error) {
-    console.error('AUTHOR_PRE_ORDER_COUNTRY_ERROR:', String(error.message || error))
-    throw preOrderError('PRE_ORDER_COUNTRY_UNAVAILABLE', 'Could not verify your country', 503)
+    console.error(
+      'AUTHOR_PRE_ORDER_COUNTRY_ERROR:',
+      String(error?.message || error)
+    )
+
+    throw preOrderError(
+      'PRE_ORDER_COUNTRY_UNAVAILABLE',
+      'Could not verify your country',
+      503
+    )
   }
-  if (!classification?.verified || classification.country !== 'KH') {
-    throw preOrderError('PRE_ORDER_COUNTRY_DENIED', 'Verified Cambodian authors only', 403)
+
+  let allowed =
+    classification?.verified === true &&
+    classification.country === 'KH'
+
+  let explicitException = false
+
+  if (
+    exception?.mode === 'cambodia_experience' ||
+    exception?.mode === 'all_eligible'
+  ) {
+    allowed = true
+    explicitException = true
   }
+
+  if (exception?.mode === 'custom') {
+    const override = exception.overrides?.physicalBooks
+
+    if (override === 'allow') {
+      allowed = true
+      explicitException = true
+    }
+
+    if (override === 'block') {
+      allowed = false
+      explicitException = true
+    }
+  }
+
+  if (!classification?.verified && !explicitException) {
+    throw preOrderError(
+      'PRE_ORDER_COUNTRY_UNAVAILABLE',
+      'Saved country is not available yet',
+      503
+    )
+  }
+
+  if (!allowed) {
+    throw preOrderError(
+      'PRE_ORDER_COUNTRY_DENIED',
+      'Pre-order is not available for your account',
+      403
+    )
+  }
+
   const { data, error } = await supabase
     .from('author_pages')
     .select('id')
     .eq('user_id', ownerId)
     .eq('status', 'active')
     .maybeSingle()
-  databaseFailure(error, 'OWNER')
-  if (!data?.id) throw preOrderError('PRE_ORDER_AUTHOR_REQUIRED', 'An active author page is required', 403)
-  return { authorPageId: data.id, userId: ownerId }
-}
 
+  databaseFailure(error, 'OWNER')
+
+  if (!data?.id) {
+    throw preOrderError(
+      'PRE_ORDER_AUTHOR_REQUIRED',
+      'An active author page is required',
+      403
+    )
+  }
+
+  return {
+    authorPageId: data.id,
+    userId: ownerId,
+  }
+}
 function apiBook(row) {
   return {
     id: row.id,
