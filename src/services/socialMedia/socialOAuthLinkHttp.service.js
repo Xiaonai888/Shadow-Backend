@@ -1,8 +1,8 @@
 import {SocialOAuthError} from './socialOAuthState.service.js'
 import {wrapSocialOAuthAdminOperation} from './socialOAuthAdminFlow.service.js'
+import {renderSocialOAuthLinkResult} from './socialOAuthLinkReturn.service.js'
 
 const providers=new Set(['facebook','threads'])
-const results={review:'Authorization received. Return to Shadow Admin and review the accounts before saving.',failed:'Authorization did not complete. Return to Shadow Admin and try again.'}
 const fail=(code,status=400)=>{throw new SocialOAuthError(code,status)}
 export function socialOAuthLinkEnabled(env=process.env){
   return env.SOCIAL_PROMOTION_ADMIN_ENABLED==='true'&&env.SOCIAL_OAUTH_ADMIN_ENABLED==='true'&&env.SOCIAL_OAUTH_LINK_ENABLED==='true'
@@ -26,8 +26,8 @@ export function parseLinkCallback(query){
   if(typeof query.code!=='string'||!query.code||query.code.length>8192||/\s/.test(query.code))fail('SOCIAL_OAUTH_CODE_INVALID')
   return {state:query.state,code:query.code,denied:false}
 }
-export function createSocialOAuthLinkHttp({store,flow,onError=()=>{}}={}){
-  if(![store?.status,store?.approve,store?.cancel,flow?.start,flow?.callback,onError].every(x=>typeof x==='function'))throw new TypeError('SOCIAL_LINK_HTTP_DEPENDENCIES')
+export function createSocialOAuthLinkHttp({store,flow,lifecycle=null,onError=()=>{},env=process.env}={}){
+  if(![store?.status,store?.approve,store?.cancel,flow?.start,flow?.callback,onError].every(x=>typeof x==='function')||lifecycle!==null&&![lifecycle.approve,lifecycle.cancel,lifecycle.reconcile].every(x=>typeof x==='function'))throw new TypeError('SOCIAL_LINK_HTTP_DEPENDENCIES')
   const wrap=fn=>wrapSocialOAuthAdminOperation(fn,{onError})
   const callback=provider=>async(req,res)=>{
     if(req.method!=='GET')return res.status(405).end()
@@ -45,14 +45,11 @@ export function createSocialOAuthLinkHttp({store,flow,onError=()=>{}}={}){
   return {
     start:wrap(req=>flow.start(req,req.body?.provider)),
     status:wrap(req=>store.status(req,req.params.id)),
-    approve:wrap(req=>store.approve(req,req.params.id,req.body?.keys)),
-    cancel:wrap(req=>store.cancel(req,req.params.id)),
+    approve:wrap(req=>(lifecycle??store).approve(req,req.params.id,req.body?.keys)),
+    cancel:wrap(req=>(lifecycle??store).cancel(req,req.params.id)),
+    reconcile:wrap(req=>lifecycle?lifecycle.reconcile(req,req.params.id):({reconciled:false})),
     facebook:callback('facebook'),
     threads:callback('threads'),
-    result(req,res){
-      const ok=req.query?.result==='review'
-      const message=results[ok?'review':'failed']
-      return res.status(200).type('text/html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shadow Social Connection</title><main><h1>Shadow Social Connection</h1><p>${message}</p><p>You may close this tab.</p></main></html>`)
-    }
+    result(req,res){return renderSocialOAuthLinkResult(res,{review:req.query?.result==='review',env})}
   }
 }
