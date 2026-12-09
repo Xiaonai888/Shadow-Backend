@@ -17,7 +17,7 @@ function respondError(res,error){
   const known=String(error?.code||'')
   const db=String(error?.message||'')
   const paused=db==='ADMIN_MEDIA_BACKGROUND_PAUSED'||known==='ADMIN_MEDIA_BACKGROUND_PAUSED'
-  const conflict=['ADMIN_MEDIA_TRANSFER_MISMATCH','ADMIN_MEDIA_PAYOUT_NOT_READY','ADMIN_MEDIA_JOB_CONFLICT','ADMIN_MEDIA_EXISTING_RECEIPT_REVIEW'].includes(db)
+  const conflict=['ADMIN_MEDIA_TRANSFER_MISMATCH','ADMIN_MEDIA_PAYOUT_NOT_READY','ADMIN_MEDIA_JOB_CONFLICT','ADMIN_MEDIA_EXISTING_RECEIPT_REVIEW','ADMIN_MEDIA_NEW_RECEIPT_REQUIRED'].includes(db)
   const status=paused?503:conflict?409:[400,403,404,409,415,503].includes(error?.statusCode)?error.statusCode:503
   const code=paused?'ADMIN_MEDIA_BACKGROUND_PAUSED':conflict?db:/^ADMIN_MEDIA_[A-Z0-9_]{1,64}$/.test(known)?known:'ADMIN_MEDIA_REQUEST_UNCERTAIN'
   if(status>=500)console.warn('ADMIN_MEDIA_API',code)
@@ -35,7 +35,8 @@ export async function enqueueAdminPayoutBackground(req,res){
     if(!req.is('application/json'))throw fail(415,'ADMIN_MEDIA_JSON_REQUIRED')
     if(!runtimeReady())throw fail(503,'ADMIN_MEDIA_BACKGROUND_PAUSED')
     const args=buildEnqueueArgs({id,adminId,body:req.body,verifyUpload:verifyPayoutReceiptUploadForJob})
-    const job=checkedPayoutJob(await rpc('enqueue_story_payout_media_v3',args),id)
+    const retryId=req.body?.retry_id==null?null:payoutJobId(req.body.retry_id)
+    const job=checkedPayoutJob(await rpc('enqueue_story_payout_media_v4',{...args,p_retry_id:retryId}),id)
     // Wake only after durable acceptance; database leases handle multi-instance concurrency.
     if(job.status==='queued'||job.status==='processing')adminMediaJobScheduler.wake()
     return res.status(job.status==='queued'||job.status==='processing'?202:200).json({ok:true,job})
@@ -51,7 +52,15 @@ export async function getAdminPayoutBackgroundStatus(req,res){
 export async function rejectPayoutWithBackgroundJob(req,res,next){
   try{
     const {id}=context(req,res),job=await rpc('get_admin_media_job_status_v1',{p_target_id:id})
-    if(job!=null){checkedPayoutJob(job,id);return res.status(409).json({ok:false,code:'ADMIN_MEDIA_JOB_EXISTS',message:'A background job already exists. Check its status; do not transfer money again.'})}
+    if(job!=null){
+      const checked=checkedPayoutJob(job,id)
+      // Only receipt/init may issue a fresh signed upload for an explicitly failed job.
+      // Finalize/confirm remain blocked; SQL v4 is the retry authority.
+      if(checked.status==='failed'&&req.route?.path==='/payouts/:id/receipt/init'&&req.body?.retry_failed===true){
+        const page=await getAdminPayoutBackgroundPage([id])
+        if(page.backgroundReady&&page.jobs.get(id)?.status==='failed')return next()
+      }
+      return res.status(409).json({ok:false,code:'ADMIN_MEDIA_JOB_EXISTS',message:'A background job already exists. Check its status; do not transfer money again.'})}
     return next()
   }catch(error){return respondError(res,error)}
 }
