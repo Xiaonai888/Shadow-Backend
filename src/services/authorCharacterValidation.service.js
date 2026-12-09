@@ -1,4 +1,4 @@
-const fields = Object.freeze({name:100,nickname:100,gender:60,age:60,role:100,birthday:60,height:60,occupation:120,personality:300,biography:3000,relationships:1000,private_notes:2000})
+const fields = Object.freeze({name:200,nickname:150,gender:100,age:100,role:200,birthday:100,height:100,occupation:200,personality:5000,biography:10000,relationships:3000,private_notes:5000})
 export function characterError(code,message,status=400){return Object.assign(new Error(message),{code,statusCode:status})}
 export function characterUuid(value){if(typeof value!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))throw characterError('CHARACTER_INVALID_ID','Invalid character or request ID.');return value}
 function imageUrl(value){if(typeof value!=='string'||value.length>2048||/\s/.test(value))throw characterError('CHARACTER_INVALID_MEDIA','Invalid image URL.');let url;try{url=new URL(value)}catch{throw characterError('CHARACTER_INVALID_MEDIA','Invalid image URL.')}if(url.protocol!=='https:'||url.username||url.password||url.hash||url.search)throw characterError('CHARACTER_INVALID_MEDIA','Invalid image URL.');return value}
