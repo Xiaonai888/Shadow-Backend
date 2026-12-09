@@ -58,7 +58,8 @@ import authorStoreRoutes from './src/routes/authorStore.routes.js'
 import authorPreOrderRoutes from './src/routes/authorPreOrder.routes.js'
 import authorCharacterRoutes from './src/routes/authorCharacter.routes.js'
 import authorCharacterPrivateUploadRoutes from './src/routes/authorCharacterPrivateUpload.routes.js'
-import publicCharacterDiscoveryRoutes from './src/routes/publicCharacterDiscovery.routes.js'
+import authorCharacterRelationshipsRoutes from './src/routes/authorCharacterRelationships.routes.js'
+import readerCharacterRelationshipsRoutes from './src/routes/readerCharacterRelationships.routes.js'
 import { startCharacterSeoPublisher } from './src/services/authorCharacterSeoPublisher.service.js'
 import { startStorySeoScheduler } from './src/services/seo/seoSchedulerRuntime.service.js'
 import { seoMutationWake } from './src/middleware/seoMutationWake.middleware.js'
@@ -1144,7 +1145,8 @@ app.use('/api/authors/media', mediaUploadRouteSpamGuard, authorMediaRoutes)
 app.use('/api/authors', authorRouteSpamGuard, authorsRoutes)
 app.use('/api/author-characters/media', authorCharacterPrivateUploadRoutes)
 app.use('/api/author-characters', authorCharacterRoutes)
-app.use('/api/character-discovery', publicCharacterDiscoveryRoutes)
+app.use('/api/author-character-relationships', authorCharacterRelationshipsRoutes)
+app.use('/api/reader-character-relationships', readerCharacterRelationshipsRoutes)
 app.use('/api/admin/author-characters', adminCharacterRegistrationRoutes)
 app.use('/api/author-ads', authorAdsRoutes)
 
