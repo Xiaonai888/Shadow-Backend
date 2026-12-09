@@ -6,9 +6,11 @@ import {createTikTokOAuth} from '../services/socialMedia/tiktokOAuth.service.js'
 import {tiktokOAuthConfig} from '../services/socialMedia/tiktokOAuthTransport.service.js'
 import {createTikTokAdminConnectionStore} from '../services/socialMedia/tiktokAdminConnectionStore.service.js'
 import {createTikTokAdminConnectionFlow,wrapTikTokAdminOperation} from '../services/socialMedia/tiktokAdminConnectionFlow.service.js'
+import {createSocialConnectionDiagnostics} from '../services/socialMedia/socialConnectionDiagnostics.service.js'
 const router=express.Router()
 const store=createTikTokAdminConnectionStore({db:supabase,clientKey:()=>tiktokOAuthConfig().clientKey})
-const flow=createTikTokAdminConnectionFlow({store,oauth:createTikTokOAuth()})
+const diagnostics=process.env.SOCIAL_CONNECTION_DIAGNOSTICS_ENABLED==='true'?createSocialConnectionDiagnostics({db:supabase,onError:code=>console.error('SOCIAL_DIAGNOSTICS',code)}):null
+const flow=createTikTokAdminConnectionFlow({store,oauth:createTikTokOAuth(),diagnostics,preflight:()=>tiktokOAuthConfig()})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const ip=rateLimit({windowMs:60000,limit:40,standardHeaders:'draft-8',legacyHeaders:false})
 const reads=rateLimit({windowMs:60000,limit:20,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
