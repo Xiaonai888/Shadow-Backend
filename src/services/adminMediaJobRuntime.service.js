@@ -16,3 +16,12 @@ export const adminMediaJobWorker=createAdminMediaJobWorker({
   cleanup:cleanupAdminMediaJobReceipt,
   report:record=>{if(record.stage!=='claim'||record.code)console.info('ADMIN_MEDIA_JOB',JSON.stringify(record))},
 })
+
+// Start from the server's existing listen callback. Existing accepted jobs
+// continue to recover even when new submissions are paused at the DB gate.
+import { createAdminMediaScheduler } from './adminMediaJobApi.service.js'
+export const adminMediaJobScheduler=createAdminMediaScheduler({
+  tick:()=>adminMediaJobWorker.tick(),idleMs:30000,
+  report:code=>console.warn('ADMIN_MEDIA_SCHEDULER',code),
+})
+export function startAdminMediaJobWorker(){adminMediaJobScheduler.start()}
