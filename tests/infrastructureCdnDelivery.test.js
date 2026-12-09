@@ -18,7 +18,15 @@ const p=(id,status,code='OK')=>({id,status,code})
 test('checks at most three distinct public story directories with bounded Range requests',async()=>{
  const f=fake([cover('a'),cover('a','second.jpg'),cover('b'),cover('c'),cover('d')]);const r=await sample(f)
  assert.equal(r.status,'HEALTHY');assert.equal(r.sample_count,3);assert.equal(r.healthy_count,3)
- assert.equal(f.calls.length,4);assert.deepEqual(f.calls.slice(1).map(c=>c.url),[cover('a').cover_url,cover('b').cover_url,cover('c').cover_url]);assert(f.calls.every(c=>c.options.redirect==='manual'));assert(f.calls.slice(1).every(c=>c.options.headers.Range==='bytes=0-15'));assert(!JSON.stringify(r).includes(prefix))
+ assert.equal(f.calls.length,4);assert.deepEqual(f.calls.slice(1).map(c=>c.url),[cover('a').cover_url,cover('b').cover_url,cover('c').cover_url]);assert(f.calls.every(c=>c.options.redirect==='manual'));assert(f.calls.slice(1).every(c=>c.options.headers.Range==='bytes=0-15'))
+ // The public probe result is an exact allowlisted projection; no cover URL,
+ // directory, story payload or response header can appear in the evidence.
+ assert.ok(Number.isInteger(r.latency_ms) && r.latency_ms >= 0)
+ assert.deepEqual(r, {
+  id: 'cdn_delivery', status: 'HEALTHY', code: 'OK', latency_ms: r.latency_ms,
+  sample_count: 3, healthy_count: 3, failed_count: 0, unknown_count: 0,
+  samples: Array.from({length: 3}, () => ({status: 'HEALTHY', code: 'OK'})),
+ })
 })
 test('rejects private, signed, foreign, traversal and duplicate directory URLs; no fetch on insufficient sample',async()=>{
  const f=fake([{cover_url:'https://evil.test/story-covers/a/a.jpg'},{cover_url:'https://cdn.shadowerabook.site/private-pdfs/a.pdf'},{cover_url:prefix+'b/a.jpg?token=x'},{cover_url:prefix+'x/../b/a.jpg'},cover('a')]);const r=await sample(f);assert.equal(r.code,'CDN_SAMPLE_INSUFFICIENT');assert.equal(f.calls.length,1)
