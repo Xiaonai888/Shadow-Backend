@@ -4,10 +4,12 @@ import {supabase} from '../config/supabase.js'
 import {createSocialOAuthLinkStore} from '../services/socialMedia/socialOAuthLinkStore.service.js'
 import {createSocialOAuthLinkFlow} from '../services/socialMedia/socialOAuthLinkFlow.service.js'
 import {createSocialOAuthLinkHttp,linkResponseHeaders,socialOAuthLinkEnabled} from '../services/socialMedia/socialOAuthLinkHttp.service.js'
+import {createSocialConnectionDiagnostics} from '../services/socialMedia/socialConnectionDiagnostics.service.js'
 
 const router=express.Router()
 const store=createSocialOAuthLinkStore(supabase)
-const flow=createSocialOAuthLinkFlow({store})
+const diagnostics=process.env.SOCIAL_CONNECTION_DIAGNOSTICS_ENABLED==='true'?createSocialConnectionDiagnostics({db:supabase,onError:code=>console.error('SOCIAL_DIAGNOSTICS',code)}):null
+const flow=createSocialOAuthLinkFlow({store,diagnostics})
 const handlers=createSocialOAuthLinkHttp({store,flow,onError:code=>console.error('SOCIAL_LINK_CALLBACK_ERROR',code)})
 router.use(linkResponseHeaders)
 router.use(rateLimit({windowMs:60000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:'Too many requests. Return to Shadow Admin.'}))
