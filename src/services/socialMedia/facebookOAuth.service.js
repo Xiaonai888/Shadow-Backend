@@ -1,6 +1,19 @@
 import {createHmac} from 'node:crypto'
 import {SocialOAuthError} from './socialOAuthState.service.js'
 
+// Internal-only metadata; never serialize provider response bodies or credentials.
+const diagnosticMetadata=new WeakMap()
+export function facebookOAuthDiagnostic(error){return diagnosticMetadata.get(error)??{}}
+function rejected(response,data){
+  const error=new SocialOAuthError('SOCIAL_OAUTH_META_REJECTED',422), meta={}
+  if(Number.isInteger(response?.status)&&response.status>=100&&response.status<=599)meta.httpStatus=response.status
+  const e=data?.error
+  if(Number.isInteger(e?.code)&&e.code>=0&&e.code<=2147483647)meta.providerErrorCode=e.code
+  if(Number.isInteger(e?.error_subcode)&&e.error_subcode>=0&&e.error_subcode<=2147483647)meta.providerErrorSubcode=e.error_subcode
+  if(typeof e?.fbtrace_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(e.fbtrace_id))meta.providerTraceId=e.fbtrace_id
+  diagnosticMetadata.set(error,Object.freeze(meta))
+  return error
+}
 const idPattern=/^\d{1,40}$/
 const statePattern=/^[A-Za-z0-9_-]{43}$/
 const tokenValid=v=>typeof v==='string'&&v.length>0&&v.length<=16384&&!/\s/.test(v)
@@ -28,7 +41,7 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch}
     url.search=new URLSearchParams(params).toString()
     let response,data
     try{response=await fetchImpl(url,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});data=await response.json()}catch{throw new SocialOAuthError('SOCIAL_OAUTH_META_UNAVAILABLE',502)}
-    if(!response.ok||!data||data.error)throw new SocialOAuthError('SOCIAL_OAUTH_META_REJECTED',422)
+    if(!response.ok||!data||data.error)throw rejected(response,data)
     return data
   }
   function tokenResult(data){
