@@ -28,6 +28,7 @@ import {
   getAdminIncomeSummary,
 } from '../controllers/adminIncome.controller.js'
 import { getAdminStoryPayoutQueue } from '../controllers/adminStoryPayoutQueue.controller.js'
+import { enqueueAdminPayoutBackground, getAdminPayoutBackgroundStatus, rejectPayoutWithBackgroundJob } from '../controllers/adminMediaJob.controller.js'
 import { getAdminAuthorPageAuthors, getAdminAuthorPageAuthorTransactions } from '../controllers/adminAuthorPageAuthorSummary.controller.js'
 import { getAdminAuthorIncomeExportData } from '../controllers/adminAuthorIncomeExport.controller.js'
 import adminFinancialReportsRoutes from './adminFinancialReports.routes.js'
@@ -436,11 +437,30 @@ router.post(
 )
 
 router.post(
+  '/payouts/:id/background-v1',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  payoutReceiptFinalizeLimit,
+  requireStoryPayoutPageV2,
+  enqueueAdminPayoutBackground
+)
+
+router.get(
+  '/payouts/:id/background-status-v1',
+  adminIncomePreAuthLimit,
+  requireAdmin,
+  adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
+  getAdminPayoutBackgroundStatus
+)
+
+router.post(
   '/payouts/:id/receipt/init',
   adminIncomePreAuthLimit,
   requireAdmin,
   payoutReceiptInitLimit,
   requireStoryPayoutPageV2,
+  rejectPayoutWithBackgroundJob,
   initAdminStoryPayoutReceipt
 )
 
@@ -450,6 +470,7 @@ router.post(
   requireAdmin,
   payoutReceiptFinalizeLimit,
   requireStoryPayoutPageV2,
+  rejectPayoutWithBackgroundJob,
   invalidateIncomeSummaryCache,
   finalizeAdminStoryPayoutReceipt
 )
@@ -460,6 +481,7 @@ router.post(
   requireAdmin,
   adminIncomePostAuthLimit,
   requireStoryPayoutPageV2,
+  rejectPayoutWithBackgroundJob,
   invalidateIncomeSummaryCache,
   confirmStoryPayoutV2
 )
