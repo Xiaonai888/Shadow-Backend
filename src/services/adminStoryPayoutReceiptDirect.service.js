@@ -51,6 +51,12 @@ function verify(args) {
   if (p?.v!==2 || p.adminId!==ids.adminId || p.payoutId!==ids.payoutId || !UUID.test(p.id||'') || !valid(p.mime,p.size) || p.key!==tempKey(ids.payoutId,p.id,p.mime)) throw fail(403,'Receipt does not belong to this payout')
   return {c,p}
 }
+// Internal enqueue contract: verify the signed upload session, not the image.
+// The worker performs the actual R2 integrity checks before settling payment.
+export function verifyPayoutReceiptUploadForJob(args) {
+  const {p}=verify(args)
+  return {key:p.key,mime:p.mime,size:p.size}
+}
 export function matchesPayoutReceiptHeader(bytes,mime,size) {
   const b=Buffer.from(bytes)
   if (b.length!==32) return false
