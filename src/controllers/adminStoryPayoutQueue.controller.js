@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js'
+import { getAdminPayoutBackgroundPage } from './adminMediaJob.controller.js'
 
 const PAGE_SIZE = 20
 const ALLOWED_VIEWS = new Set(['pending', 'awaiting_receipt', 'paid'])
@@ -51,13 +52,14 @@ export async function getAdminStoryPayoutQueue(req, res) {
     const rows = data || []
     const authorIds = [...new Set(rows.map((row) => row.author_id).filter(Boolean))]
     const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))]
-    const [pagesResult, usersResult] = await Promise.all([
+    const [pagesResult, usersResult, background] = await Promise.all([
       authorIds.length
         ? supabase.from('author_pages').select('id,page_name,page_username').in('id', authorIds)
         : Promise.resolve({ data: [], error: null }),
       userIds.length
         ? supabase.from('users').select('id,name,username').in('id', userIds)
         : Promise.resolve({ data: [], error: null }),
+      getAdminPayoutBackgroundPage(rows.map(row => String(row.id))),
     ])
 
     if (pagesResult.error) throw pagesResult.error
@@ -91,10 +93,12 @@ export async function getAdminStoryPayoutQueue(req, res) {
       month,
       view,
       binance_preview_unavailable: binanceError,
+      background_ready: background.backgroundReady,
       payouts: rows.map((row) => {
         const binance = view === 'pending' ? binanceMethods.get(String(row.author_id)) : null
         return {
           ...row,
+          background_job: background.jobs.get(String(row.id)) || null,
           author_page: authors.get(String(row.author_id)) || null,
           author_user: users.get(String(row.user_id)) || null,
           binance_payout_preview: binance ? {
