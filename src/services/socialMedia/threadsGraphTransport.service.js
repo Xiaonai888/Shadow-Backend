@@ -5,6 +5,18 @@ export const threadsToken=v=>typeof v==='string'&&v.length>0&&v.length<=16384&&!
 export class ThreadsGraphError extends SocialOAuthError{
   constructor(code,status=502,uncertain=false){super(code,status);this.uncertain=uncertain}
 }
+// Only structured provider metadata is retained; no raw body, URL or credentials.
+const diagnosticMetadata=new WeakMap()
+export function threadsOAuthDiagnostic(error){return diagnosticMetadata.get(error)??{}}
+function diagnosticError(error,response,data){
+  const meta={},e=data?.error
+  if(Number.isInteger(response?.status)&&response.status>=100&&response.status<=599)meta.httpStatus=response.status
+  if(Number.isInteger(e?.code)&&e.code>=0&&e.code<=2147483647)meta.providerErrorCode=e.code
+  if(Number.isInteger(e?.error_subcode)&&e.error_subcode>=0&&e.error_subcode<=2147483647)meta.providerErrorSubcode=e.error_subcode
+  if(typeof e?.fbtrace_id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(e.fbtrace_id))meta.providerTraceId=e.fbtrace_id
+  diagnosticMetadata.set(error,Object.freeze(meta))
+  return error
+}
 export function threadsGraphConfig(env=process.env){
   const appId=env.SOCIAL_THREADS_APP_ID,secret=env.SOCIAL_THREADS_APP_SECRET,redirectUri=env.SOCIAL_THREADS_OAUTH_REDIRECT_URI,version=env.SOCIAL_THREADS_GRAPH_VERSION||'v1.0'
   try{
@@ -28,10 +40,10 @@ export function createThreadsGraph({env=process.env,fetchImpl=globalThis.fetch}=
     const options={method,headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)}
     if(method==='POST'){headers['Content-Type']='application/x-www-form-urlencoded';options.body=form}else url.search=form.toString()
     let response,data
-    try{response=await fetchImpl(url,options);data=await response.json()}catch{throw new ThreadsGraphError('SOCIAL_THREADS_NETWORK_FAILED',502,publishing)}
+    try{response=await fetchImpl(url,options);data=await response.json()}catch{throw diagnosticError(new ThreadsGraphError('SOCIAL_THREADS_NETWORK_FAILED',502,publishing),response)}
     if(!response.ok||!data||data.error){
-      if(data?.error?.code===190)throw new ThreadsGraphError('SOCIAL_THREADS_REAUTH_REQUIRED',401,publishing)
-      throw new ThreadsGraphError('SOCIAL_THREADS_API_REJECTED',502,publishing)
+      if(data?.error?.code===190)throw diagnosticError(new ThreadsGraphError('SOCIAL_THREADS_REAUTH_REQUIRED',401,publishing),response,data)
+      throw diagnosticError(new ThreadsGraphError('SOCIAL_THREADS_API_REJECTED',502,publishing),response,data)
     }
     return data
   }
