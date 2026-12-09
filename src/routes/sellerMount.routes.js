@@ -52,8 +52,16 @@ const runtimeOff = Object.freeze({
   walletReady: false,
 })
 
-const readCapabilities = runtimeEnabled
-  ? createSellerBrowserCapabilities({db})
+const profileRuntimeEnabled =
+  ready === true &&
+  catalogReady === true
+
+const readCapabilities = profileRuntimeEnabled
+  ? createSellerBrowserCapabilities({
+      db,
+      profileMounted: profileRuntimeEnabled,
+      fullRuntimeMounted: runtimeEnabled,
+    })
   : async () => runtimeOff
 
 readerRouter.get(
