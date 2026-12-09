@@ -68,6 +68,7 @@ import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistr
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
 import authorPreOrderReportsRoutes from './src/routes/authorPreOrderReports.routes.js'
 import adminIncomeRoutes from './src/routes/adminIncome.routes.js'
+import { startAdminMediaJobWorker } from './src/services/adminMediaJobRuntime.service.js'
 import adminBalanceRoutes from './src/routes/adminBalance.routes.js'
 import visitorAnalyticsRoutes from './src/routes/visitorAnalytics.routes.js'
 import { createSpamGuard } from './src/middleware/spamGuard.middleware.js'
@@ -1487,6 +1488,7 @@ app.listen(PORT, () => {
   void startMangaR2DeleteRetryWorker()
   startResourceController()
   startHeavyMediaWorkerCoordinator()
+  startAdminMediaJobWorker()
   startAuthorStoryPushQueue()
   if (process.env.MASS_MENTION_WORKER_ENABLED === 'true') startMassMentionWorker()
   startStoryEpisodePushScheduler()
