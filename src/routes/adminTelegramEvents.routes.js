@@ -6,9 +6,13 @@ import { EventAdminError } from '../services/telegramEvent/validation.service.js
 import { supabase } from '../config/supabase.js'
 import { createTelegramCentralConnectionsIntegration } from '../services/socialMedia/telegramCentralConnectionsIntegration.service.js'
 import { TelegramCentralConnectionError } from '../services/socialMedia/telegramCentralConnections.service.js'
+import { createSocialConnectionDiagnostics } from '../services/socialMedia/socialConnectionDiagnostics.service.js'
+import { createTelegramConnectionDiagnostics } from '../services/socialMedia/telegramConnectionDiagnostics.service.js'
 
 const router=express.Router()
 const centralConnections=createTelegramCentralConnectionsIntegration({db:supabase})
+const diagnostics=process.env.SOCIAL_CONNECTION_DIAGNOSTICS_ENABLED==='true'?createSocialConnectionDiagnostics({db:supabase,onError:code=>console.error('SOCIAL_DIAGNOSTICS',code)}):null
+const registerConnection=createTelegramConnectionDiagnostics({service:centralConnections,diagnostics})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const reads=rateLimit({windowMs:60000,limit:60,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
 const writes=rateLimit({windowMs:60000,limit:15,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
@@ -37,7 +41,7 @@ router.get('/destinations',reads,handle(()=>telegramAdmin.channels()))
 router.patch('/destinations/:language',writes,handle(async req=>({item:await telegramAdmin.updateDestinations(req.params.language,req.body)})))
 // Central connection registry only. Existing publishing destinations are not changed.
 router.get('/connections',reads,handle(()=>centralConnections.list()))
-router.post('/connections/:language',writes,handle(req=>centralConnections.register(req.params.language,req.body)))
+router.post('/connections/:language',writes,handle(req=>registerConnection(req)))
 router.get('/social-settings',reads,handle(req=>telegramEventSocialSettings.list(req)))
 router.put('/social-settings/:language/:platform',writes,handle(req=>telegramEventSocialSettings.save(req)))
 router.get('/history',reads,handle(req=>admin.history(req.query)))
