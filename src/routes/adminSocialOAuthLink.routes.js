@@ -6,13 +6,15 @@ import {createSocialOAuthLinkStore} from '../services/socialMedia/socialOAuthLin
 import {createSocialOAuthLinkFlow} from '../services/socialMedia/socialOAuthLinkFlow.service.js'
 import {createSocialOAuthLinkHttp,linkResponseHeaders,socialOAuthLinkEnabled} from '../services/socialMedia/socialOAuthLinkHttp.service.js'
 import {createSocialConnectionDiagnostics} from '../services/socialMedia/socialConnectionDiagnostics.service.js'
+import {createSocialOAuthLinkLifecycle} from '../services/socialMedia/socialOAuthLinkLifecycle.service.js'
 import {verifiedSocialOAuthContext} from '../services/socialMedia/socialOAuthAdminFlow.service.js'
 
 const router=express.Router()
 const store=createSocialOAuthLinkStore(supabase)
 const diagnostics=process.env.SOCIAL_CONNECTION_DIAGNOSTICS_ENABLED==='true'?createSocialConnectionDiagnostics({db:supabase,onError:code=>console.error('SOCIAL_DIAGNOSTICS',code)}):null
 const flow=createSocialOAuthLinkFlow({store,diagnostics})
-const handlers=createSocialOAuthLinkHttp({store,flow,onError:code=>console.error('SOCIAL_LINK_ADMIN_ERROR',code)})
+const lifecycle=diagnostics?createSocialOAuthLinkLifecycle({store,diagnostics,db:supabase}):null
+const handlers=createSocialOAuthLinkHttp({store,flow,lifecycle,onError:code=>console.error('SOCIAL_LINK_ADMIN_ERROR',code)})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const rateOptions={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SOCIAL_LINK_RATE_LIMIT'}}
 // Share the original IP budget across all OAuth link routes, before authentication.
@@ -50,6 +52,7 @@ router.post('/start',edge,requireAdminSession,requireLinkPermission,write,async(
 router.get('/:id',edge,requireAdminSession,requireLinkPermission,read,handlers.status)
 router.post('/:id/approve',edge,requireAdminSession,requireLinkPermission,write,handlers.approve)
 router.post('/:id/cancel',edge,requireAdminSession,requireLinkPermission,write,handlers.cancel)
+router.post('/:id/reconcile',edge,requireAdminSession,requireLinkPermission,write,handlers.reconcile)
 // Preserve protection for unmatched requests without counting handled routes twice.
 router.use(edge,requireAdminSession,requireLinkPermission)
 export default router
