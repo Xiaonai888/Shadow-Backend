@@ -1,14 +1,14 @@
 import { supabase } from '../config/supabase.js'
 import { getAuthorCheckoutDeliverySettings } from '../controllers/authorStore.controller.js'
 import { readReaderClassificationCountry } from './readerClassificationCountrySource.service.js'
-import { preOrderError, preOrderUuid, parseAuthorPreOrderDraft, parseAuthorPreOrderListQuery } from './authorPreOrderValidation.service.js'
+import { preOrderError, preOrderUuid, parseAuthorPreOrderDraft, parseAuthorPreOrderListQuery, readPreOrderImageUrls } from './authorPreOrderValidation.service.js'
 
 const CAMPAIGNS = 'author_preorder_campaigns'
 const BOOKS = 'author_preorder_books'
 
 function databaseFailure(error, label) {
   if (!error) return
-  if (error.code === '42P01' || error.code === '42883') {
+  if (['42P01', '42703', '42883', 'PGRST202', 'PGRST204'].includes(error.code)) {
     throw preOrderError('PRE_ORDER_NOT_READY', 'Pre-order database has not been installed yet', 503)
   }
   if (error.message?.includes('PRE_ORDER_NOT_EDITABLE')) {
@@ -140,6 +140,9 @@ function apiBook(row) {
     id: row.id,
     title: row.title,
     cover_url: row.cover_url,
+    description: row.description || '',
+    genre: row.genre || '',
+    author_note: row.author_note || '',
     editions: {
       standard: {
         enabled: row.standard_enabled === true,
@@ -160,6 +163,7 @@ function apiBook(row) {
 function apiCampaign(campaign, books) {
   return {
     ...campaign,
+    image_urls: readPreOrderImageUrls(campaign),
     signature_fee_usd: Number(campaign.signature_fee_usd || 0),
     total_orders: Number(campaign.total_orders || 0),
     delivery_company_keys: Array.isArray(campaign.delivery_company_keys) ? campaign.delivery_company_keys : [],
@@ -172,7 +176,7 @@ async function hydrateCampaigns(campaigns) {
   const ids = campaigns.map(item => item.id)
   const { data: books, error } = await supabase
     .from(BOOKS)
-    .select('id,campaign_id,position,title,cover_url,standard_enabled,standard_price_usd,standard_quota,standard_reserved,limited_enabled,limited_price_usd,limited_quota,limited_reserved')
+    .select('id,campaign_id,position,title,cover_url,description,genre,author_note,standard_enabled,standard_price_usd,standard_quota,standard_reserved,limited_enabled,limited_price_usd,limited_quota,limited_reserved')
     .in('campaign_id', ids)
     .order('position', { ascending: true })
   databaseFailure(error, 'BOOKS')
@@ -268,7 +272,7 @@ export async function saveOwnedAuthorPreOrderDraft(owner, input, campaignId = nu
   }
 
   const id = campaignId ? preOrderUuid(campaignId, 'campaign ID') : null
-  const { data, error } = await supabase.rpc('author_preorder_save_draft', {
+  const { data, error } = await supabase.rpc('author_preorder_save_draft_v2', {
     p_author_page_id: owner.authorPageId,
     p_owner_user_id: owner.userId,
     p_campaign_id: id,

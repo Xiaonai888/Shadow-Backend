@@ -1,17 +1,17 @@
 import { supabase } from '../config/supabase.js'
 import { getAuthorCheckoutDeliverySettings } from '../controllers/authorStore.controller.js'
-import { preOrderError } from './authorPreOrderValidation.service.js'
+import { preOrderError, readPreOrderImageUrls } from './authorPreOrderValidation.service.js'
 import { parsePublicPreOrderListQuery, preOrderUuid } from './authorPreOrderReaderValidation.service.js'
 
 const AUTHOR = 'author:author_pages!inner(id,page_name,page_username,status)'
 const CAMPAIGN_FIELDS = [
-  'id', 'author_page_id', 'title', 'description', 'genre', 'banner_url',
+  'id', 'author_page_id', 'title', 'description', 'genre', 'banner_url', 'image_urls',
   'open_at', 'close_at', 'expected_ship_at', 'status', 'published_at',
   'signature_enabled', 'signature_fee_usd', 'signature_note',
   'delivery_company_keys', 'delivery_note', 'buyer_note_instruction', AUTHOR,
 ].join(',')
 const BOOK_FIELDS = [
-  'id', 'campaign_id', 'position', 'title', 'cover_url',
+  'id', 'campaign_id', 'position', 'title', 'cover_url', 'description', 'genre', 'author_note',
   'standard_enabled', 'standard_price_usd', 'standard_quota', 'standard_reserved',
   'limited_enabled', 'limited_price_usd', 'limited_quota', 'limited_reserved',
 ].join(',')
@@ -102,6 +102,9 @@ function readableBook(book, snapshot) {
     position: inventoryNumber(book.position, 'volume position'),
     title: book.title,
     cover_url: book.cover_url,
+    description: book.description || '',
+    genre: book.genre || '',
+    author_note: book.author_note || '',
     editions: {
       standard: readableEdition(book, 'standard', snapshot),
       limited: readableEdition(book, 'limited', snapshot),
@@ -128,6 +131,7 @@ function readableCampaign(row, bookRows, stockByBook = null) {
     description: row.description,
     genre: row.genre,
     banner_url: row.banner_url,
+    image_urls: readPreOrderImageUrls(row),
     open_at: row.open_at,
     close_at: row.close_at,
     expected_ship_at: row.expected_ship_at,

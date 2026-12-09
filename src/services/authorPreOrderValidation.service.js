@@ -2,6 +2,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/
 const COMPANY_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const MAX_BOOKS = 10
+const MAX_IMAGES = 10
 
 export function preOrderError(code, message, statusCode = 400) {
   const error = new Error(message)
@@ -90,6 +91,47 @@ function imageUrl(value, field) {
   return url.href
 }
 
+// Undefined is a legacy client; an explicit empty array clears the gallery.
+function promotionImages(value) {
+  if (!Array.isArray(value) || value.length > MAX_IMAGES) {
+    throw preOrderError('PRE_ORDER_INVALID_IMAGE_LIST', 'Use up to 10 promotion images')
+  }
+  const images = value.map((entry, index) => {
+    const url = imageUrl(entry, `Promotion image ${index + 1}`)
+    if (!url || typeof entry !== 'string') {
+      throw preOrderError('PRE_ORDER_INVALID_IMAGE_LIST', 'Invalid promotion image')
+    }
+    return url
+  })
+  if (new Set(images).size !== images.length) {
+    throw preOrderError('PRE_ORDER_DUPLICATE_IMAGE', 'Duplicate promotion image')
+  }
+  return images
+}
+
+// Preserve missing fields for legacy draft edits; v2 RPC handles compatibility.
+function optionalBookDetails(book) {
+  const details = {}
+  for (const [field, limit] of [['description', 500], ['genre', 160], ['author_note', 500]]) {
+    if (!Object.hasOwn(book, field)) continue
+    if (typeof book[field] !== 'string') {
+      throw preOrderError('PRE_ORDER_INVALID_BOOK_DETAILS', `Invalid book ${field}`)
+    }
+    details[field] = string(book[field], `Book ${field}`, limit)
+  }
+  return details
+}
+
+// Single-cover legacy records remain readable. If a v1 writer changed the
+// banner, prefer that banner instead of returning an out-of-sync old gallery.
+export function readPreOrderImageUrls(row) {
+  const banner = typeof row?.banner_url === 'string' ? row.banner_url : ''
+  const urls = Array.isArray(row?.image_urls) ? row.image_urls : []
+  const valid = urls.length <= MAX_IMAGES && urls.every(url => typeof url === 'string' && url.length <= 2048 && /^https:\/\/[^\s]+$/i.test(url)) && new Set(urls).size === urls.length
+  if (valid && urls.length && urls[0] === banner) return [...urls]
+  return banner ? [banner] : []
+}
+
 function edition(value, name) {
   const entry = object(value, name)
   if (typeof entry.enabled !== 'boolean') {
@@ -102,6 +144,7 @@ function edition(value, name) {
 
 export function parseAuthorPreOrderDraft(input) {
   const data = object(input, 'Pre-order')
+  const imageUrls = Object.hasOwn(data, 'image_urls') ? promotionImages(data.image_urls) : undefined
   const books = data.books
   if (!Array.isArray(books) || books.length < 1 || books.length > MAX_BOOKS) {
     throw preOrderError('PRE_ORDER_BOOKS_INVALID', 'A pre-order must contain 1 to 10 books')
@@ -112,6 +155,7 @@ export function parseAuthorPreOrderDraft(input) {
     return {
       title: string(book.title, 'Book title', 180),
       cover_url: imageUrl(book.cover_url, 'Book image'),
+      ...optionalBookDetails(book),
       editions: {
         standard: edition(editions.standard, 'Standard edition'),
         limited: edition(editions.limited, 'Limited edition'),
@@ -139,7 +183,8 @@ export function parseAuthorPreOrderDraft(input) {
     description: string(data.description, 'Description', 500),
     genre: string(data.genre, 'Genre', 160),
     author_note: string(data.author_note, 'Author note', 500),
-    banner_url: imageUrl(data.banner_url, 'Promotion image'),
+    banner_url: imageUrls === undefined ? imageUrl(data.banner_url, 'Promotion image') : (imageUrls[0] || ''),
+    ...(imageUrls === undefined ? {} : { image_urls: imageUrls }),
     open_at: open,
     close_at: close,
     expected_ship_at: expected,
