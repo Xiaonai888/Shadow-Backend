@@ -4,7 +4,7 @@ import {createFacebookOAuth,facebookOAuthConfig,facebookOAuthDiagnostic} from '.
 import {createFacebookOAuthGrants} from './facebookOAuthGrants.service.js'
 import {createFacebookProfileLookup} from './facebookProfile.service.js'
 import {createThreadsOAuth} from './threadsOAuth.service.js'
-import {threadsGraphConfig} from './threadsGraphTransport.service.js'
+import {threadsGraphConfig,threadsOAuthDiagnostic} from './threadsGraphTransport.service.js'
 import {SocialOAuthError} from './socialOAuthState.service.js'
 import {verifiedSocialOAuthContext} from './socialOAuthAdminFlow.service.js'
 const fail=(code,status=400)=>{throw new SocialOAuthError(code,status)}
@@ -17,7 +17,7 @@ function recorder(diagnostics,id){
   const events=[]
   function mark({stage,status,source='backend',durationMs,error}){
     if(!id||!diagnostics)return
-    const metadata=source==='provider'?facebookOAuthDiagnostic(error):{}
+    const metadata=source==='provider'?{...facebookOAuthDiagnostic(error),...threadsOAuthDiagnostic(error)}:{}
     events.push({stage,status,source,durationMs,errorCode:error instanceof SocialOAuthError?error.code:undefined,httpStatus:error instanceof SocialOAuthError?error.status:undefined,...metadata})
   }
   async function run(stage,source,work){
@@ -46,9 +46,9 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
   function adapter(provider){if(!allowed.has(provider))fail('SOCIAL_OAUTH_PROVIDER_INVALID');return providers[provider]()}
   return {
     async start(req,provider){
-      const attemptId=provider==='facebook'&&diagnostics?await safe(()=>{
-        const {context}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
-        return diagnostics.begin({actorId:context.actorId,platform:'facebook'})
+      const attemptId=allowed.has(provider)&&diagnostics?await safe(()=>{
+        const {context}=verifiedSocialOAuthContext({...req,body:{}},provider)
+        return diagnostics.begin({actorId:context.actorId,platform:provider})
       }):null
       const log=recorder(diagnostics,attemptId)
       if(attemptId){
@@ -74,8 +74,8 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
       if(denied!==true&&(typeof code!=='string'||!code||code.length>8192||/\s/.test(code)))fail('SOCIAL_OAUTH_CODE_INVALID')
       // Claim and validate before correlating with a diagnostic attempt. Never trust raw state or a browser-supplied attempt ID.
       const linkId=await store.claim(provider,state)
-      const attempt=provider==='facebook'&&diagnostics?await safe(()=>diagnostics.findByLink(linkId)):null
-      const log=recorder(diagnostics,attempt?.platform==='facebook'?attempt.id:null)
+      const attempt=diagnostics?await safe(()=>diagnostics.findByLink(linkId)):null
+      const log=recorder(diagnostics,attempt?.platform===provider?attempt.id:null)
       log.mark({stage:'receive_callback',status:denied?'failed':'success',error:denied?new SocialOAuthError('SOCIAL_LINK_CALLBACK_FAILED'):undefined})
       log.mark({stage:'validate_oauth_state',status:'success',source:'database'})
       try{
@@ -107,9 +107,12 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
             throw error
           }
         }else{
-          const account=await a.threads.complete(code)
+          const account=await a.threads.complete(code,{observeStage:log.mark})
           if(account?.platform!=='threads')fail('SOCIAL_THREADS_ACCOUNT_MISMATCH',403)
-          await accountStore.importAdmin([account])
+          try{await accountStore.importAdmin([account])}catch(error){
+            if(!stageAttempted&&error?.code==='SOCIAL_OAUTH_VAULT_UNAVAILABLE')log.mark({stage:'encrypt_token',status:'failed',error})
+            throw error
+          }
         }
         if(!staged){const error=new SocialOAuthError('SOCIAL_LINK_NO_ACCOUNTS',422);log.mark({stage:'stage_connections',status:'failed',error});throw error}
         log.mark({stage:'review_confirm',status:'waiting',source:'admin'})
