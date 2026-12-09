@@ -5,7 +5,12 @@ import { listSocialConnections,connectSocialAccount,revokeSocialAccount,listSoci
 
 import { listSocialExceptions,searchSocialExceptions,addSocialException,removeSocialException } from '../controllers/adminSocialPromotionExceptions.controller.js'
 
+import {supabase} from '../config/supabase.js'
+import {createSocialConnectionDiagnosticsRead} from '../services/socialMedia/socialConnectionDiagnosticsRead.service.js'
+import {createAdminSocialConnectionDiagnosticsHandlers} from '../controllers/adminSocialConnectionDiagnostics.controller.js'
+
 const router=express.Router()
+const diagnosticHandlers=createAdminSocialConnectionDiagnosticsHandlers({service:createSocialConnectionDiagnosticsRead({db:supabase}),onError:code=>console.error('SOCIAL_DIAGNOSTICS_ADMIN_ERROR',code)})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const reads=rateLimit({windowMs:60000,limit:60,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
 const writes=rateLimit({windowMs:60000,limit:10,keyGenerator:identity,standardHeaders:'draft-8',legacyHeaders:false})
@@ -29,4 +34,7 @@ router.get('/exceptions',reads,listSocialExceptions)
 router.get('/exceptions/search',reads,searchSocialExceptions)
 router.post('/exceptions',writes,addSocialException)
 router.delete('/exceptions/:kind/:id',writes,removeSocialException)
+// Read-only diagnostics; shares existing authenticated Admin and rate-limit guards.
+router.get('/diagnostics',reads,diagnosticHandlers.list)
+router.get('/diagnostics/:id',reads,diagnosticHandlers.detail)
 export default router
