@@ -5,10 +5,13 @@ import {supabase} from '../config/supabase.js'
 import {createSocialOAuthLinkStore} from '../services/socialMedia/socialOAuthLinkStore.service.js'
 import {createSocialOAuthLinkFlow} from '../services/socialMedia/socialOAuthLinkFlow.service.js'
 import {createSocialOAuthLinkHttp,linkResponseHeaders,socialOAuthLinkEnabled} from '../services/socialMedia/socialOAuthLinkHttp.service.js'
+import {createSocialConnectionDiagnostics} from '../services/socialMedia/socialConnectionDiagnostics.service.js'
+import {verifiedSocialOAuthContext} from '../services/socialMedia/socialOAuthAdminFlow.service.js'
 
 const router=express.Router()
 const store=createSocialOAuthLinkStore(supabase)
-const flow=createSocialOAuthLinkFlow({store})
+const diagnostics=process.env.SOCIAL_CONNECTION_DIAGNOSTICS_ENABLED==='true'?createSocialConnectionDiagnostics({db:supabase,onError:code=>console.error('SOCIAL_DIAGNOSTICS',code)}):null
+const flow=createSocialOAuthLinkFlow({store,diagnostics})
 const handlers=createSocialOAuthLinkHttp({store,flow,onError:code=>console.error('SOCIAL_LINK_ADMIN_ERROR',code)})
 const identity=req=>String(req.admin?.admin_id||ipKeyGenerator(req.ip))
 const rateOptions={windowMs:60000,standardHeaders:'draft-8',legacyHeaders:false,message:{ok:false,code:'SOCIAL_LINK_RATE_LIMIT'}}
@@ -22,10 +25,19 @@ const requireLinkPermission=(req,res,next)=>{
   if(!socialOAuthLinkEnabled())return res.status(503).json({ok:false,code:'SOCIAL_LINK_DISABLED'})
   next()
 }
-router.post('/start',edge,requireAdminSession,requireLinkPermission,write,(req,res,next)=>{
+router.post('/start',edge,requireAdminSession,requireLinkPermission,write,async(req,res,next)=>{
   const key = process.env.SOCIAL_MEDIA_TOKEN_KEY || ''
 
   if(!/^[a-fA-F0-9]{64}$/.test(key)){
+    // Record only verified Admin attempts and never persist the key itself.
+    if(diagnostics&&req.body?.provider==='facebook')try{
+      const {context}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
+      const id=await diagnostics.begin({actorId:context.actorId,platform:'facebook'})
+      if(id){
+        await diagnostics.record(id,{stage:'token_vault_check',status:'failed',source:'backend',errorCode:'SOCIAL_OAUTH_VAULT_UNAVAILABLE',httpStatus:503})
+        await diagnostics.setStatus(id,'failed')
+      }
+    }catch{}
     return res.status(503).json({
       ok:false,
       code:'SOCIAL_OAUTH_VAULT_UNAVAILABLE',
