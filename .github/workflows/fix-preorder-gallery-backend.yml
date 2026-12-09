@@ -1,0 +1,197 @@
+name: Pre-order Gallery and Book Details Backend
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: preorder-gallery-backend-main
+  cancel-in-progress: false
+jobs:
+  fix:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Apply scoped API changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e src/tests/authorPreOrderGalleryBookDetails.test.mjs
+          python3 - <<'PYCODE'
+          from pathlib import Path
+
+          # Edit only known, unique anchors. All source edits are prepared before writing.
+          changes = {}
+          def edit(path, replacements):
+              p = Path(path)
+              text = p.read_text(encoding='utf-8')
+              for old, new in replacements:
+                  if text.count(old) != 1:
+                      raise SystemExit(f'Unexpected source {path}: {old!r}. No files pushed.')
+                  text = text.replace(old, new, 1)
+              changes[p] = text
+
+          base = 'src/services/'
+          edit(base+'authorPreOrderValidation.service.js', [
+              ('const MAX_BOOKS = 10', 'const MAX_BOOKS = 10\nconst MAX_IMAGES = 10'),
+              ('function edition(value, name) {', '''// Undefined is a legacy client; an explicit empty array clears the gallery.
+          function promotionImages(value) {
+            if (!Array.isArray(value) || value.length > MAX_IMAGES) {
+              throw preOrderError('PRE_ORDER_INVALID_IMAGE_LIST', 'Use up to 10 promotion images')
+            }
+            const images = value.map((entry, index) => {
+              const url = imageUrl(entry, `Promotion image ${index + 1}`)
+              if (!url || typeof entry !== 'string') {
+                throw preOrderError('PRE_ORDER_INVALID_IMAGE_LIST', 'Invalid promotion image')
+              }
+              return url
+            })
+            if (new Set(images).size !== images.length) {
+              throw preOrderError('PRE_ORDER_DUPLICATE_IMAGE', 'Duplicate promotion image')
+            }
+            return images
+          }
+
+          // Preserve missing fields for legacy draft edits; v2 RPC handles compatibility.
+          function optionalBookDetails(book) {
+            const details = {}
+            for (const [field, limit] of [['description', 500], ['genre', 160], ['author_note', 500]]) {
+              if (!Object.hasOwn(book, field)) continue
+              if (typeof book[field] !== 'string') {
+                throw preOrderError('PRE_ORDER_INVALID_BOOK_DETAILS', `Invalid book ${field}`)
+              }
+              details[field] = string(book[field], `Book ${field}`, limit)
+            }
+            return details
+          }
+
+          // Single-cover legacy records remain readable. If a v1 writer changed the
+          // banner, prefer that banner instead of returning an out-of-sync old gallery.
+          export function readPreOrderImageUrls(row) {
+            const banner = typeof row?.banner_url === 'string' ? row.banner_url : ''
+            const urls = Array.isArray(row?.image_urls) ? row.image_urls : []
+            const valid = urls.length <= MAX_IMAGES && urls.every(url => typeof url === 'string' && url.length <= 2048 && /^https:\\/\\/[^\\s]+$/i.test(url)) && new Set(urls).size === urls.length
+            if (valid && urls.length && urls[0] === banner) return [...urls]
+            return banner ? [banner] : []
+          }
+
+          function edition(value, name) {'''),
+              ("      cover_url: imageUrl(book.cover_url, 'Book image'),", "      cover_url: imageUrl(book.cover_url, 'Book image'),\n      ...optionalBookDetails(book),"),
+              ("  const books = data.books", "  const imageUrls = Object.hasOwn(data, 'image_urls') ? promotionImages(data.image_urls) : undefined\n  const books = data.books"),
+              ("    banner_url: imageUrl(data.banner_url, 'Promotion image'),", "    banner_url: imageUrls === undefined ? imageUrl(data.banner_url, 'Promotion image') : (imageUrls[0] || ''),\n    ...(imageUrls === undefined ? {} : { image_urls: imageUrls }),"),
+          ])
+          edit(base+'authorPreOrderCampaign.service.js', [
+              ('parseAuthorPreOrderDraft, parseAuthorPreOrderListQuery }', 'parseAuthorPreOrderDraft, parseAuthorPreOrderListQuery, readPreOrderImageUrls }'),
+              ('    cover_url: row.cover_url,', "    cover_url: row.cover_url,\n    description: row.description || '',\n    genre: row.genre || '',\n    author_note: row.author_note || '',"),
+              ('    ...campaign,', '    ...campaign,\n    image_urls: readPreOrderImageUrls(campaign),'),
+              ('position,title,cover_url,standard_enabled', 'position,title,cover_url,description,genre,author_note,standard_enabled'),
+              ("supabase.rpc('author_preorder_save_draft', {", "supabase.rpc('author_preorder_save_draft_v2', {"),
+              ("error.code === '42P01' || error.code === '42883'", "['42P01', '42703', '42883', 'PGRST202', 'PGRST204'].includes(error.code)"),
+          ])
+          for file, book, campaign in [
+              ('authorPreOrderPublicCatalog.service.js', 'book', 'row'),
+              ('authorPreOrderVolumeCatalog.service.js', 'row', 'campaign'),
+          ]:
+              indent = '    ' if book == 'book' else '      '
+              edit(base+file, [
+                  ("} from './authorPreOrderValidation.service.js'", ", readPreOrderImageUrls } from './authorPreOrderValidation.service.js'"),
+                  ("'description', 'genre', 'banner_url',", "'description', 'genre', 'banner_url', 'image_urls',"),
+                  ("'position', 'title', 'cover_url',", "'position', 'title', 'cover_url', 'description', 'genre', 'author_note',"),
+                  (f'{indent}cover_url: {book}.cover_url,', f"{indent}cover_url: {book}.cover_url,\n{indent}description: {book}.description || '',\n{indent}genre: {book}.genre || '',\n{indent}author_note: {book}.author_note || '',"),
+                  (f'    banner_url: {campaign}.banner_url,', f'    banner_url: {campaign}.banner_url,\n    image_urls: readPreOrderImageUrls({campaign}),'),
+              ])
+          # Import anchor starts immediately before the closing brace; avoid double spaces
+          # before the comma in the edited import line.
+          for path, content in changes.items():
+              changes[path] = content.replace('preOrderError , readPreOrderImageUrls', 'preOrderError, readPreOrderImageUrls').replace('preOrderUuid , readPreOrderImageUrls', 'preOrderUuid, readPreOrderImageUrls')
+          for path, content in changes.items():
+              path.write_text(content, encoding='utf-8')
+              print(f'Patched {path}')
+          PYCODE
+          cat > src/tests/authorPreOrderGalleryBookDetails.test.mjs <<'JSCODE'
+          import test from 'node:test'
+          import assert from 'node:assert/strict'
+          import { parseAuthorPreOrderDraft, readPreOrderImageUrls } from '../services/authorPreOrderValidation.service.js'
+
+          process.env.R2_PUBLIC_URL = 'https://media.example.test/shadow'
+          const images = Array.from({ length: 10 }, (_, i) => `https://media.example.test/shadow/${i}.webp`)
+          const draft = () => ({ banner_url: images[0], signature_enabled: false, delivery_company_keys: ['jnt'], books: [{ title: 'Book 1', cover_url: images[1], editions: { standard: { enabled: true, price_usd: 5, quota: 10 }, limited: { enabled: false, price_usd: 0, quota: 0 } } }] })
+          const parse = extra => parseAuthorPreOrderDraft({ ...draft(), ...extra })
+
+          test('ten ordered images; first becomes banner', () => {
+            const result = parse({ image_urls: images, banner_url: images[9] })
+            assert.deepEqual(result.image_urls, images)
+            assert.equal(result.banner_url, images[0])
+          })
+          test('empty gallery clears the banner', () => {
+            const result = parse({ image_urls: [] })
+            assert.deepEqual(result.image_urls, [])
+            assert.equal(result.banner_url, '')
+          })
+          test('old Web omits new keys instead of erasing existing metadata', () => {
+            const result = parse({})
+            assert.equal(result.banner_url, images[0])
+            assert.equal(Object.hasOwn(result, 'image_urls'), false)
+            for (const key of ['description', 'genre', 'author_note']) assert.equal(Object.hasOwn(result.books[0], key), false)
+          })
+          test('reject eleven images', () => assert.throws(() => parse({ image_urls: [...images, 'https://media.example.test/shadow/10.webp'] }), { code: 'PRE_ORDER_INVALID_IMAGE_LIST' }))
+          test('reject malformed gallery and empty entries', () => {
+            for (const image_urls of [null, {}, '', [null], [''], [42]]) assert.throws(() => parse({ image_urls }))
+          })
+          test('reject duplicate normalized URLs', () => assert.throws(() => parse({ image_urls: [images[0], images[0]] }), { code: 'PRE_ORDER_DUPLICATE_IMAGE' }))
+          test('reject off-storage and signed query URLs', () => {
+            for (const url of ['https://other.example.test/image.webp', 'http://media.example.test/shadow/a.webp', 'https://media.example.test/other/a.webp', images[0]+'?token=1', images[0]+'#x']) assert.throws(() => parse({ image_urls: [url] }))
+          })
+          test('book details independent; explicit empty preserved', () => {
+            const a = draft().books[0]
+            const result = parse({ books: [{ ...a, description: ' First ', genre: 'Romance', author_note: '' }, { ...a, title: 'Book 2', description: 'Second', genre: 'Fantasy', author_note: 'Note' }] })
+            assert.deepEqual(result.books.map(b => [b.title, b.description, b.genre, b.author_note]), [['Book 1','First','Romance',''],['Book 2','Second','Fantasy','Note']])
+            assert.deepEqual(result.books[0].editions, a.editions)
+          })
+          test('reject invalid book details', () => {
+            for (const details of [{ description: 'x'.repeat(501) }, { genre: 'x'.repeat(161) }, { author_note: 'x'.repeat(501) }, { description: null }, { genre: 1 }]) assert.throws(() => parse({ books: [{ ...draft().books[0], ...details }] }))
+          })
+          test('read old and new gallery without stale mismatched covers', () => {
+            assert.deepEqual(readPreOrderImageUrls({ banner_url: images[0] }), [images[0]])
+            assert.deepEqual(readPreOrderImageUrls({ banner_url: images[0], image_urls: images }), images)
+            assert.deepEqual(readPreOrderImageUrls({ banner_url: images[1], image_urls: images }), [images[1]])
+            assert.deepEqual(readPreOrderImageUrls({ banner_url: '', image_urls: [] }), [])
+          })
+          JSCODE
+          git diff --check
+          git diff --stat
+      - name: Syntax checks and regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in src/services/authorPreOrder{Validation,Campaign,PublicCatalog,VolumeCatalog}.service.js src/tests/authorPreOrderGalleryBookDetails.test.mjs; do
+            node --check "$file"
+          done
+          node --test \
+            src/tests/authorPreOrderGalleryBookDetails.test.mjs \
+            src/tests/authorPreOrderLaunchReadinessPolicy.test.mjs \
+            src/tests/authorPreOrderVolumeSelection.test.mjs \
+            src/tests/authorPreOrderPaymentValidation.test.mjs \
+            src/tests/authorPreOrderMultiVolumeTerminalPolicy.test.mjs \
+            src/tests/authorPreOrderReconciliationOpsPolicy.test.mjs
+      - name: Commit and push tested changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- src/services/authorPreOrderValidation.service.js \
+            src/services/authorPreOrderCampaign.service.js \
+            src/services/authorPreOrderPublicCatalog.service.js \
+            src/services/authorPreOrderVolumeCatalog.service.js \
+            src/tests/authorPreOrderGalleryBookDetails.test.mjs
+          git diff --cached --check
+          git diff --cached --stat
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Support ten pre-order images and per-book details in API'
+          git push origin HEAD:main
