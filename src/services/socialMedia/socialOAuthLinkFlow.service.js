@@ -1,14 +1,37 @@
 import {createSocialOAuthAdmin} from './socialOAuthAdmin.service.js'
 import {createSocialOAuthAccountStore} from './socialOAuthAccountStore.service.js'
-import {createFacebookOAuth,facebookOAuthConfig} from './facebookOAuth.service.js'
+import {createFacebookOAuth,facebookOAuthConfig,facebookOAuthDiagnostic} from './facebookOAuth.service.js'
 import {createFacebookOAuthGrants} from './facebookOAuthGrants.service.js'
 import {createFacebookProfileLookup} from './facebookProfile.service.js'
 import {createThreadsOAuth} from './threadsOAuth.service.js'
 import {threadsGraphConfig} from './threadsGraphTransport.service.js'
 import {SocialOAuthError} from './socialOAuthState.service.js'
+import {verifiedSocialOAuthContext} from './socialOAuthAdminFlow.service.js'
 const fail=(code,status=400)=>{throw new SocialOAuthError(code,status)}
 const allowed=new Set(['facebook','threads'])
 const statePattern=/^[A-Za-z0-9_-]{43}$/
+// No diagnostic operation may change the OAuth outcome. Events are buffered within
+// the current request, then flushed in bounded groups; no detached background jobs.
+async function safe(work){try{return await work()}catch{return null}}
+function recorder(diagnostics,id){
+  const events=[]
+  function mark({stage,status,source='backend',durationMs,error}){
+    if(!id||!diagnostics)return
+    const metadata=source==='provider'?facebookOAuthDiagnostic(error):{}
+    events.push({stage,status,source,durationMs,errorCode:error instanceof SocialOAuthError?error.code:undefined,httpStatus:error instanceof SocialOAuthError?error.status:undefined,...metadata})
+  }
+  async function run(stage,source,work){
+    const started=performance.now()
+    try{const value=await work();mark({stage,source,status:'success',durationMs:Math.round(performance.now()-started)});return value}
+    catch(error){mark({stage,source,status:'failed',durationMs:Math.round(performance.now()-started),error});throw error}
+  }
+  async function finish(status){
+    if(!id||!diagnostics)return
+    for(let i=0;i<events.length;i+=4)await Promise.all(events.slice(i,i+4).map(event=>safe(()=>diagnostics.record(id,event))))
+    await safe(()=>diagnostics.setStatus(id,status))
+  }
+  return {mark,run,finish}
+}
 export function socialOAuthLinkProviders(env=process.env){
   const callback=(value,path)=>{try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||u.pathname!==path||u.href!==value)throw new Error();return value}catch{fail('SOCIAL_LINK_CALLBACK_CONFIG_REQUIRED',503)}}
   const fbEnv=()=>({...env,SOCIAL_META_OAUTH_REDIRECT_URI:callback(env.SOCIAL_META_LINK_REDIRECT_URI,'/api/social-oauth/link/facebook')})
@@ -18,27 +41,52 @@ export function socialOAuthLinkProviders(env=process.env){
     threads(){const e=thEnv();threadsGraphConfig(e);return {threads:createThreadsOAuth({env:e})}}
   }
 }
-export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProviders(),clock=Date.now,encryptToken}={}){
+export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProviders(),clock=Date.now,encryptToken,diagnostics=null}={}){
   if(![store?.issue,store?.claim,store?.stage,store?.fail,providers?.facebook,providers?.threads,clock].every(fn=>typeof fn==='function'))throw new TypeError('SOCIAL_LINK_FLOW_DEPENDENCIES')
   function adapter(provider){if(!allowed.has(provider))fail('SOCIAL_OAUTH_PROVIDER_INVALID');return providers[provider]()}
   return {
     async start(req,provider){
-      const a=adapter(provider),authorize=provider==='facebook'?a.facebook.authorizationUrl:a.threads.authorizationUrl
-      authorize('a'.repeat(43))
-      const {id,state}=await store.issue(req,provider)
-      try{return {id,authorizationUrl:authorize(state),expiresInSeconds:900}}catch(error){try{await store.cancel(req,id)}catch{}throw error}
+      const attemptId=provider==='facebook'&&diagnostics?await safe(()=>{
+        const {context}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
+        return diagnostics.begin({actorId:context.actorId,platform:'facebook'})
+      }):null
+      const log=recorder(diagnostics,attemptId)
+      if(attemptId){
+        log.mark({stage:'admin_authentication',status:'success',source:'admin'})
+        log.mark({stage:'admin_permission',status:'success',source:'admin'})
+        // Only the format check; successful encryption is a separate stage.
+        if(/^[a-fA-F0-9]{64}$/.test(process.env.SOCIAL_MEDIA_TOKEN_KEY||''))log.mark({stage:'token_vault_check',status:'success'})
+      }
+      try{
+        const a=await log.run('provider_configuration','backend',()=>{const value=adapter(provider);const authorize=provider==='facebook'?value.facebook.authorizationUrl:value.threads.authorizationUrl;authorize('a'.repeat(43));return value})
+        const authorize=provider==='facebook'?a.facebook.authorizationUrl:a.threads.authorizationUrl
+        const {id,state}=await log.run('create_oauth_session','database',()=>store.issue(req,provider))
+        if(attemptId)await safe(()=>diagnostics.attachLink(attemptId,id))
+        let authorizationUrl
+        try{authorizationUrl=await log.run('generate_authorization_url','backend',()=>authorize(state))}catch(error){try{await store.cancel(req,id)}catch{}throw error}
+        log.mark({stage:'receive_callback',status:'waiting'})
+        await log.finish('waiting')
+        return {id,authorizationUrl,expiresInSeconds:900}
+      }catch(error){await log.finish('failed');throw error}
     },
     async callback(provider,{state,code,denied=false}={}){
       if(!allowed.has(provider)||typeof state!=='string'||!statePattern.test(state))fail('SOCIAL_LINK_STATE_INVALID')
       if(denied!==true&&(typeof code!=='string'||!code||code.length>8192||/\s/.test(code)))fail('SOCIAL_OAUTH_CODE_INVALID')
+      // Claim and validate before correlating with a diagnostic attempt. Never trust raw state or a browser-supplied attempt ID.
       const linkId=await store.claim(provider,state)
+      const attempt=provider==='facebook'&&diagnostics?await safe(()=>diagnostics.findByLink(linkId)):null
+      const log=recorder(diagnostics,attempt?.platform==='facebook'?attempt.id:null)
+      log.mark({stage:'receive_callback',status:denied?'failed':'success',error:denied?new SocialOAuthError('SOCIAL_LINK_CALLBACK_FAILED'):undefined})
+      log.mark({stage:'validate_oauth_state',status:'success',source:'database'})
       try{
-        if(denied===true){await store.fail(linkId);return {status:'failed'}}
-        const a=adapter(provider)
-        let staged=false
+        if(denied===true){await store.fail(linkId);await log.finish('failed');return {status:'failed'}}
+        const a=await log.run('provider_configuration','backend',()=>adapter(provider))
+        let staged=false,stageAttempted=false
         async function stageRows(rows){
           if(staged)fail('SOCIAL_LINK_STAGE_INVALID',503)
-          await store.stage(linkId,rows)
+          stageAttempted=true
+          if(rows.length)log.mark({stage:'encrypt_token',status:'success'})
+          await log.run('stage_connections','database',()=>store.stage(linkId,rows))
           staged=true
           return {saved:rows.length,skipped:0}
         }
@@ -53,16 +101,21 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
         }}})
         if(provider==='facebook'){
           const context={provider:'facebook',actorId:'cross-browser',sessionBinding:linkId}
-          const service=createSocialOAuthAdmin({clock,facebook:a.facebook,grantedPermissions:a.grantedPermissions,profileLookup:a.profileLookup??null,accountStore,stateStore:{issue:async()=>fail('SOCIAL_LINK_STAGE_INVALID',503),consume:async(c,s)=>{if(c!==context||s!==state)fail('SOCIAL_LINK_STATE_INVALID');return true}}})
-          await service.complete(context,{state,code})
+          const service=createSocialOAuthAdmin({clock,facebook:a.facebook,grantedPermissions:a.grantedPermissions,profileLookup:a.profileLookup??null,accountStore,observeStage:log.mark,stateStore:{issue:async()=>fail('SOCIAL_LINK_STAGE_INVALID',503),consume:async(c,s)=>{if(c!==context||s!==state)fail('SOCIAL_LINK_STATE_INVALID');return true}}})
+          try{await service.complete(context,{state,code})}catch(error){
+            if(!stageAttempted&&error?.code==='SOCIAL_OAUTH_VAULT_UNAVAILABLE')log.mark({stage:'encrypt_token',status:'failed',error})
+            throw error
+          }
         }else{
           const account=await a.threads.complete(code)
           if(account?.platform!=='threads')fail('SOCIAL_THREADS_ACCOUNT_MISMATCH',403)
           await accountStore.importAdmin([account])
         }
-        if(!staged)fail('SOCIAL_LINK_NO_ACCOUNTS',422)
+        if(!staged){const error=new SocialOAuthError('SOCIAL_LINK_NO_ACCOUNTS',422);log.mark({stage:'stage_connections',status:'failed',error});throw error}
+        log.mark({stage:'review_confirm',status:'waiting',source:'admin'})
+        await log.finish('review')
         return {status:'review'}
-      }catch(error){try{await store.fail(linkId)}catch{}throw error}
+      }catch(error){try{await store.fail(linkId)}catch{}await log.finish('failed');throw error}
     }
   }
 }
