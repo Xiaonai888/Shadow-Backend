@@ -51,8 +51,62 @@ export function invalidateSmartPdfCatalog() {
   pending.clear()
   counts.clear()
 }
+export async function getSmartPdfCatalogCount({
+  language = 'km',
+  db = supabase,
+  now = Date.now(),
+} = {}) {
+  const selected = validLanguage(language)
+  const key = `${selected}`
+  const cacheable = db === supabase
+  const version = epoch
+  const pendingKey = `count:${version}:${selected}`
 
-export async function getSmartPdfCatalogCount({ language = 'km', db = supabase, now = Date.now() } = {}) {
+  if (cacheable) {
+    const current = counts.get(key)
+
+    if (current && current.expiresAt > now) {
+      return current.value
+    }
+
+    if (pending.has(pendingKey)) {
+      return pending.get(pendingKey)
+    }
+  }
+
+  const task = (async () => {
+    const { count, error } = await db
+      .from('author_store_products')
+      .select('id', { count: 'exact', head: true })
+      .eq('product_type', 'pdf')
+      .eq('status', 'active')
+      .eq('novel_type', SMART_PDF_LANGUAGE_NAMES[selected])
+
+    if (error) throw error
+
+    const value = Math.max(0, Number(count) || 0)
+
+    if (cacheable && epoch === version) {
+      counts.set(key, {
+        value,
+        expiresAt: Date.now() + SMART_PDF_POLICY.catalogCacheMs,
+      })
+    }
+
+    return value
+  })()
+
+  if (cacheable) pending.set(pendingKey, task)
+
+  try {
+    return await task
+  } finally {
+    if (pending.get(pendingKey) === task) {
+      pending.delete(pendingKey)
+    }
+  }
+}
+{ language = 'km', db = supabase, now = Date.now() } = {}) {
   const selected = validLanguage(language)
   const key = `${selected}`
   const current = db === supabase ? counts.get(key) : null
