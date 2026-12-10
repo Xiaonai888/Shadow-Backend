@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {createLearningTokenIssuer} from './learningTokenIssuer.js';
+import {learningTokenConfig} from './learningTokenPolicy.js';
+import {createActiveAuthorCheck,createLearningTokenHandler} from './learningTokenHandler.js';
+import {createLearningAuthenticator} from '../../../supabase/functions/shadow-dictionary-learning-submit/learningSubmitAuth.mjs';
+const secret='fixture-signing-key-'.repeat(3),scopeSecret='fixture-scope-key-'.repeat(3),now=()=>1800000000000,iat=now()/1000;
+const issue=createLearningTokenIssuer({secret,now});
+const user={type:'reader',user_id:'author-123',session_id:'s',device_id:'d',jwt_id:'j',exp:iat+3600};
+const auth=createLearningAuthenticator({signingSecret:secret,scopeSecret,crypto:webcrypto,now});
+function response(){return {headers:{},set(k,v){this.headers[k]=v;return this;},status(n){this.code=n;return this;},json(b){this.body=b;return this;}};}
+const handler=(extra={})=>createLearningTokenHandler({enabled:true,issue,isActiveAuthor:async()=>true,...extra});
+test('issuer interoperates with the actual Edge authenticator',async()=>{const t=issue({subject:user.user_id,sessionExpiresAt:user.exp});assert.equal(t.expiresAt,(iat+600)*1000);assert.match(await auth('Bearer '+t.token),/^[a-f0-9]{64}$/);});
+test('token expires no later than the authenticated session',()=>{assert.equal(issue({subject:user.user_id,sessionExpiresAt:iat+20}).expiresAt,(iat+20)*1000);assert.throws(()=>issue({subject:user.user_id,sessionExpiresAt:iat}));});
+test('tampered token and expired token rejected by Edge',async()=>{const t=issue({subject:user.user_id,sessionExpiresAt:user.exp});const parts=t.token.split('.');parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);await assert.rejects(auth('Bearer '+parts.join('.')));const later=createLearningAuthenticator({signingSecret:secret,scopeSecret,crypto:webcrypto,now:()=>t.expiresAt});await assert.rejects(later('Bearer '+t.token));});
+test('disabled by default; reject shared main or scope key',()=>{assert.equal(learningTokenConfig({}).enabled,false);for(const key of ['JWT_SECRET','SHADOW_DICTIONARY_LEARNING_SCOPE_SECRET'])assert.equal(learningTokenConfig({SHADOW_DICTIONARY_LEARNING_UPLOAD_ENABLED:'true',SHADOW_DICTIONARY_LEARNING_SIGNING_SECRET:secret,[key]:secret}).enabled,false);assert.equal(learningTokenConfig({SHADOW_DICTIONARY_LEARNING_UPLOAD_ENABLED:'true',SHADOW_DICTIONARY_LEARNING_SIGNING_SECRET:secret}).enabled,true);});
+test('anonymous, admin and incomplete sessions denied',async()=>{for(const u of [undefined,{...user,type:'admin'},{...user,session_id:null}]){const r=response();await handler()({user:u},r);assert.equal(r.code,401);}});
+test('request body cannot override the authenticated subject or send text',async()=>{const r=response();await handler()({user,body:{user_id:'other',word:'test'}},r);assert.equal(r.code,400);});
+test('non-author denied; database error fails closed without details',async()=>{for(const [check,code] of [[async()=>false,403],[async()=>{throw Error('private database detail');},503]]){const r=response();await handler({isActiveAuthor:check})({user},r);assert.equal(r.code,code);assert.equal(JSON.stringify(r.body).includes('private'),false);}});
+test('successful response private and Edge compatible',async()=>{const r=response();await handler()({user,body:{}},r);assert.equal(r.code,200);assert.equal(r.headers['Cache-Control'],'private, no-store');assert.equal(r.body.ok,true);assert.match(await auth('Bearer '+r.body.data.token),/^[a-f0-9]{64}$/);});
+test('active author lookup is scoped and bounded',async()=>{const calls=[];const db={from(v){calls.push(['from',v]);return this;},select(v){calls.push(['select',v]);return this;},eq(...a){calls.push(a);return this;},async limit(v){calls.push(['limit',v]);return {data:[{id:'p'}]};}};assert.equal(await createActiveAuthorCheck(db)(user.user_id),true);assert.deepEqual(calls,[['from','author_pages'],['select','id'],['user_id',user.user_id],['status','active'],['limit',1]]);});
+test('disabled handler makes no eligibility request',async()=>{const r=response();await handler({enabled:false,isActiveAuthor:async()=>{throw Error('unexpected');}})({user},r);assert.equal(r.code,503);assert.equal(r.body.code,'LEARNING_DISABLED');});
