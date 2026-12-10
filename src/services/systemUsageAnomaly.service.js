@@ -553,14 +553,24 @@ function severityFor({
   )
 
   const peakRatio = Math.max(
-    Number.isFinite(byteRatio) ? byteRatio : RATIO_THRESHOLD * 2,
-    Number.isFinite(requestRatio)
-      ? requestRatio
-      : RATIO_THRESHOLD * 2,
-    Number.isFinite(errorRatio)
-      ? errorRatio
-      : ERROR_RATIO_THRESHOLD * 2
-  )
+  signals.includes('bytes_spike')
+    ? (Number.isFinite(byteRatio)
+        ? byteRatio
+        : RATIO_THRESHOLD * 2)
+    : 0,
+
+  signals.includes('request_spike')
+    ? (Number.isFinite(requestRatio)
+        ? requestRatio
+        : RATIO_THRESHOLD * 2)
+    : 0,
+
+  signals.includes('error_spike')
+    ? (Number.isFinite(errorRatio)
+        ? errorRatio
+        : ERROR_RATIO_THRESHOLD * 2)
+    : 0
+)
 
   if (signals.length >= 2 || peakRatio >= RATIO_THRESHOLD * 2) {
     return 'high'
