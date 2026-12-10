@@ -242,6 +242,7 @@ import { startSystemUsageIncidentService } from './src/services/systemUsageIncid
 import { startSystemUsageRegressionWatch } from './src/services/systemUsageRegression.service.js'
 import adminAppSettingsRoutes from './src/routes/adminAppSettings.routes.js'
 import adminSmartDictionaryRoutes from './src/routes/adminSmartDictionary.routes.js'
+import learningTokenRoutes from './src/services/smartDictionary/learningTokenRoute.js'
 import publicAppSettingsRoutes from './src/routes/publicAppSettings.routes.js'
 import publicCountrySettingsRoutes from './src/routes/publicCountrySettings.routes.js'
 import { backendOriginAudit } from './src/middleware/backendOriginAudit.middleware.js'
@@ -1369,6 +1370,7 @@ app.use('/api/games', readerReadSpamGuard, gameSettingsRoutes)
 app.use('/api/admin/games', adminGameSettingsRoutes)
 app.use('/api/admin/apps', adminAppSettingsRoutes)
 app.use('/api/admin/smart-dictionary', adminSmartDictionaryRoutes)
+app.use('/api/dictionary-learning', learningTokenRoutes)
 app.use('/api/admin/work', adminWorkRoutes)
 
 if (securityReportsAdminRouter) {
