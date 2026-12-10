@@ -2,20 +2,92 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildReleaseArtifact} from './dictionaryRelease.js';
 import {createDictionaryPublisher} from './dictionaryPublisher.js';
-import {MANIFEST_KEY,createDictionaryStaticStore} from './dictionaryStaticStore.js';
 import {createDictionaryGemini} from './dictionaryGemini.js';
 import {createDictionaryAdminHandlers} from './dictionaryAdminHandlers.js';
 const id='00000000-0000-4000-8000-000000000001',id2='00000000-0000-4000-8000-000000000002';
 const empty=()=>({allowedWords:[],corrections:[],grammarRules:[]});
 const artifact=(id,rev=0)=>buildReleaseArtifact({releaseId:id,draftRevision:rev,payload:{schema:1,km:empty(),en:{...empty(),allowedWords:['Shadow']}}});
-function fixture(){let seq=0;const records=new Map();const state={generation:0,active_release_id:null,draft_revision:0};let failManifest=false;const history=new Set();const store={async read(k){return records.get(k)??null;},async write(k,b,{etag=null}={}){if(failManifest&&k===MANIFEST_KEY)throw Error('offline');if((records.get(k)?.etag??null)!==etag)return false;records.set(k,{bytes:Buffer.from(b),etag:String(++seq)});return true;}};const repository={async state(){return {...state};},async activate(admin,id,expected,rollback){assert.equal(expected,state.generation);if(rollback&&!history.has(id))throw Error('not activated');history.add(id);if(state.active_release_id!==id){state.active_release_id=id;state.generation++;}return {releaseId:id,generation:state.generation};}};const service={async getArtifact(id){return artifact(id);}};return {state,records,store,repository,service,publisher:createDictionaryPublisher({store,repository,service}),fail(v){failManifest=v;}};}
-test('publish immutable release, verify bytes, and publish manifest',async()=>{const f=fixture();const x=await f.publisher.publish('owner',id,{expectedGeneration:0});assert.equal(x.publication.status,'published');assert.equal(x.publication.generation,1);assert.equal(f.records.size,2);assert.equal((await f.publisher.status()).publication,'published');assert.equal((await f.publisher.reconcile()).releaseId,id);});
-test('storage failure after DB activation returns pending and reconcile recovers',async()=>{const f=fixture();f.fail(true);const x=await f.publisher.publish('owner',id,{expectedGeneration:0});assert.equal(x.publication.status,'pending');assert.equal(f.state.generation,1);f.fail(false);assert.equal((await f.publisher.reconcile()).status,'published');});
-test('immutable bytes mismatch blocks activation',async()=>{const f=fixture();f.records.set(artifact(id).objectKey,{bytes:Buffer.from('tampered'),etag:'old'});await assert.rejects(f.publisher.publish('owner',id,{expectedGeneration:0}),/verification failed/);assert.equal(f.state.generation,0);});
-test('rollback advances generation and never overwrites immutable bytes',async()=>{const f=fixture();await f.publisher.publish('owner',id,{expectedGeneration:0});await f.publisher.publish('owner',id2,{expectedGeneration:1});const r=await f.publisher.rollback('owner',id,{expectedGeneration:2});assert.equal(r.publication.generation,3);assert.equal(r.publication.releaseId,id);assert.equal(f.records.size,3);await assert.rejects(f.publisher.publish('owner',id2,{expectedGeneration:1}),e=>e.status===409);});
-test('reconcile does not replace a higher generation manifest',async()=>{const f=fixture();await f.publisher.publish('owner',id,{expectedGeneration:0});const old=f.records.get(MANIFEST_KEY);f.state.generation=0;await assert.rejects(f.publisher.reconcile());assert.equal(f.records.get(MANIFEST_KEY),old);});
-test('conditional conflict retries against latest generation',async()=>{const f=fixture();const original=f.store.write;let raced=false;f.store.write=async(k,b,o)=>{if(k===MANIFEST_KEY&&!raced){raced=true;f.state.active_release_id=id2;f.state.generation=2;return false;}return original(k,b,o);};const r=await f.publisher.publish('owner',id,{expectedGeneration:0});assert.equal(r.publication.releaseId,id2);assert.equal(r.publication.generation,2);});
-test('R2 adapter sets no-store, immutable cache, and CAS headers; bounds reads',async()=>{const sent=[];class Get{constructor(input){this.input=input;}}class Put{constructor(input){this.input=input;}}const s=createDictionaryStaticStore({bucket:'dictionary',GetObjectCommand:Get,PutObjectCommand:Put,send:async c=>{sent.push(c.input);if(c instanceof Get)return {ContentLength:2,ETag:'etag',Body:(async function*(){yield Buffer.from('{}');})()};}});assert.equal((await s.read(MANIFEST_KEY)).bytes.toString(),'{}');await s.write(MANIFEST_KEY,Buffer.from('{}'),{etag:'etag'});assert.equal(sent.at(-1).IfMatch,'etag');assert.match(sent.at(-1).CacheControl,/no-store/);await s.write(artifact(id).objectKey,artifact(id).bytes);assert.equal(sent.at(-1).IfNoneMatch,'*');assert.match(sent.at(-1).CacheControl,/immutable/);await assert.rejects(s.write(artifact(id).objectKey,Buffer.from('{}'),{etag:'x'}));});
+function fixture() {
+  const state = { generation: 0, active_release_id: null, draft_revision: 0 };
+  const history = new Set();
+  const repository = {
+    async state() { return {...state}; },
+    async activate(admin, id, expected, rollback) {
+      assert.equal(admin, 'owner');
+      assert.equal(expected, state.generation);
+      if (rollback && !history.has(id)) throw Error('Not previously published');
+      history.add(id);
+      if (state.active_release_id !== id) {
+        state.active_release_id = id;
+        state.generation++;
+      }
+      return {releaseId: id, generation: state.generation};
+    }
+  };
+  const service = { async getArtifact(id) { return artifact(id); } };
+  const publisher = createDictionaryPublisher({repository, service});
+  return {state, repository, service, publisher};
+}
+
+test('Supabase dictionary starts empty', async () => {
+  const f = fixture();
+  const result = await f.publisher.status();
+  assert.equal(result.publication, 'empty');
+  assert.equal(result.manifest, null);
+});
+
+test('publishes directly through Supabase', async () => {
+  const f = fixture();
+  const result = await f.publisher.publish('owner', id, {expectedGeneration: 0});
+  assert.equal(result.publication.status, 'published');
+  assert.equal(result.publication.generation, 1);
+  assert.equal(f.state.active_release_id, id);
+  assert.equal(result.publication.sha256, artifact(id).sha256);
+  assert.equal(result.publication.byteLength, artifact(id).byteLength);
+  assert.equal(Object.hasOwn(result.publication, 'objectKey'), false);
+  const status = await f.publisher.status();
+  assert.equal(status.publication, 'published');
+  assert.deepEqual(status.manifest, {
+    schema: 1, generation: 1, releaseId: id,
+    sha256: artifact(id).sha256, byteLength: artifact(id).byteLength
+  });
+});
+
+test('invalid dictionary blocks activation', async () => {
+  const f = fixture();
+  f.service.getArtifact = async () => { throw Error('Invalid dictionary'); };
+  await assert.rejects(f.publisher.publish('owner', id, {expectedGeneration: 0}), /Invalid dictionary/);
+  assert.equal(f.state.generation, 0);
+  assert.equal(f.state.active_release_id, null);
+});
+
+test('rollback advances dictionary generation', async () => {
+  const f = fixture();
+  await f.publisher.publish('owner', id, {expectedGeneration: 0});
+  await f.publisher.publish('owner', id2, {expectedGeneration: 1});
+  const result = await f.publisher.rollback('owner', id, {expectedGeneration: 2});
+  assert.equal(result.publication.generation, 3);
+  assert.equal(result.publication.releaseId, id);
+  assert.equal(f.state.active_release_id, id);
+});
+
+test('rejects stale dictionary generation', async () => {
+  const f = fixture();
+  await f.publisher.publish('owner', id, {expectedGeneration: 0});
+  await assert.rejects(f.publisher.publish('owner', id2, {expectedGeneration: 0}), error => error.status === 409);
+  assert.equal(f.state.active_release_id, id);
+});
+
+test('reconcile only reads Supabase publication', async () => {
+  const f = fixture();
+  await f.publisher.publish('owner', id, {expectedGeneration: 0});
+  f.repository.activate = async () => { throw Error('Unexpected write'); };
+  const result = await f.publisher.reconcile();
+  assert.equal(result.status, 'published');
+  assert.equal(result.generation, 1);
+  assert.equal(result.releaseId, id);
+});
+
 test('Gemini disabled by default; validated suggestion creates draft only',async()=>{let call;const service={state:async()=>({draft_revision:0}),createGeneratedDraft:async(...a)=>{call=a;return {status:'draft'};}};const input={expectedRevision:0,language:'en',kind:'correction',source:'recieve'};const env={SHADOW_DICTIONARY_GEMINI_ENABLED:'true',SHADOW_DICTIONARY_GEMINI_MODEL:'gemini-test',SHADOW_DICTIONARY_GEMINI_API_KEY:'fixture'};const fetcher=async(url,request)=>{assert.match(url,/^https:\/\/generativelanguage.googleapis.com\//);assert.equal(request.headers['x-goog-api-key'],'fixture');return new Response(JSON.stringify({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({accepted:true,source:'recieve',replacement:'receive',safe:true})}]}}]}));};assert.equal(createDictionaryGemini({service,env:{}}).status().enabled,false);await assert.rejects(createDictionaryGemini({service,env:{},fetcher}).generateDraft('owner',input));await createDictionaryGemini({service,env,fetcher}).generateDraft('owner',input);assert.equal(call[0],'owner');assert.equal(call[1].replacement,'receive');assert.equal(call[1].safe,false);assert.equal(call[2],'gemini');});
 test('Gemini rejects invalid suggestion without saving',async()=>{let saved=false;const service={state:async()=>({draft_revision:0}),createGeneratedDraft:async()=>{saved=true;}};const g=createDictionaryGemini({service,env:{SHADOW_DICTIONARY_GEMINI_ENABLED:'true',SHADOW_DICTIONARY_GEMINI_MODEL:'gemini-test',SHADOW_DICTIONARY_GEMINI_API_KEY:'fixture'},fetcher:async()=>new Response(JSON.stringify({candidates:[{finishReason:'STOP',content:{parts:[{text:'{"accepted":true,"source":"other","replacement":"receive"}'}]}}]}))});await assert.rejects(g.generateDraft('owner',{expectedRevision:0,language:'en',kind:'correction',source:'recieve'}));assert.equal(saved,false);});
 test('admin handlers deny non-owner and never trust request identity',async()=>{let passed;const h=createDictionaryAdminHandlers({service:{create:(a,x)=>{passed=a;return x;}},publisher:{},gemini:{}});function res(){return {set(){},status(n){this.code=n;return this;},json(b){this.body=b;return b;}};}const denied=res();await h.create({admin:{role:'staff',admin_id:'staff'},body:{admin:'fake'}},denied);assert.equal(denied.code,403);const ok=res();await h.create({admin:{role:'owner',admin_id:'real'},body:{admin:'fake'}},ok);assert.equal(passed,'real');assert.equal(ok.body.ok,true);});
