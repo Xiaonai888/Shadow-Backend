@@ -106,21 +106,6 @@ export async function getSmartPdfCatalogCount({
     }
   }
 }
-{ language = 'km', db = supabase, now = Date.now() } = {}) {
-  const selected = validLanguage(language)
-  const key = `${selected}`
-  const current = db === supabase ? counts.get(key) : null
-  if (current && current.expiresAt > now) return current.value
-  const { count, error } = await db.from('author_store_products')
-    .select('id', { count: 'exact', head: true })
-    .eq('product_type', 'pdf')
-    .eq('status', 'active')
-    .eq('novel_type', SMART_PDF_LANGUAGE_NAMES[selected])
-  if (error) throw error
-  const value = Math.max(0, Number(count) || 0)
-  if (db === supabase) counts.set(key, { value, expiresAt: Date.now() + SMART_PDF_POLICY.catalogCacheMs })
-  return value
-}
 
 export async function readSmartPdfCandidatePage({
   language = 'km', offset = 0, limit = SMART_PDF_POLICY.pageSize,
