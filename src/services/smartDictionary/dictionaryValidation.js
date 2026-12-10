@@ -29,7 +29,15 @@ function prepareKhmerOptions(options = {}) {
     const old = corrections.get(wrong);
     corrections.set(wrong, {wrong, correct, safe: r.safe === true && (!old || old.safe)});
   }
-  const grammarRules = new Map();
+  for (const r of corrections.values()) {
+  if (corrections.has(r.correct)) {
+    throw new Error(
+      `Correction target is also marked wrong: ${r.correct}`
+    );
+  }
+}
+
+const grammarRules = new Map();
   for (const r of list(options.grammarRules, 2000, 'grammar rules')) {
     if (!validText(r?.wrong, 256) || !validText(r?.correct, 256) || !KH_CHAR.test(r.wrong) || !KH_CHAR.test(r.correct) || r.wrong === r.correct) throw new Error('Invalid grammar rule');
     if (grammarRules.has(r.wrong) && grammarRules.get(r.wrong).correct !== r.correct) throw new Error(`Conflicting grammar rule: ${r.wrong}`);
