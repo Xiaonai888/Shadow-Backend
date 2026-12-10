@@ -3,9 +3,11 @@ import { buildDatabaseIoInterval, buildDatabaseIoReport } from './databaseIoEvid
 import { archiveDatabaseIoInterval, getDatabaseIoArchiveState } from './databaseIoHistory.service.js'
 import { attachDatabaseIoEvidence } from './databaseIoCorrelatedReport.service.js'
 
-const PERIOD_MS = 15 * 60 * 1000
+const PERIOD_MS = 25 * 60 * 1000
 const TIMEOUT_MS = 12000
-const MAX_INTERVALS = 96
+const MAX_INTERVALS = Math.ceil(
+  (24 * 60 * 60 * 1000) / PERIOD_MS
+)
 let timer = null, running = false, active = false, generation = 0, failures = 0
 let baseline = null, history = [], lastSuccess = null, lastAttempt = null, lastError = null
 let lastArchiveAttempt = null
@@ -81,6 +83,6 @@ export function stopDatabaseIoMonitor() {
 
 export function getDatabaseIoReport() {
   const archive = getDatabaseIoArchiveState()
-  const report = buildDatabaseIoReport(history.slice(), { enabled: active, sampling: running, last_attempt: lastAttempt, last_success: lastSuccess, last_error: lastError, consecutive_failures: failures, interval_minutes: 15, storage: archive.configured ? 'process_memory_and_private_r2' : 'process_memory_only', archive, last_archive_attempt: lastArchiveAttempt, retention_intervals: MAX_INTERVALS })
+  const report = buildDatabaseIoReport(history.slice(), { enabled: active, sampling: running, last_attempt: lastAttempt, last_success: lastSuccess, last_error: lastError, consecutive_failures: failures, interval_minutes: PERIOD_MS / 60000, storage: archive.configured ? 'process_memory_and_private_r2' : 'process_memory_only', archive, last_archive_attempt: lastArchiveAttempt, retention_intervals: MAX_INTERVALS })
   return { ...report, interpretation: { ...report.interpretation, error_correlation: 'Traffic evidence captured at sampling time when diagnostic hooks are connected; candidate associations only.' } }
 }
