@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac,webcrypto} from 'node:crypto';
+import {createLearningAuthenticator} from './learningSubmitAuth.mjs';
+import {createLearningSubmitHandler} from './learningSubmit.mjs';
+import {validateBatch} from './learningSubmitValidation.mjs';
+const signingSecret='s'.repeat(64),scopeSecret='q'.repeat(64),now=1700000000000,t=now/1000;
+const origin='https://shadow.example.test',batchId='00000000-0000-4000-8000-000000000001';
+const batch={schema:1,batchId,words:[{language:'en',word:'recieve'},{language:'km',word:'អារម្មណ៏'}]};
+function jwt(claims={},header={alg:'HS256',typ:'JWT'},secret=signingSecret){const b=x=>Buffer.from(JSON.stringify(x)).toString('base64url');const msg=b(header)+'.'+b({iss:'shadow-backend',aud:'shadow-dictionary-learning',sub:'author-123',scope:'dictionary:submit',iat:t,exp:t+3600,...claims});return 'Bearer '+msg+'.'+createHmac('sha256',secret).update(msg).digest('base64url');}
+const authenticate=createLearningAuthenticator({signingSecret,scopeSecret,crypto:webcrypto,now:()=>now});
+const req=(body=batch,auth=jwt(),o=origin,method='POST')=>new Request('https://project.example.test/submit',{method,headers:{Origin:o,Authorization:auth,'Content-Type':'application/json'},...(method==='POST'?{body:typeof body==='string'?body:JSON.stringify(body)}:{})});
+function fixture(extra={}){const calls=[];const handler=createLearningSubmitHandler({enabled:true,origins:[origin],authenticate,submit:async x=>{calls.push(x);return {schema:1,batchId:x.p_batch_id,status:'accepted'};},...extra});return {handler,calls};}
+test('valid dedicated token produces stable private scope',async()=>{const a=await authenticate(jwt());assert.match(a,/^[a-f0-9]{64}$/);assert.equal(a,await authenticate(jwt({iat:t-1,exp:t+10})));assert.notEqual(a,await authenticate(jwt({sub:'other'})));});
+test('reject wrong signature, scope, audience, expiry, lifetime and algorithm',async()=>{for(const a of [jwt({},undefined,'x'.repeat(64)),jwt({scope:'admin'}),jwt({aud:'other'}),jwt({exp:t}),jwt({exp:t+3601}),jwt({iat:t+31,exp:t+100}),jwt({},{alg:'none',typ:'JWT'}),'Bearer sb_publishable_test'])await assert.rejects(authenticate(a));});
+test('reject unexpected claims and same secrets',async()=>{await assert.rejects(authenticate(jwt({role:'admin'})));await assert.rejects(createLearningAuthenticator({signingSecret,scopeSecret:signingSecret,crypto:webcrypto,now:()=>now})(jwt()));});
+test('valid submission uses exact SQL RPC fields and no identity in response',async()=>{const f=fixture(),r=await f.handler(req());assert.equal(r.status,200);assert.deepEqual(await r.json(),{schema:1,batchId,status:'accepted'});assert.deepEqual(f.calls,[{p_scope:await authenticate(jwt()),p_batch_id:batchId,p_words:batch.words}]);assert.equal(r.headers.get('access-control-allow-origin'),origin);});
+test('disabled and unauthenticated requests never submit',async()=>{const f=fixture({enabled:false});assert.equal((await f.handler(req())).status,503);assert.equal(f.calls.length,0);const g=fixture();assert.equal((await g.handler(req(batch,'Bearer invalid'))).status,401);assert.equal(g.calls.length,0);});
+test('CORS, preflight and methods',async()=>{const f=fixture();assert.equal((await f.handler(req(batch,jwt(),'https://wrong.test'))).status,403);assert.equal((await f.handler(req(batch,jwt(),origin,'OPTIONS'))).status,204);assert.equal((await f.handler(req(batch,jwt(),origin,'GET'))).status,405);assert.equal(f.calls.length,0);});
+test('reject manuscript fields, malformed words, duplicate words and oversize body',async()=>{const f=fixture();for(const bad of [{...batch,episode:'private'},{...batch,words:[{language:'en',word:'a sentence'}]},{...batch,words:[batch.words[0],batch.words[0]]},{...batch,words:[{...batch.words[0],text:'private'}]},'x'.repeat(9000)])assert.equal((await f.handler(req(bad))).status,400);assert.equal(f.calls.length,0);assert.throws(()=>validateBatch({...batch,words:[]}));});
+test('quota and queue failures never acknowledge',async()=>{for(const [code,status] of [['DAILY_LIMIT',429],['QUEUE_FULL',503],['UNKNOWN',503]]){const f=fixture({submit:async()=>{throw Object.assign(Error('private error'),{code});}});const r=await f.handler(req());assert.equal(r.status,status);assert.equal(JSON.stringify(await r.json()).includes('private error'),false);}});
+test('bad database receipt rejected',async()=>{const f=fixture({submit:async()=>({schema:1,batchId,status:'accepted',extra:'private'})});assert.equal((await f.handler(req())).status,503);});
