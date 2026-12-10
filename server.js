@@ -67,6 +67,7 @@ import { createMemberContentRuntime } from './src/middleware/memberContentRuntim
 import { pruneOldCharacterViews } from './src/services/authorCharacterDiscovery.service.js'
 import adminCharacterRegistrationRoutes from './src/routes/adminCharacterRegistration.routes.js'
 import { startAuthorCharacterMediaCleanup } from './src/services/authorCharacterMediaCleanup.service.js'
+import { startRelationshipCoverCleanup } from './src/services/characterRelationships/coverCleanupScheduler.js'
 import authorPreOrderReportsRoutes from './src/routes/authorPreOrderReports.routes.js'
 import adminIncomeRoutes from './src/routes/adminIncome.routes.js'
 import { startAdminMediaJobWorker } from './src/services/adminMediaJobRuntime.service.js'
@@ -1459,6 +1460,7 @@ app.listen(PORT, () => {
   console.log(`Shadow Backend running on port ${PORT}`)
   startAuthorStoriesCleanup()
   startAuthorCharacterMediaCleanup()
+  startRelationshipCoverCleanup()
   startCharacterSeoPublisher()
   startStorySeoScheduler()
   let characterViewPruneRunning = false
