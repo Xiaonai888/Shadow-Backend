@@ -33,11 +33,11 @@ export function createSellerBrowserCapabilities({db,env=process.env,now=Date.now
       let value=OFF
       try {
         const {data,error}=await db.from('shadow_seller_policy_v1')
-          .select('enabled,author_eligibility_mode,seller_discount_eligibility_mode')
+          .select('enabled,profile_enabled,author_eligibility_mode,seller_discount_eligibility_mode')
           .eq('id',1).maybeSingle()
         if(JSON.stringify(config())!==key)return OFF
-        if(!error && data?.enabled===true) {
-          const ready=flags.full && data.author_eligibility_mode==='automatic' &&
+        if(!error && (data?.enabled===true || data?.profile_enabled===true)) {
+          const ready=flags.full && data.enabled===true && data.author_eligibility_mode==='automatic' &&
             data.seller_discount_eligibility_mode==='same_as_referral'
           value=Object.freeze({ready,profileReady:true,trackingReady:ready,
             avatarReady:ready&&flags.avatar,walletReady:ready&&flags.wallet})
