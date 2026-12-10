@@ -6,6 +6,7 @@ import { ReferralError, requireUuid, pageNumber, historyKind, withdrawalStatus, 
 import { reportMonth, reportStatus } from '../services/referralAdminReportRepository.service.js'
 
 import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
+import { attachReferralRewardDisplay } from '../services/referralRewardDisplay.service.js'
 import { registerReferralPrivateQrRoutes } from '../services/referralPrivateQr.service.js'
 import { registerReferralOwnerReviewRoutes } from '../services/referralOwnerReview.service.js'
 import { registerReferralManualSettlementRoutes } from '../services/referralManualSettlement.service.js'
@@ -51,7 +52,15 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
   readerRouter.use(requireUser,readerLimit)
   adminRouter.use(requireAdmin,ownerOnly,adminLimit)
   const user=req=>requireUuid(req.user?.user_id)
-  readerRouter.get('/overview',handle(async req=>{queryFields(req);return object(await read('overview',{user:user(req)}))}))
+  readerRouter.get('/overview', handle(async req => {
+  queryFields(req)
+
+  const overview = object(
+    await read('overview', { user: user(req) })
+  )
+
+  return attachReferralRewardDisplay(db, overview)
+}))
   for(const action of ['readers','history','rewards','withdrawals']) {
     readerRouter.get('/'+action,handle(async req=>{
       const q=queryFields(req,action==='history'?['page','kind']:['page'])
