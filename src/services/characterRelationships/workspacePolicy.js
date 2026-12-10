@@ -11,6 +11,8 @@ const actionFields = Object.freeze({
   edit_connection: ['character_id','anchor_id','label'],
   disconnect: ['character_id','anchor_id'],
   move: ['character_id','anchor_id','position','label','replace_source_id','include_branch'],
+  swap_order: ['character_id','anchor_id'],
+  relocate: ['character_id','scope','target_level','allow_edge_changes'],
 })
 function exact(body, fields) {
   const b = bodyObject(body)
@@ -27,6 +29,19 @@ export function workspaceOperations(value) {
     exact(b, ['action', ...actionFields[b.action]])
     const action = b.action, character_id = uuid(b.character_id)
     const op = { action, character_id }
+    // Position edits are staged in the existing draft log, not written directly.
+    if (action === 'swap_order') {
+      op.anchor_id = uuid(b.anchor_id)
+      if (op.anchor_id === character_id) throw invalid()
+      return op
+    }
+    if (action === 'relocate') {
+      op.scope = choice(b.scope, ['character','branch','level'])
+      op.target_level = integer(b.target_level, 0, 9999)
+      if (b.allow_edge_changes !== undefined && typeof b.allow_edge_changes !== 'boolean') throw invalid()
+      op.allow_edge_changes = b.allow_edge_changes ?? false
+      return op
+    }
     if (action === 'add' || action === 'edit') op.display_name = string(b.display_name, 200)
     if (action === 'add' || ['connect','edit_connection','disconnect','move'].includes(action)) {
       const anchor = uuid(b.anchor_id, action === 'add')

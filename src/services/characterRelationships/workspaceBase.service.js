@@ -32,9 +32,12 @@ export function createWorkspaceBaseService({enabled=workspaceEnabled,structure=g
     if(!Array.isArray(list.items)||list.items.length!==expected||list.has_more!==(offset+expected<list.used))throw workspaceUnavailable()
     const seen=new Set(),items=list.items.map(row=>{
       if(!row||!isId(row.character_id)||seen.has(row.character_id)||typeof row.display_name!=='string'||!row.display_name.trim()||Array.from(row.display_name).length>200||!validInteger(row.level,0,9999)||typeof row.available!=='boolean')throw workspaceUnavailable()
+      // Nullable for pre-existing members; old RPC responses may omit the field.
+      const layout_order = row.layout_order === undefined ? null : row.layout_order
+      if (layout_order !== null && !validInteger(layout_order,1,10000)) throw workspaceUnavailable()
       seen.add(row.character_id)
       // No raw media refs or signed URLs in the draft base.
-      return {character_id:row.character_id,display_name:row.display_name,level:row.level,available:row.available}
+      return {character_id:row.character_id,display_name:row.display_name,level:row.level,layout_order,available:row.available}
     })
     const connections=[],edgeIds=new Set(),pairs=new Set(),counts=new Map(),ids=[...seen]
     for(let i=0;i<ids.length;i+=5){

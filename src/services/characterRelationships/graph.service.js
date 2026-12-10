@@ -10,8 +10,12 @@ export async function grantMemberProfiles(rows) {
       if (!row || typeof row !== 'object') throw unavailable()
       const { profile_url, character_id, name, display_name, level, available, visibility } = row
       if (typeof character_id !== 'string') throw unavailable()
+      // Only member/graph projections carry layout_order; search/avatars need not.
+      const hasOrder = Object.hasOwn(row, 'layout_order')
+      const order = row.layout_order
+      if (hasOrder && order !== null && (!Number.isInteger(order) || order < 1 || order > 10000)) throw unavailable()
       const profile_media = profile_url ? await characterMediaGrant(profile_url, 'profile') : null
-      return { character_id, ...(typeof name === 'string' ? { name } : {}), ...(typeof display_name === 'string' ? { display_name } : {}), ...(Number.isInteger(level) ? { level } : {}), ...(typeof available === 'boolean' ? { available } : {}), ...(visibility === 'public' || visibility === 'private' ? { visibility } : {}), profile_media }
+      return { character_id, ...(typeof name === 'string' ? { name } : {}), ...(typeof display_name === 'string' ? { display_name } : {}), ...(Number.isInteger(level) ? { level } : {}), ...(hasOrder ? { layout_order: order } : {}), ...(typeof available === 'boolean' ? { available } : {}), ...(visibility === 'public' || visibility === 'private' ? { visibility } : {}), profile_media }
     }))
     items.push(...chunk)
   }
