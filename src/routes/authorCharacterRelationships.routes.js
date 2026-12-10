@@ -7,6 +7,7 @@ import * as graph from '../services/characterRelationships/graph.service.js'
 import * as purchases from '../services/characterRelationships/purchases.service.js'
 import * as labels from '../services/characterRelationships/labels.service.js'
 
+import workspaceOwnerRoutes from '../services/characterRelationships/workspaceOwnerRoutes.js'
 const router = express.Router()
 const options = { windowMs: 60000, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { ok: false, code: 'CR_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' } }
@@ -25,6 +26,7 @@ const handle = fn => async (req, res) => {
 }
 router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); res.set('X-Robots-Tag', 'noindex, noimageindex'); next() })
 router.use(ip, requireUser, account)
+router.use('/workspace', workspaceOwnerRoutes)
 router.get('/structures', handle((r,u) => structures.listStructures(u, r.query)))
 router.post('/structures', write, handle((r,u) => structures.createStructure(u, r.body)))
 router.get('/structures/:id', handle((r,u) => structures.getStructure(u, r.params.id)))
