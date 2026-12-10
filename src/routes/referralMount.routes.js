@@ -1,5 +1,6 @@
 // Single mount point. Until the full transaction/payment adapters are verified,
 // Each write group is separately gated. No admin payment transitions here.
+import { rateLimit } from 'express-rate-limit'
 import { referralPrivateResponse, referralDisabled } from './referralSecurity.middleware.js'
 import { bodyFields, queryFields, referralHandler as handle } from './referralHttp.js'
 import { ReferralError, requireUuid, pageNumber, historyKind, withdrawalStatus, paged, referralCode, requestKey, diamondAmount } from '../services/referralPolicy.service.js'
@@ -49,18 +50,24 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
   }
   if([requireUser,requireAdmin,readerLimit,adminLimit].some(f=>typeof f!=='function')) throw new TypeError('Referral auth and rate limit required')
   const read=createReferralReadRpc(db)
-  readerRouter.use(requireUser,readerLimit)
   adminRouter.use(requireAdmin,ownerOnly,adminLimit)
   const user=req=>requireUuid(req.user?.user_id)
-  readerRouter.get('/overview', handle(async req => {
-  queryFields(req)
-
-  const overview = object(
-    await read('overview', { user: user(req) })
-  )
-
-  return attachReferralRewardDisplay(db, overview)
-}))
+  // This endpoint has an additional policy read. Limit IP traffic before auth,
+  // then retain the existing authenticated reader limiter exactly once.
+  const overviewIpLimit = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    message: {ok:false,code:'REFERRAL_RATE_LIMITED',message:'Too many requests. Please try again later.'},
+  })
+  readerRouter.get('/overview', overviewIpLimit, requireUser, readerLimit, handle(async req => {
+    queryFields(req)
+    const overview = object(await read('overview', {user:user(req)}))
+    return attachReferralRewardDisplay(db, overview)
+  }))
+  // All remaining reader routes retain their original shared middleware.
+  readerRouter.use(requireUser,readerLimit)
   for(const action of ['readers','history','rewards','withdrawals']) {
     readerRouter.get('/'+action,handle(async req=>{
       const q=queryFields(req,action==='history'?['page','kind']:['page'])
