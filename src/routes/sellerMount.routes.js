@@ -18,7 +18,7 @@ export function createSellerWriteGuard(origins){
   return next()
  }
 }
-export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,qualifiedReadReady=false,codec,adminReady=false,requireAdmin,adminLimit,adminStatusReady=false,adminWriteLimit,adminOrigins}={}){
+export function createSellerReadRouters({Router,db,requireUser,readerLimit,ready=false,catalogReady=false,readerWriteLimit,readerOrigins,storyReady=false,publicReady=false,trackingReady=false,qualifiedReadReady=false,codec,adminReady=false,requireAdmin,adminLimit,adminStatusReady=false,adminWriteLimit,adminOrigins,referralCapabilities=null}={}){
  if(typeof Router!=='function')throw new TypeError('Existing Express Router required')
  const readerRouter=Router(),adminRouter=Router()
  readerRouter.use(sellerPrivate);adminRouter.use(sellerPrivate)
@@ -73,10 +73,18 @@ readerRouter.get(
     }
     return next()
   },
-  sellerHandler(req => {
-    sellerQuery(req)
-    return readCapabilities()
-  })
+  sellerHandler(async req => {
+  sellerQuery(req)
+
+  const capabilities = await readCapabilities()
+
+  return referralCapabilities
+    ? {
+        ...capabilities,
+        referral: referralCapabilities,
+      }
+    : capabilities
+})
 )
 
 if(ready!==true){
