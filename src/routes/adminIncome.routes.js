@@ -12,6 +12,7 @@ import { getAdminAuthorIncome, reconcileAdminAuthorIncome } from '../controllers
 import { getAdminAuthorIncomeTransactions } from '../controllers/adminAuthorIncomeTransactions.controller.js'
 import { getAdminShadowMallIncome } from '../controllers/adminShadowMallIncome.controller.js'
 import { getAdminAutoPostIncome } from '../controllers/adminAutoPostIncome.controller.js'
+import { getAdminSlotPurchaseIncome } from '../controllers/adminSlotPurchaseIncome.controller.js'
 import { streamAdminIncomeEvents, subscribeAdminIncomeChanges } from '../services/adminIncomeEvents.service.js'
 import { getAdminAuthorPageIncome } from '../controllers/adminAuthorPageIncome.controller.js'
 import {
@@ -366,6 +367,7 @@ router.post('/author-library/:productId/download', adminIncomePreAuthLimit, requ
 router.post('/author-library/:productId/read', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, readAdminAuthorLibraryPdf)
 router.get('/shadow-mall', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminShadowMallIncome)
 router.get('/auto-post', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminAutoPostIncome)
+router.get('/slot-purchases', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, getAdminSlotPurchaseIncome)
 const payoutPageUnlockLimit = createRateLimit({
   key: 'story-payout-page-unlock',
   windowMs: 60000,
