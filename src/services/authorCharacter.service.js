@@ -14,9 +14,35 @@ const errors = Object.freeze({
   CHARACTER_INVALID_RELATED_STORY: [400, 'Select a published story from your own author page.'],
 })
 
+function characterStoryTitleArgs(body) {
+  if (!body || !Object.hasOwn(body, 'story_title')) {
+    return {
+      p_story_title_set: false,
+      p_story_title: null
+    }
+  }
+
+  const value = body.story_title
+
+  if (
+    typeof value !== 'string' ||
+    Array.from(value.trim()).length > 200
+  ) {
+    throw characterError(
+      'CHARACTER_INVALID_PAYLOAD',
+      'Invalid story title.'
+    )
+  }
+
+  return {
+    p_story_title_set: true,
+    p_story_title: value.trim()
+  }
+}
+
 async function action(userId, operation, args = {}) {
   if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
-  const { data, error } = await supabase.rpc('author_character_action_v2', {
+  const { data, error } = await supabase.rpc('author_character_action_v3', {
     p_user_id: String(userId), p_action: operation, ...args,
   })
   if (error) {
@@ -39,10 +65,17 @@ export const listCharacters = (userId, query = {}) => action(userId, 'list', {
   p_page: bounded(query.page, 1, 100000), p_limit: bounded(query.limit, 20, 20),
 })
 export const createCharacter = (userId, body) => action(userId, 'create', {
-  p_request_id: characterUuid(body?.request_id), p_payload: characterInput(body), ...characterRelatedStoryArgs(body),
+  p_request_id: characterUuid(body?.request_id),
+  p_payload: characterInput(body),
+  ...characterRelatedStoryArgs(body),
+  ...characterStoryTitleArgs(body),
 })
+
 export const updateCharacter = (userId, id, body) => action(userId, 'update', {
-  p_id: characterUuid(id), p_payload: characterInput(body), ...characterRelatedStoryArgs(body),
+  p_id: characterUuid(id),
+  p_payload: characterInput(body),
+  ...characterRelatedStoryArgs(body),
+  ...characterStoryTitleArgs(body),
 })
 export const deleteCharacter = (userId, id) => action(userId, 'delete', { p_id: characterUuid(id) })
 // Existing compatibility export; media-direct finalize uses the separate v2 media service.
