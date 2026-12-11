@@ -13,7 +13,42 @@ export function createSellerWriteGuard(origins){
  const allowed=new Set(origins)
  return (req,res,next)=>{
   const origin=req.headers?.origin
-  if(typeof origin!=='string'||!allowed.has(origin))return res.status(403).json({ok:false,code:'SELLER_ORIGIN_DENIED'})
+  if (
+  typeof origin !== 'string' ||
+  !allowed.has(origin)
+) {
+  let originState = 'NOT_ALLOWED'
+  let receivedOrigin = null
+
+  if (typeof origin !== 'string' || !origin) {
+    originState = 'MISSING'
+  } else if (origin === 'null') {
+    originState = 'NULL_ORIGIN'
+  } else {
+    try {
+      const parsed = new URL(origin)
+
+      if (parsed.origin === origin) {
+        receivedOrigin = parsed.origin
+      } else {
+        originState = 'INVALID_ORIGIN'
+      }
+    } catch {
+      originState = 'INVALID_ORIGIN'
+    }
+  }
+
+  return res.status(403).json({
+    ok: false,
+    code: 'SELLER_ORIGIN_DENIED',
+    diagnostic: {
+      version: 'seller-origin-v2',
+      stage: 'seller_write_origin',
+      originState,
+      receivedOrigin
+    }
+  })
+}
   if(['POST','PUT'].includes(req.method)&&!/^application\/json(?:\s*;|$)/i.test(req.headers?.['content-type']||''))return res.status(415).json({ok:false,code:'SELLER_INVALID_BODY'})
   return next()
  }
