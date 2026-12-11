@@ -18,7 +18,16 @@ function validUrl(value) {
 function field(row, key) { return typeof row[key] === 'string' ? row[key] : '' }
 export function projectCard(row) {
   if (!row || !validId(row.id) || !validUrl(row.profile_url) || !field(row, 'name').trim()) throw unavailable()
-  return { id: row.id.toLowerCase(), name: row.name, profile_url: row.profile_url, author_name: field(row,'author_name'), author_username: field(row,'author_username') }
+  return {
+  id: row.id.toLowerCase(),
+  name: row.name,
+  profile_url: row.profile_url,
+  author_name: field(row, 'author_name'),
+  author_username: field(row, 'author_username'),
+  ...(metric(row.total_views)
+    ? { total_views: row.total_views }
+    : {})
+}
 }
 const detailFields = ['nickname','gender','age','role','birthday','height','occupation','personality','biography','relationships']
 export function projectDetail(row) {
