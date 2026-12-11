@@ -441,11 +441,15 @@ function startStorageMigrationCleanupScheduler() {
   timer.unref?.()
 }
 
+const readerOrigins = Object.freeze([
+  'https://shadowerabook.site',
+  'https://www.shadowerabook.site',
+])
+
 const allowedOrigins = [
   process.env.FRONTEND_URL,
   process.env.ADMIN_URL,
-  'https://shadowerabook.site',
-  'https://www.shadowerabook.site',
+  ...readerOrigins,
   'https://admin.shadowerabook.site',
   'https://shadow-backend-kucw.onrender.com',
   'http://localhost:5173',
@@ -1218,10 +1222,7 @@ mountSellerRoutes(app, {
   adminOrigins: [
     'https://admin.shadowerabook.site',
   ],
-  readerOrigins: [
-    'https://shadowerabook.site',
-    'https://www.shadowerabook.site',
-  ],
+  readerOrigins,
   ...createSellerRuntimeOptions({
     onError: code => console.warn(code),
   }),
