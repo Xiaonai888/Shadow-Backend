@@ -33,7 +33,7 @@ router.post('/start',edge,requireAdminSession,requireLinkPermission,write,async(
   if(!/^[a-fA-F0-9]{64}$/.test(key)){
     // Record only verified Admin attempts and never persist the key itself.
     if(diagnostics&&req.body?.provider==='facebook')try{
-      const {context}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
+      const {context}=verifiedSocialOAuthContext({admin:req?.admin,headers:req?.headers,body:{}},'facebook')
       const id=await diagnostics.begin({actorId:context.actorId,platform:'facebook'})
       if(id){
         await diagnostics.record(id,{stage:'token_vault_check',status:'failed',source:'backend',errorCode:'SOCIAL_OAUTH_VAULT_UNAVAILABLE',httpStatus:503})
