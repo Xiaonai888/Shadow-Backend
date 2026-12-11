@@ -225,7 +225,15 @@ function publicUser(user) {
     custom_gender: user.custom_gender,
     role: user.role,
     is_author: Boolean(user.is_author),
-    is_active: Boolean(user.is_active),
+
+...(user.author_tutorial_progress !== undefined
+  ? {
+      author_tutorial_progress:
+        user.author_tutorial_progress || {},
+    }
+  : {}),
+
+is_active: Boolean(user.is_active),
     is_email_verified: Boolean(user.is_email_verified),
     created_at: user.created_at,
     updated_at: user.updated_at,
@@ -238,7 +246,8 @@ function publicUserProfile(user, counts = {}, isFollowing = false) {
     email_changed_at,
     date_of_birth,
     date_of_birth_updated_at,
-    ...profile
+author_tutorial_progress,
+...profile
   } = publicUser(user)
   return {
     ...profile,
@@ -1708,7 +1717,7 @@ export async function getMeSummary(req, res) {
       supabase
         .from('users')
         .select(
-          'id, name, username, email, email_changed_at, avatar_url, bio, work, location, social_links, date_of_birth, date_of_birth_updated_at, gender, custom_gender, role, is_author, is_active, is_email_verified, created_at, updated_at'
+          'id, name, username, email, email_changed_at, avatar_url, bio, work, location, social_links, date_of_birth, date_of_birth_updated_at, gender, custom_gender, role, is_author, is_active, is_email_verified, created_at, updated_at, author_tutorial_progress'
         )
         .eq('id', userId)
         .eq('is_active', true)
