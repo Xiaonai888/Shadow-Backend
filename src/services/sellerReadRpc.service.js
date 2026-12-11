@@ -29,6 +29,47 @@ export function createSellerReadRpc(db){
   if(action!=='history'&&p!==1)throw new SellerError('SELLER_INVALID_PAGE')
   const {data,error}=await db.rpc('shadow_seller_read_server_v1',{p_action:action,p_user:id,p_page:p})
   if(error){if(error.message==='SELLER_DISABLED')throw new SellerError('SELLER_DISABLED',503);if(error.message==='SELLER_FORBIDDEN')throw new SellerError('SELLER_FORBIDDEN',403);throw new SellerError('SELLER_OPERATION_FAILED',503)}
-  try{return normalize(action,data,p)}catch{throw invalid()}
+  let result
+
+try {
+  result = normalize(action, data, p)
+} catch {
+  throw invalid()
+}
+
+if (action === 'overview') {
+  result.storeNotificationCount = null
+
+  if (result.store?.status === 'active') {
+    try {
+      const { count, error: notificationError } = await db
+        .from('shadow_seller_notifications_v1')
+        .select('id', {
+          count: 'exact',
+          head: true,
+        })
+        .eq('store_id', result.store.id)
+        .eq('is_read', false)
+
+      if (
+        !notificationError &&
+        Number.isSafeInteger(count) &&
+        count >= 0
+      ) {
+        result.storeNotificationCount = count
+      } else {
+        console.warn(
+          '[Seller] Notification count unavailable'
+        )
+      }
+    } catch {
+      console.warn(
+        '[Seller] Notification count failed'
+      )
+    }
+  }
+}
+
+return result
  }
 }
