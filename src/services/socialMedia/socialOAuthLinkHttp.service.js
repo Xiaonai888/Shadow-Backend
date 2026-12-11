@@ -1,5 +1,6 @@
 import {SocialOAuthError} from './socialOAuthState.service.js'
 import {wrapSocialOAuthAdminOperation} from './socialOAuthAdminFlow.service.js'
+import {socialOAuthLinkStartFailure} from './socialOAuthLinkFlow.service.js'
 import {renderSocialOAuthLinkResult} from './socialOAuthLinkReturn.service.js'
 
 const providers=new Set(['facebook','threads'])
@@ -43,8 +44,22 @@ export function createSocialOAuthLinkHttp({store,flow,lifecycle=null,onError=()=
     return res.redirect(303,`/api/social-oauth/link/result?result=${result}`)
   }
   return {
-    start:wrap(req=>flow.start(req,req.body?.provider)),
-    status:wrap(req=>store.status(req,req.params.id)),
+    // Preserve the existing status/code contract; add only safe server-generated correlation data.
+    async start(req,res){
+      try{return res.json({ok:true,...await flow.start(req,req.body?.provider)})}
+      catch(error){
+        const known=error instanceof SocialOAuthError&&/^SOCIAL_[A-Z0-9_]{1,90}$/.test(error.code||'')&&Number.isInteger(error.status)&&error.status>=400&&error.status<=599
+        const code=known?error.code:'SOCIAL_OAUTH_REQUEST_FAILED',status=known?error.status:500
+        if(status>=500)try{onError(code)}catch{}
+        return res.status(status).json({ok:false,code,message:code,...(known?socialOAuthLinkStartFailure(error):{})})
+      }
+    },
+    status:wrap(async req=>{
+      const status=await store.status(req,req.params.id)
+      let diagnosticId=null
+      try{diagnosticId=await flow.diagnosticForVerifiedLink?.(status)}catch{}
+      return {...status,...(diagnosticId?{diagnosticId}:{})}
+    }),
     approve:wrap(req=>(lifecycle??store).approve(req,req.params.id,req.body?.keys)),
     cancel:wrap(req=>(lifecycle??store).cancel(req,req.params.id)),
     reconcile:wrap(req=>lifecycle?lifecycle.reconcile(req,req.params.id):({reconciled:false})),

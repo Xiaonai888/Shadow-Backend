@@ -5,11 +5,12 @@ function assertContext(context){
   if(context?.provider!=='facebook'||typeof context.actorId!=='string'||!context.actorId||context.actorId.length>128||typeof context.sessionBinding!=='string'||!context.sessionBinding||context.sessionBinding.length>16384)throw new SocialOAuthError('SOCIAL_OAUTH_IDENTITY_INVALID')
 }
 function validToken(x){return typeof x?.token==='string'&&x.token.length>0&&x.token.length<=16384&&!/\s/.test(x.token)&&Number.isSafeInteger(x.expiresIn)&&x.expiresIn>0&&x.expiresIn<=31536000}
-export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,accountStore,profileLookup=null,clock=Date.now,observeStage=null}={}){
+export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,accountStore,profileLookup=null,clock=Date.now,observeStage=null,observeProcessing=false}={}){
   if(![stateStore?.issue,stateStore?.consume,facebook?.authorizationUrl,facebook?.exchangeCode,facebook?.extendUserToken,facebook?.accountPage,grantedPermissions,accountStore?.importAdmin,clock].every(fn=>typeof fn==='function')||profileLookup!==null&&typeof profileLookup!=='function')throw new TypeError('SOCIAL_OAUTH_ADMIN_DEPENDENCIES')
   function emit(stage,status,started,error){try{observeStage?.({stage,status,source:'provider',durationMs:Math.max(0,Math.round(performance.now()-started)),error})}catch{}}
   async function run(stage,work){
     const started=performance.now()
+    if(observeProcessing)emit(stage,'processing',started)
     try{const value=await work();emit(stage,'success',started);return value}catch(error){emit(stage,'failed',started,error);throw error}
   }
   return {
