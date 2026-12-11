@@ -105,6 +105,22 @@ if(ready!==true){
   const readMiddleware=[onlyGet,requireUser,readerLimit],writeMiddleware=[writeGuard,requireUser,readerWriteLimit]
   const store='/me/store/:storeId'
 
+// Dedicated IP budgets for notification reads and writes, before authentication.
+const notificationReadIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 300,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {ok:false,code:'SELLER_RATE_LIMITED'},
+})
+const notificationWriteIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {ok:false,code:'SELLER_RATE_LIMITED'},
+})
+
 // Store notifications — verified owner only.
 async function getNotificationStore(req) {
   const ownerId = actor(req)
@@ -132,8 +148,7 @@ async function getNotificationStore(req) {
 }
 
 // Load Store notifications.
-readerRouter.get(
-  '/me/notifications',
+readerRouter.get('/me/notifications', notificationReadIpLimit,
   ...readMiddleware,
   sellerHandler(async req => {
     const query = sellerQuery(req, ['page'])
@@ -169,8 +184,7 @@ readerRouter.get(
 )
 
 // Mark one notification as read.
-readerRouter.put(
-  '/me/notifications/:notificationId/read',
+readerRouter.put('/me/notifications/:notificationId/read', notificationWriteIpLimit,
   ...writeMiddleware,
   sellerHandler(async req => {
     sellerQuery(req)
