@@ -104,6 +104,106 @@ if(ready!==true){
   const writeGuard=createSellerWriteGuard(readerOrigins),catalog=createSellerCatalogRpc(db)
   const readMiddleware=[onlyGet,requireUser,readerLimit],writeMiddleware=[writeGuard,requireUser,readerWriteLimit]
   const store='/me/store/:storeId'
+
+// Store notifications — verified owner only.
+async function getNotificationStore(req) {
+  const ownerId = actor(req)
+
+  const { data, error } = await db
+    .from('shadow_seller_stores_v1')
+    .select('id')
+    .eq('owner_user_id', ownerId)
+    .eq('status', 'active')
+    .maybeSingle()
+
+  if (error) {
+    throw new SellerError(
+      'SELLER_OPERATION_FAILED', 503
+    )
+  }
+
+  if (!data?.id) {
+    throw new SellerError(
+      'SELLER_STORE_NOT_AVAILABLE', 404
+    )
+  }
+
+  return sellerUuid(data.id)
+}
+
+// Load Store notifications.
+readerRouter.get(
+  '/me/notifications',
+  ...readMiddleware,
+  sellerHandler(async req => {
+    const query = sellerQuery(req, ['page'])
+    const page = sellerPage(query.page ?? 1)
+    const storeId = await getNotificationStore(req)
+    const size = 20
+    const start = (page - 1) * size
+
+    const { data, error } = await db
+      .from('shadow_seller_notifications_v1')
+      .select(
+        'id,type,title,message,is_read,read_at,created_at'
+      )
+      .eq('store_id', storeId)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .range(start, start + size)
+
+    if (error) {
+      throw new SellerError(
+        'SELLER_OPERATION_FAILED', 503
+      )
+    }
+
+    const items = data || []
+
+    return {
+      items: items.slice(0, size),
+      page,
+      hasNext: items.length > size,
+    }
+  })
+)
+
+// Mark one notification as read.
+readerRouter.put(
+  '/me/notifications/:notificationId/read',
+  ...writeMiddleware,
+  sellerHandler(async req => {
+    sellerQuery(req)
+    sellerBody(req, [])
+
+    const storeId = await getNotificationStore(req)
+    const notificationId = sellerUuid(
+      req.params.notificationId
+    )
+
+    const { data, error } = await db
+      .from('shadow_seller_notifications_v1')
+      .update({
+        is_read: true,
+        read_at: new Date().toISOString(),
+      })
+      .eq('store_id', storeId)
+      .eq('id', notificationId)
+      .eq('is_read', false)
+      .select('id')
+      .maybeSingle()
+
+    if (error) {
+      throw new SellerError(
+        'SELLER_OPERATION_FAILED', 503
+      )
+    }
+
+    return {
+      updated: Boolean(data),
+    }
+  })
+)
   readerRouter.post('/me/store',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.createStore(actor(req),sellerBody(req,['slug','name','bio','avatarUrl'],['slug','name']))}))
   readerRouter.put(store,...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.updateStore(actor(req),req.params.storeId,sellerBody(req,['name','bio','avatarUrl'],['name','bio','avatarUrl']))}))
   readerRouter.get(store+'/books',...readMiddleware,sellerHandler(req=>{const q=sellerQuery(req,['page','categoryId']);return catalog.listBooks(actor(req),req.params.storeId,q)}))
