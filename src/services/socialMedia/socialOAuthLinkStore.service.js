@@ -11,7 +11,7 @@ const fail=(code,status=400)=>{throw new SocialOAuthError(code,status)}
 function id(value){if(typeof value!=='string'||!uuid.test(value))fail('SOCIAL_LINK_ID_INVALID');return value.toLowerCase()}
 function provider(value){if(!providers.has(value))fail('SOCIAL_OAUTH_PROVIDER_INVALID');return value}
 function identity(req){
-  const {context,connectionId}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
+  const {context,connectionId}=verifiedSocialOAuthContext({admin:req?.admin,headers:req?.headers,body:{}},'facebook')
   if(connectionId!==null)fail('SOCIAL_LINK_IDENTITY_INVALID')
   return {p_actor_id:context.actorId,p_session_hash:digest(context.sessionBinding)}
 }

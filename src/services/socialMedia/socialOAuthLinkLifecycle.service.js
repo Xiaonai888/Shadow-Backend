@@ -43,7 +43,7 @@ export function createSocialOAuthLinkLifecycle({store,diagnostics,db}={}){
   async function inspectExpired(req,id){
     // status RPC reports every expired row as "expired", even approved/cancelled rows.
     // Read only the actual state and aggregate result; never select staged tokens or state hashes.
-    const {context}=verifiedSocialOAuthContext({...req,body:{}},'facebook')
+    const {context}=verifiedSocialOAuthContext({admin:req?.admin,headers:req?.headers,body:{}},'facebook')
     if(typeof id!=='string'||!uuid.test(id))return null
     const q=await db.from('social_oauth_connection_links').select('id,provider,status,result,expires_at')
       .eq('id',id.toLowerCase()).eq('actor_id',context.actorId).eq('session_hash',digest(context.sessionBinding))

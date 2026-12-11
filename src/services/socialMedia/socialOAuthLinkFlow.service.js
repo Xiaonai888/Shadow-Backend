@@ -47,7 +47,7 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
   return {
     async start(req,provider){
       const attemptId=allowed.has(provider)&&diagnostics?await safe(()=>{
-        const {context}=verifiedSocialOAuthContext({...req,body:{}},provider)
+        const {context}=verifiedSocialOAuthContext({admin:req?.admin,headers:req?.headers,body:{}},provider)
         return diagnostics.begin({actorId:context.actorId,platform:provider})
       }):null
       const log=recorder(diagnostics,attemptId)
