@@ -196,6 +196,90 @@ router.use('/me/restricted-readers', readerRestrictionsRoutes)
 router.use(readerAuthSafetyLimit)
 router.use('/me/profile-photos', readerProfilePhotosRoutes)
 router.get('/me', requireUser, readerProfileRouteLimit, getCurrentUser)
+const AUTHOR_TUTORIAL_STAGES = {
+  novel: new Set([
+    'story',
+    'editor',
+    'publish',
+    'skip-all',
+  ]),
+
+  manga: new Set([
+    'story',
+    'editor',
+    'pages',
+    'publish',
+    'skip-all',
+  ]),
+
+  chat_story: new Set([
+    'editor',
+    'skip-all',
+  ]),
+}
+
+router.put(
+  '/me/author-tutorial',
+  requireUser,
+  readerProfileRouteLimit,
+  async (req, res) => {
+    res.set('Cache-Control', 'private, no-store')
+
+    try {
+      const userId = req.user?.user_id
+      const { type, stage } = req.body || {}
+
+      if (!userId) {
+        return res.status(401).json({
+          ok: false,
+          code: 'UNAUTHORIZED',
+        })
+      }
+
+      if (
+        typeof type !== 'string' ||
+        typeof stage !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(
+          AUTHOR_TUTORIAL_STAGES,
+          type
+        ) ||
+        !AUTHOR_TUTORIAL_STAGES[type].has(stage)
+      ) {
+        return res.status(400).json({
+          ok: false,
+          code: 'INVALID_TUTORIAL_PROGRESS',
+        })
+      }
+
+      const { data, error } = await supabase.rpc(
+        'save_author_tutorial_progress_v1',
+        {
+          p_user_id: userId,
+          p_type: type,
+          p_stage: stage,
+        }
+      )
+
+      if (error) throw error
+
+      return res.json({
+        ok: true,
+        author_tutorial_progress: data,
+      })
+
+    } catch (error) {
+      console.error(
+        'AUTHOR_TUTORIAL_SAVE_FAILED',
+        error?.code || 'UNKNOWN'
+      )
+
+      return res.status(503).json({
+        ok: false,
+        code: 'AUTHOR_TUTORIAL_SAVE_FAILED',
+      })
+    }
+  }
+)
 // Story Language is an account preference, not an IP/country restriction.
 const ALLOWED_STORY_LANGUAGES = new Set(['km', 'en', 'zh', 'ja', 'ko'])
 
