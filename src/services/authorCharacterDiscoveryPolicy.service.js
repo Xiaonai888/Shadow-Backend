@@ -24,6 +24,11 @@ export function projectCard(row) {
   profile_url: row.profile_url,
   author_name: field(row, 'author_name'),
   author_username: field(row, 'author_username'),
+
+  ...(typeof row.story_title === 'string'
+    ? { story_title: row.story_title }
+    : {}),
+
   ...(metric(row.total_views)
     ? { total_views: row.total_views }
     : {})
