@@ -16,7 +16,7 @@ const cache = createCharacterRankingCache({
   loadRanks:()=>rpc('author_character_top10_v1'),
   loadCards: async ids => {
   const data = await rpc(
-    'author_character_public_cards_v2',
+    'author_character_public_cards_v3',
     { p_ids: ids }
   )
 
@@ -35,7 +35,7 @@ export const getPublicCharacterTop10 = () => cache.top10()
 // Optional early refresh on same-process author mutations. Other instances still recheck eligibility.
 export const invalidateCharacterTop10 = () => cache.invalidate()
 export async function getPublicCharacterDetail(id) {
-  const data = await rpc('author_character_public_detail_v2', {
+  const data = await rpc('author_character_public_detail_v3', {
   p_id: discoveryId(id)
 })
 
