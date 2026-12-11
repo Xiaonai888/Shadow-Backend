@@ -196,6 +196,19 @@ router.use('/me/restricted-readers', readerRestrictionsRoutes)
 router.use(readerAuthSafetyLimit)
 router.use('/me/profile-photos', readerProfilePhotosRoutes)
 router.get('/me', requireUser, readerProfileRouteLimit, getCurrentUser)
+// Dedicated IP budget before authentication; preserve the existing shared and account limits.
+const authorTutorialIpLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    code: 'AUTHOR_TUTORIAL_IP_RATE_LIMIT',
+    message: 'Too many tutorial requests. Please wait before trying again.',
+  },
+})
+
 const AUTHOR_TUTORIAL_STAGES = {
   novel: new Set([
     'story',
@@ -220,6 +233,7 @@ const AUTHOR_TUTORIAL_STAGES = {
 
 router.put(
   '/me/author-tutorial',
+  authorTutorialIpLimit,
   requireUser,
   readerProfileRouteLimit,
   async (req, res) => {
