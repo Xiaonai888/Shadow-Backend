@@ -1,5 +1,5 @@
-// Private R2 stock contract for the story-only edge. The publisher must write
-// immutable hash-addressed shards before conditionally committing current.json.
+// Private R2 stock contract. Legacy title-only records remain valid.
+// The publisher writes immutable hash-addressed shards before committing current.json.
 export const STOCK_ROOT = 'story-seo/v1/'
 export const MANIFEST_KEY = `${STOCK_ROOT}current.json`
 export const MAX_MANIFEST_BYTES = 32768
@@ -13,7 +13,29 @@ export const PREFIX = /^[0-9a-f]{2}$/
 const HASH = /^[a-f0-9]{64}$/
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
 const LANGUAGES = new Set(['km','en','zh','ko','ja'])
+const TYPES = new Set(['novel','manga','chat_story'])
 const exact = (obj, keys) => !!obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k))
+
+// Trusted scheduled SQL projection only. Never accept a raw story or member API payload.
+// No image URLs until the separately verified public-media contract is installed.
+// Optional fields are omitted, not null. Reject unknown keys rather than leaking them.
+export function normalizeStoryPreview(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('SEO_PREVIEW_INVALID')
+  const keys = Object.keys(value)
+  if (!keys.length || keys.some(k => !['author','type','genre','summary'].includes(k))) throw Error('SEO_PREVIEW_INVALID')
+  const out = {}
+  for (const [key,max] of [['author',100],['genre',100],['summary',200]]) {
+    if (!Object.hasOwn(value,key)) continue
+    const v = value[key]
+    if (typeof v !== 'string' || !v || v !== v.trim() || CONTROL.test(v) || [...v].length > max) throw Error('SEO_PREVIEW_TEXT_INVALID')
+    out[key] = v
+  }
+  if (Object.hasOwn(value,'type')) {
+    if (!TYPES.has(value.type)) throw Error('SEO_PREVIEW_TYPE_INVALID')
+    out.type = value.type
+  }
+  return Object.freeze(out)
+}
 export function siteOrigin(value) {
   if (typeof value !== 'string' || value.length > 256) throw Error('SEO_SITE_INVALID')
   const u = new URL(value)
@@ -39,9 +61,10 @@ export function normalizeShard(value, entry) {
   if (!Array.isArray(value) || value.length !== entry.count || value.length > MAX_SHARD_ROWS) throw Error('SEO_SHARD_INVALID')
   const seen = new Set()
   return value.map(row => {
-    if (!exact(row,['id','title','language']) || typeof row.id !== 'string' || !UUID.test(row.id) || !row.id.startsWith(entry.prefix) || seen.has(row.id) || typeof row.title !== 'string' || row.title !== row.title.trim() || !row.title || CONTROL.test(row.title) || [...row.title].length > 500 || !LANGUAGES.has(row.language)) throw Error('SEO_RECORD_INVALID')
+    const extended = !!row && Object.hasOwn(row,'preview')
+    if (!exact(row,extended?['id','title','language','preview']:['id','title','language']) || typeof row.id !== 'string' || !UUID.test(row.id) || !row.id.startsWith(entry.prefix) || seen.has(row.id) || typeof row.title !== 'string' || row.title !== row.title.trim() || !row.title || CONTROL.test(row.title) || [...row.title].length > 500 || !LANGUAGES.has(row.language)) throw Error('SEO_RECORD_INVALID')
     seen.add(row.id)
-    return Object.freeze({id:row.id,title:row.title,language:row.language})
+    return Object.freeze({id:row.id,title:row.title,language:row.language,...(extended?{preview:normalizeStoryPreview(row.preview)}:{})})
   }).sort((a,b)=>a.id.localeCompare(b.id))
 }
 export async function contentHash(bytes) {
