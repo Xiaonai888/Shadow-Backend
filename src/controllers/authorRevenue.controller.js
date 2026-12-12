@@ -1547,30 +1547,16 @@ async function getAuthorDaily50EventState(
     }
   }
 
-  const [
-    {
-      data: day49,
-      error: day49Error,
-    },
-    {
-      data: daily80,
-      error: daily80Error,
-    },
-  ] = await Promise.all([
-    supabase
-      .from('author_49_day_event_progress')
-      .select('*')
-      .eq('author_id', authorPage.id)
-      .maybeSingle(),
-    supabase
-      .from('author_daily_80_boost_progress')
-      .select('*')
-      .eq('author_id', authorPage.id)
-      .maybeSingle(),
-  ])
+  const {
+    data: day49,
+    error: day49Error,
+  } = await supabase
+    .from('author_49_day_event_progress')
+    .select('*')
+    .eq('author_id', authorPage.id)
+    .maybeSingle()
 
   if (day49Error) throw day49Error
-  if (daily80Error) throw daily80Error
 
   let current49 = day49
 
@@ -1606,6 +1592,17 @@ async function getAuthorDaily50EventState(
   if (current49?.status !== 'finished') {
     return hiddenState
   }
+
+  const {
+    data: daily80,
+    error: daily80Error,
+  } = await supabase
+    .from('author_daily_80_boost_progress')
+    .select('*')
+    .eq('author_id', authorPage.id)
+    .maybeSingle()
+
+  if (daily80Error) throw daily80Error
 
   const current80 =
     await normalizeAuthorDaily80Boost(
