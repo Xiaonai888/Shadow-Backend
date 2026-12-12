@@ -1093,7 +1093,9 @@ async function getAuthor49DayEventState(
       .maybeSingle(),
     hasActiveBoost
       ? Promise.resolve(options.activeBoost)
-      : getActiveLifetimeBoost(authorPage.id),
+      : getActiveLifetimeBoost(authorPage.id, {
+          skipAdminEventRefresh: true,
+        }),
   ])
 
   if (progressError) throw progressError
@@ -1353,30 +1355,16 @@ async function getAuthorDaily80EventState(
     }
   }
 
-  const [
-    {
-      data: day49,
-      error: day49Error,
-    },
-    {
-      data: dailyBoost,
-      error: dailyBoostError,
-    },
-  ] = await Promise.all([
-    supabase
-      .from('author_49_day_event_progress')
-      .select('*')
-      .eq('author_id', authorPage.id)
-      .maybeSingle(),
-    supabase
-      .from('author_daily_80_boost_progress')
-      .select('*')
-      .eq('author_id', authorPage.id)
-      .maybeSingle(),
-  ])
+   const {
+    data: day49,
+    error: day49Error,
+  } = await supabase
+    .from('author_49_day_event_progress')
+    .select('*')
+    .eq('author_id', authorPage.id)
+    .maybeSingle()
 
   if (day49Error) throw day49Error
-  if (dailyBoostError) throw dailyBoostError
 
   let current49 = day49
 
@@ -1412,6 +1400,17 @@ async function getAuthorDaily80EventState(
   if (current49?.status !== 'finished') {
     return hiddenState
   }
+
+  const {
+    data: dailyBoost,
+    error: dailyBoostError,
+  } = await supabase
+    .from('author_daily_80_boost_progress')
+    .select('*')
+    .eq('author_id', authorPage.id)
+    .maybeSingle()
+
+  if (dailyBoostError) throw dailyBoostError
 
   const currentBoost =
     await normalizeAuthorDaily80Boost(
