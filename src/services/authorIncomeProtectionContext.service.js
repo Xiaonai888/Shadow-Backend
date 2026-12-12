@@ -1,4 +1,7 @@
 import { resolveAuthorIncomeProtection, applyAuthorIncomeProtection } from './authorIncomeProtectionPolicy.service.js'
+import {
+  authorIncomeProtectionCutoff,
+} from './authorIncomeProtectionWriter.service.js'
 
 // Internal adapter for the joined loyalty/counter view. It does not fetch data.
 // Reuse the same row already loaded by the revenue context or profile controller.
@@ -24,4 +27,27 @@ export function protectExistingRevenueShare(existingSharePercent, row, at = new 
 // Explicit whitelist. UI receives status only, never earnings or dates.
 export function publicIncomeProtectionState(row, at = new Date()) {
   return { active: getIncomeProtectionState(row, at).active }
+}
+
+export async function readPublicIncomeProtection(db, authorId) {
+  try {
+    const cutoff = authorIncomeProtectionCutoff()
+
+    if (!cutoff || !authorId) {
+      return { active: false }
+    }
+
+    const { data, error } = await db
+      .from(AUTHOR_INCOME_PROTECTION_CONTEXT_RELATION)
+      .select(AUTHOR_INCOME_PROTECTION_CONTEXT_FIELDS)
+      .eq('author_id', authorId)
+      .maybeSingle()
+
+    if (error) throw error
+
+    return publicIncomeProtectionState(data)
+  } catch (error) {
+    console.error('AUTHOR INCOME PROTECTION READ:', error)
+    return null
+  }
 }
