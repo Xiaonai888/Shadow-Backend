@@ -1,4 +1,6 @@
-const PRODUCT_FIELDS = 'id,product_type,pdf_file_url,pdf_file_name,pdf_is_private,access_rule,pdf_version,pdf_updated_at,pdf_update_note'
+import { pdfProtectionState } from './authorStorePdfProtection.service.js'
+
+const PRODUCT_FIELDS = 'id,product_type,pdf_file_url,pdf_file_name,pdf_is_private,access_rule,pdf_version,pdf_updated_at,pdf_update_note,pdf_removed_at,protection_expires_at'
 const CHUNK_SIZE = 100
 export const PDF_VERSION_HEADER = 'X-Shadow-Pdf-Version'
 
@@ -25,6 +27,8 @@ export function mergePurchasedPdfVersion(purchase, product) {
     pdf_version: normalizePdfVersion(product.pdf_version),
     pdf_updated_at: product.pdf_updated_at || null,
     pdf_update_note: normalizePdfUpdateNote(product.pdf_update_note),
+    pdf_removed_at: product.pdf_removed_at || null,
+    protection_expires_at: product.protection_expires_at || null,
   }
 }
 
@@ -40,7 +44,21 @@ export async function enrichPurchasedPdfVersions(db, purchases) {
     if (error) throw error
     for (const product of data || []) products.set(String(product.id), product)
   }
-  return rows.map(row => mergePurchasedPdfVersion(row, products.get(String(row.product_id || '').trim())))
+    const now = Date.now()
+
+  return rows
+    .filter(row =>
+      pdfProtectionState(
+        products.get(String(row.product_id || '').trim()),
+        now
+      ) !== 'expired'
+    )
+    .map(row =>
+      mergePurchasedPdfVersion(
+        row,
+        products.get(String(row.product_id || '').trim())
+      )
+    )
 }
 
 export function setPurchasedPdfVersionHeader(res, version) {
