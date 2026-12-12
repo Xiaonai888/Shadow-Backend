@@ -24,6 +24,11 @@ import { applyDiscoverAuthorStoreCheckoutPrices, buildAuthorStoreCheckoutAttribu
 import { attachSellerPdfCheckoutFundingSnapshot, sellerPdfFinanceOrderMills, sellerPdfMillsToCents } from '../services/sellerPdfCheckoutSnapshot.service.js'
 import { getSellerPdfAuthorShareSnapshot } from '../services/authorRevenue.service.js'
 import { enrichPurchasedPdfVersions } from '../services/authorStorePdfVersion.service.js'
+import { createPurchasedPdfPageHandler } from '../services/authorStorePdfProtectionHttp.service.js'
+import { createProtectedAuthorStoreDeleteHandler } from './authorStorePdfProtectionDelete.controller.js'
+
+const purchasedPdfPageHandler = createPurchasedPdfPageHandler(supabase)
+const protectedProductDeleteHandler = createProtectedAuthorStoreDeleteHandler(supabase)
 import {
   applyAdminAuthorOrderFilter,
   isAdminAuthorUnresolvedFilter,
@@ -271,6 +276,10 @@ function publicProduct(product) {
 }
 
 export async function getMyAuthorStoreReaderDownloads(req, res) {
+  if (req.query?.limit !== undefined || req.query?.cursor !== undefined) {
+    return purchasedPdfPageHandler(req, res)
+  }
+
   res.set('Cache-Control', 'private, no-store')
   try {
     const userId = req.user?.user_id || req.user?.id
@@ -1869,6 +1878,7 @@ export async function getMyAuthorStoreProducts(req, res) {
         .from('author_store_products')
         .select('*')
         .eq('author_page_id', authorPage.id)
+        .is('pdf_removed_at', null)
         .order('created_at', { ascending: false })
 
       if (error) throw error
@@ -1897,6 +1907,7 @@ export async function getMyAuthorStoreProducts(req, res) {
       .from('author_store_products')
       .select('*', { count: 'exact' })
       .eq('author_page_id', authorPage.id)
+      .is('pdf_removed_at', null)
 
     if (type === 'book' || type === 'pdf') {
       query = query.eq('product_type', type)
@@ -2294,6 +2305,7 @@ stock_quantity: cleanInteger(req.body.stock_quantity ?? req.body.stockQuantity ?
       .eq('id', productId)
       .eq('author_page_id', authorPage.id)
       .eq('user_id', userId)
+      .is('pdf_removed_at', null)
       .select()
       .maybeSingle()
 
@@ -2315,48 +2327,7 @@ stock_quantity: cleanInteger(req.body.stock_quantity ?? req.body.stockQuantity ?
 }
 
 export async function deleteMyAuthorStoreProduct(req, res) {
-  try {
-    const userId = req.user?.user_id
-    const productId = req.params.productId
-
-    if (!userId) {
-      return res.status(401).json({ ok: false, message: 'Unauthorized' })
-    }
-
-    if (!productId) {
-      return res.status(400).json({ ok: false, message: 'Product ID is required' })
-    }
-
-    const authorPage = await getMyAuthorPage(userId)
-
-    if (!authorPage) {
-      return res.status(403).json({ ok: false, message: 'Please create an author page first' })
-    }
-
-    const { data, error } = await supabase
-      .from('author_store_products')
-      .delete()
-      .eq('id', productId)
-      .eq('author_page_id', authorPage.id)
-      .eq('user_id', userId)
-      .select('id')
-      .maybeSingle()
-
-    if (error) throw error
-
-    if (!data) {
-      return res.status(404).json({ ok: false, message: 'Product not found' })
-    }
-
-    return res.status(200).json({
-      ok: true,
-      message: 'Product deleted',
-      product_id: productId,
-    })
-  } catch (error) {
-    console.error('DELETE MY AUTHOR STORE PRODUCT ERROR:', error)
-    return res.status(500).json({ ok: false, message: 'Failed to delete product', error: error.message })
-  }
+  return protectedProductDeleteHandler(req, res)
 }
 
 const PAYWAY_HASH_ORDER = [
