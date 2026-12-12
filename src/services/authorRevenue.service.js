@@ -1,5 +1,9 @@
 import { supabase } from '../config/supabase.js'
 import {
+  authorIncomeProtectionCutoff,
+  insertProtectedAuthorEarnings,
+} from './authorIncomeProtectionWriter.service.js'
+import {
   referralEpisodeAccountingReady,
   insertReferralAuthorEarnings,
 } from './referralEpisodeAccounting.service.js'
@@ -1447,9 +1451,29 @@ export async function createAuthorEarningsFromDiamondUnlock({
 
   // Enable only after funding, reporting and refund integration pass staging.
   // Never fall back to the legacy insert on RPC failure: the RPC may have committed.
-  if (sellerEpisodeAccountingReady()) {
-    return insertSellerAuthorEarnings(supabase, rows)
+  const protectionCutoff = authorIncomeProtectionCutoff()
+
+if (protectionCutoff) {
+  const result = []
+
+  for (let offset = 0; offset < rows.length; offset += 500) {
+    const batch = rows.slice(offset, offset + 500)
+
+    const saved = await insertProtectedAuthorEarnings(
+      supabase,
+      batch,
+      protectionCutoff
+    )
+
+    result.push(...saved)
   }
+
+  return result
+}
+
+if (sellerEpisodeAccountingReady()) {
+  return insertSellerAuthorEarnings(supabase, rows)
+}
 
   if (referralEpisodeAccountingReady()) {
     return insertReferralAuthorEarnings(supabase, rows)
