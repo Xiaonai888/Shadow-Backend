@@ -29,20 +29,63 @@ function normalize(action,data,page){
 // No arbitrary SQL, direct service-role access to internal functions, or retries.
 export function createSellerCatalogRpc(db,{env=process.env}={}){
  if(typeof db?.rpc!=='function')throw new TypeError('Existing Supabase client required')
- async function call(action,user,id,payload){
+ async function call(action,user,id,payload,trace){
   const params={p_user:sellerUuid(user),p_store:id===null?null:sellerUuid(id),p_payload:payload}
   const avatarUpdate=action==='update'&&sellerAvatarReady(env)
-  const {data,error}=await db.rpc(avatarUpdate?'shadow_seller_avatar_update_server_v1':'shadow_seller_catalog_server_v1',avatarUpdate?params:{p_action:action,...params})
+  if (action === 'create') {
+  trace?.('supabase_rpc')
+}
+
+const {data,error}=await db.rpc(
+  avatarUpdate
+    ? 'shadow_seller_avatar_update_server_v1'
+    : 'shadow_seller_catalog_server_v1',
+  avatarUpdate
+    ? params
+    : {p_action:action,...params}
+)
   if(error){
    if(error.message==='SELLER_AVATAR_NOT_READY')throw new SellerError('SELLER_AVATAR_NOT_READY',503)
    if(error.message==='SELLER_FORBIDDEN')throw new SellerError('SELLER_FORBIDDEN',403)
    if(error.message==='SELLER_INVALID_INPUT')throw new SellerError('SELLER_INVALID_INPUT',400)
    const mapped=publicSellerError(error);throw new SellerError(mapped.code,mapped.status===500?503:mapped.status)
   }
-  try{return normalize(action,data,payload.page)}catch{throw invalid()}
+  if (action === 'create') {
+  trace?.('rpc_response_validation')
+}
+
+try {
+  return normalize(action,data,payload.page)
+} catch {
+  throw invalid()
+}
  }
  return Object.freeze({
-  createStore(user,input){const p=sellerProfile(input,{create:true});if(p.avatar!==null)throw new SellerError('SELLER_AVATAR_NOT_READY',503);return call('create',user,null,{slug:p.slug,name:p.name,bio:p.bio,avatarUrl:null})},
+  createStore(user, input, trace) {
+  const p = sellerProfile(input, {
+    create: true,
+  })
+
+  if (p.avatar !== null) {
+    throw new SellerError(
+      'SELLER_AVATAR_NOT_READY',
+      503
+    )
+  }
+
+  return call(
+    'create',
+    user,
+    null,
+    {
+      slug: p.slug,
+      name: p.name,
+      bio: p.bio,
+      avatarUrl: null,
+    },
+    trace
+  )
+},
   updateStore(user,id,input){const p=sellerProfile(input);return call('update',user,id,{name:p.name,bio:p.bio,avatarUrl:p.avatar})},
   listBooks(user,id,{page=1,categoryId=null}={}){return call('books',user,id,{page:sellerPage(page),categoryId:categoryId===null?null:sellerUuid(categoryId)})},
   listCategories(user,id){return call('categories',user,id,{})},
