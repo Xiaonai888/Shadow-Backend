@@ -1,5 +1,6 @@
 // Private scheduled SEO source contract; no HTTP routes or database work on import.
-// Keep aligned with Web-React-2 src/seo/seoConfig.js and seoSyncRunner.js.
+// Legacy title-only RPC rows remain valid. Optional preview is a trusted SQL projection.
+import { normalizeStoryPreview } from '../../../cloudflare/story-seo/stock.mjs'
 export const SEO_SOURCE_LIMIT = 500
 export const SEO_SOURCE_RPC = 'shadow_seo_catalog_page_v1'
 export const SEO_SOURCE_TIMEOUT_MS = 10_000
@@ -21,14 +22,18 @@ export function exactFields(value, keys) {
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 }
 export function validateSeoSourceRecord(row) {
-  // Only a trusted server-side eligibility projection may enter the catalog.
-  // Do not accept raw story rows, even if they also include eligible=true.
-  if (!exactFields(row, ['id', 'title', 'language', 'eligible']) ||
+  const extended = !!row && Object.hasOwn(row,'preview')
+  if (!exactFields(row, extended ? ['id','title','language','eligible','preview'] : ['id','title','language','eligible']) ||
       row.eligible !== true || !validSeoSourceId(row.id) ||
       typeof row.title !== 'string' || CONTROL.test(row.title) ||
       !row.title.trim() || [...row.title.trim()].length > 500 ||
       !LANGUAGES.has(row.language)) throw sourceError('SEO_SOURCE_RECORD_INVALID')
-  return Object.freeze({ id: row.id, title: row.title.trim(), language: row.language, eligible: true })
+  let preview
+  if (extended) {
+    try { preview = normalizeStoryPreview(row.preview) }
+    catch { throw sourceError('SEO_SOURCE_RECORD_INVALID') }
+  }
+  return Object.freeze({ id: row.id, title: row.title.trim(), language: row.language, eligible: true, ...(extended ? {preview} : {}) })
 }
 export function parseRevisionCursor(cursor) {
   if (typeof cursor !== 'string' || !/^(0|[1-9][0-9]{0,15})$/.test(cursor)) return null

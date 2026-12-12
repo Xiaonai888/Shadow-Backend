@@ -1,4 +1,4 @@
-import { MAX_RECORDS, MAX_SHARD_ROWS, MAX_SHARD_BYTES, MAX_AGE_MS, normalizeManifest, normalizeShard, contentHash } from '../../../cloudflare/story-seo/stock.mjs'
+import { MAX_RECORDS, MAX_SHARD_ROWS, MAX_SHARD_BYTES, MAX_AGE_MS, normalizeManifest, normalizeShard, normalizeStoryPreview, contentHash } from '../../../cloudflare/story-seo/stock.mjs'
 import { validateSeoSourcePage } from './seoSourcePage.service.js'
 
 // This is a private maintenance job, never a handler for a reader request.
@@ -36,7 +36,9 @@ export async function collectPublishPages(source, mode, from, signal) {
   }
   throw Error('SEO_PUBLISH_PAGE_CAPACITY')
 }
-const minimal = ({id,title,language}) => ({id,title,language})
+// Explicit public allowlist. An upsert replaces the entire projection, including removal
+// of previously published optional fields. Never merge with the previous preview.
+const minimal = row => ({id:row.id,title:row.title,language:row.language,...(Object.hasOwn(row,'preview')?{preview:normalizeStoryPreview(row.preview)}:{})})
 export function groupPublishItems(mode, items) {
   const groups = new Map()
   for (const item of items) {
