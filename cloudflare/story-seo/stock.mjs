@@ -17,12 +17,13 @@ const TYPES = new Set(['novel','manga','chat_story'])
 const exact = (obj, keys) => !!obj && typeof obj === 'object' && !Array.isArray(obj) && Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k))
 
 // Trusted scheduled SQL projection only. Never accept a raw story or member API payload.
-// No image URLs until the separately verified public-media contract is installed.
+// Cover candidates are restricted to the existing public story-covers namespace.
+// The edge additionally requires an exact configured public media origin.
 // Optional fields are omitted, not null. Reject unknown keys rather than leaking them.
 export function normalizeStoryPreview(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('SEO_PREVIEW_INVALID')
   const keys = Object.keys(value)
-  if (!keys.length || keys.some(k => !['author','type','genre','summary'].includes(k))) throw Error('SEO_PREVIEW_INVALID')
+  if (!keys.length || keys.some(k => !['author','type','genre','summary','cover'].includes(k))) throw Error('SEO_PREVIEW_INVALID')
   const out = {}
   for (const [key,max] of [['author',100],['genre',100],['summary',200]]) {
     if (!Object.hasOwn(value,key)) continue
@@ -34,7 +35,33 @@ export function normalizeStoryPreview(value) {
     if (!TYPES.has(value.type)) throw Error('SEO_PREVIEW_TYPE_INVALID')
     out.type = value.type
   }
+  if (Object.hasOwn(value,'cover')) {
+    const cover = normalizeCoverCandidate(value.cover)
+    if (!cover) throw Error('SEO_PREVIEW_COVER_INVALID')
+    out.cover = cover
+  }
   return Object.freeze(out)
+}
+// No credentials, tokens, URL parameters, encoded paths, private folders or redirects.
+export function normalizeCoverCandidate(value) {
+  if (typeof value !== 'string' || value.length > 600 || !/^https:\/\/[a-z0-9.-]+\/story-covers\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,200}\.(?:webp|png|jpe?g)$/i.test(value)) return null
+  try {
+    const u = new URL(value)
+    if (u.href !== value || u.port || u.username || u.password || u.search || u.hash || !u.hostname.includes('.')) return null
+    return u.href
+  } catch { return null }
+}
+export function publicCoverOrigin(value) {
+  try {
+    const u = new URL(value)
+    if (u.protocol !== 'https:' || u.port || u.username || u.password || u.search || u.hash || u.pathname !== '/' || !u.hostname.includes('.') || u.hostname.endsWith('.r2.dev') || u.hostname.endsWith('.r2.cloudflarestorage.com')) return null
+    return u.origin
+  } catch { return null }
+}
+export function publicStoryCover(row, allowedOrigin) {
+  const base = publicCoverOrigin(allowedOrigin)
+  const cover = normalizeCoverCandidate(row?.preview?.cover)
+  return base && cover && new URL(cover).origin === base ? cover : null
 }
 export function siteOrigin(value) {
   if (typeof value !== 'string' || value.length > 256) throw Error('SEO_SITE_INVALID')

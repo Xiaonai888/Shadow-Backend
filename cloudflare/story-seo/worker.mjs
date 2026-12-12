@@ -1,5 +1,5 @@
-import { siteOrigin, UUID } from './stock.mjs'
-import { INDEX_PATH, PREVIEW_ROOT, INDEX_ROBOTS, renderIndex, renderShard, renderPreview } from './render.mjs'
+import { siteOrigin, UUID, publicCoverOrigin, publicStoryCover } from './stock.mjs'
+import { INDEX_PATH, PREVIEW_ROOT, INDEX_ROBOTS, robotsForStory, renderIndex, renderShard, renderPreview } from './render.mjs'
 import { readManifest, readShard } from './storage.mjs'
 const XML = 'application/xml; charset=utf-8'
 const HTML = 'text/html; charset=utf-8'
@@ -25,14 +25,14 @@ export async function handleStorySeo(request, env, ctx, {cache=globalThis.caches
   try {
     if (env?.SHADOW_STORY_STATIC_SEO_ENABLED!=='true') return missing()
     const origin=siteOrigin(env.SEO_SITE_ORIGIN), url=new URL(request.url)
+    // Optional, exact public Cloudflare media origin. Missing or invalid means text-only.
+    const mediaOrigin=publicCoverOrigin(env.R2_PUBLIC_URL)
     if (url.origin!==origin) return missing()
     const route=classifyPath(url.pathname)
     if (!route || url.search) return missing()
     if (!['GET','HEAD'].includes(request.method)) return reply(request,'Method not allowed',405,undefined,{Allow:'GET, HEAD'})
     if (!env.SEO_STOCK?.get) return unavailable()
     const limiter=route.kind==='preview'?env.SEO_PREVIEW_LIMITER:env.SEO_SITEMAP_LIMITER
-    // Rate Limiting binding + edge WAF are required; never trust user-agent as identity.
-    // CF-Connecting-IP is supplied at the Cloudflare edge; missing IP fails closed.
     const ip=request.headers.get('CF-Connecting-IP')
     if (!limiter?.limit || !ip || ip.length>64) return unavailable()
     if ((await limiter.limit({key:ip})).success!==true) return reply(request,'Too many requests',429,undefined,{'Retry-After':'60'})
@@ -41,9 +41,11 @@ export async function handleStorySeo(request, env, ctx, {cache=globalThis.caches
     const entry=manifest.shards.find(s=>s.prefix===route.prefix)
     if (!entry) return missing()
     const rows=await readShard(env.SEO_STOCK,entry,origin,cache,ctx)
-    if (route.kind==='shard') return reply(request,renderShard(rows,origin),200,XML)
+    if (route.kind==='shard') return reply(request,renderShard(rows,origin,mediaOrigin),200,XML)
     const row=rows.find(r=>r.id===route.id)
-    return row?reply(request,renderPreview(row,origin),200,HTML):missing()
+    if (!row) return missing()
+    const imageHeaders=publicStoryCover(row,mediaOrigin)?{'Content-Security-Policy':`default-src 'none'; img-src ${mediaOrigin}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`}:{}
+    return reply(request,renderPreview(row,origin,mediaOrigin),200,HTML,{'X-Robots-Tag':robotsForStory(row,mediaOrigin),...imageHeaders})
   } catch { return unavailable() }
 }
 export default {fetch:handleStorySeo}
