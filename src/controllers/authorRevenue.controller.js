@@ -2290,6 +2290,38 @@ async function getMyAuthorIncomeUncached(
       })
     }
 
+       if (req.query?.view === 'profile') {
+      const [
+        profileSummary,
+        incomeRecordData,
+      ] = await Promise.all([
+        getAuthorProfileSummary(
+          authorPage.id,
+          {
+            includeMonthUsd: false,
+          }
+        ),
+        getAuthorIncomeRecordData({
+          authorId: authorPage.id,
+          previousMonth: getPreviousMonthKey(),
+        }),
+      ])
+
+      return res.status(200).json({
+        ok: true,
+        income: {
+          today_diamonds:
+            profileSummary.today_diamonds,
+          this_month_usd:
+            incomeRecordData.summary.this_month_usd,
+        },
+        gifts: {
+          total_received:
+            profileSummary.monthly_gifts,
+        },
+      })
+    }
+
     const [
       profileSummary,
       incomeRecordData,
@@ -2901,12 +2933,16 @@ export async function getMyAuthorIncome(
     res,
     namespace: 'author-income',
     ttlMs: 15 * 1000,
-    variant: {
-      record_period:
-        req.query?.record_period || '',
-      record_date:
-        req.query?.record_date || '',
-    },
+    variant: req.query?.view === 'profile'
+      ? {
+          view: 'profile',
+        }
+      : {
+          record_period:
+            req.query?.record_period || '',
+          record_date:
+            req.query?.record_date || '',
+        },
     handler: getMyAuthorIncomeUncached,
   })
 }
