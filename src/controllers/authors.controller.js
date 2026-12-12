@@ -14,6 +14,9 @@ import {
   applyAdultStoryVisibility,
   getReaderAgeAccess,
 } from '../services/storyAgeAccess.service.js'
+import {
+  readPublicIncomeProtection,
+} from '../services/authorIncomeProtectionContext.service.js'
 
 function normalizePageUsername(username) {
   return String(username || '')
@@ -250,10 +253,11 @@ export async function getMyAuthorPage(req, res) {
             }
           }
 
-          const [works, rank] = await Promise.all([
-            getAuthorPageWorks(data.id, true),
-            getExactAuthorRank(data),
-          ])
+          const [works, rank, incomeProtection] = await Promise.all([
+  getAuthorPageWorks(data.id, true),
+  getExactAuthorRank(data),
+  readPublicIncomeProtection(supabase, data.id),
+])
 
           const authorPage = {
             ...publicAuthorPage({
@@ -265,10 +269,11 @@ export async function getMyAuthorPage(req, res) {
           }
 
           return {
-            has_author_page: true,
-            author_page: authorPage,
-            works,
-          }
+  has_author_page: true,
+  author_page: authorPage,
+  works,
+  income_protection: incomeProtection,
+}
         }
       )
     } else {
