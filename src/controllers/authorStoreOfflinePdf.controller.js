@@ -1,37 +1,10 @@
 import { supabase } from '../config/supabase.js'
 import { getPrivatePdfFromR2 } from '../services/privatePdfStorage.service.js'
 import { normalizePdfVersion, setPurchasedPdfVersionHeader } from '../services/authorStorePdfVersion.service.js'
+import { verifyPurchasedPdf } from '../services/authorStorePdfProtection.service.js'
 
 async function getPaidPdf(buyerId, productId) {
-  const { data: purchase, error: purchaseError } = await supabase
-    .from('author_store_reader_downloads')
-    .select('product_id, order_id, title, access_rule')
-    .eq('buyer_id', buyerId)
-    .eq('product_id', productId)
-    .maybeSingle()
-  if (purchaseError) throw purchaseError
-  if (!purchase?.order_id) return { status: 403, message: 'Confirmed purchase required' }
-
-  const { data: order, error: orderError } = await supabase
-    .from('author_store_orders')
-    .select('id, status, order_status, payment_status, pdf_unlock_status')
-    .eq('id', purchase.order_id)
-    .eq('buyer_id', buyerId)
-    .maybeSingle()
-  if (orderError) throw orderError
-  const orderStatus = String(order?.status || order?.order_status || '').toLowerCase()
-  if (!order || !['confirmed', 'preparing', 'shipped', 'completed'].includes(orderStatus) || String(order.payment_status || '').toLowerCase() !== 'paid' || String(order.pdf_unlock_status || '').toLowerCase() !== 'unlocked') {
-    return { status: 403, message: 'Confirmed paid purchase required' }
-  }
-
-  const { data: product, error: productError } = await supabase
-    .from('author_store_products')
-    .select('id, author_page_id, product_type, pdf_is_private, pdf_storage_key, pdf_file_url, pdf_file_name, access_rule, pdf_version')
-    .eq('id', productId)
-    .maybeSingle()
-  if (productError) throw productError
-  if (!product || product.product_type !== 'pdf') return { status: 404, message: 'PDF is not available' }
-  return { purchase, product }
+  return verifyPurchasedPdf(supabase, { buyerId, productId })
 }
 
 function canDownloadPdf(product) {
@@ -53,7 +26,7 @@ export async function getMyAuthorStoreOfflinePdfGrant(req, res) {
 
   try {
     const access = await getPaidPdf(buyerId, productId)
-    if (access.status) return res.status(access.status).json({ ok: false, message: access.message })
+    if (access.status) return res.status(access.status).json({ ok: false, code: access.code, message: access.message })
     const { product, purchase } = access
     if (!canDownloadPdf(product)) return res.status(403).json({ ok: false, message: 'Offline PDF saving is not permitted for this product' })
     const isPrivate = product.pdf_is_private === true
@@ -68,6 +41,8 @@ export async function getMyAuthorStoreOfflinePdfGrant(req, res) {
       pdf_is_private: isPrivate,
       pdf_version: version,
       title: purchase.title || 'PDF',
+      pdf_removed_at: product.pdf_removed_at || null,
+      protection_expires_at: product.protection_expires_at || null,
       grant: {
         account_id: buyerId,
         pdf_id: productId,
@@ -78,6 +53,7 @@ export async function getMyAuthorStoreOfflinePdfGrant(req, res) {
       },
     })
   } catch (error) {
+        if (error?.statusCode === 400) return res.status(400).json({ ok: false, message: 'Invalid PDF identifier' })
     console.error('AUTHOR_STORE_OFFLINE_PDF_GRANT_FAILED', error)
     return res.status(500).json({ ok: false, message: 'Unable to verify offline PDF access' })
   }
@@ -95,7 +71,7 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
 
   try {
     const access = await getPaidPdf(buyerId, productId)
-    if (access.status) return res.status(access.status).json({ ok: false, message: access.message })
+    if (access.status) return res.status(access.status).json({ ok: false, code: access.code, message: access.message })
     const { product } = access
     if (mode === 'download' && !canDownloadPdf(product)) return res.status(403).json({ ok: false, message: 'This PDF download mode is not permitted' })
     if (product.pdf_is_private !== true || !validPrivateKey(product)) return res.status(404).json({ ok: false, message: 'Private PDF is not available' })
@@ -116,6 +92,7 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
   } catch (error) {
     console.error('GET AUTHOR STORE PRIVATE PDF ERROR:', error)
     if (res.headersSent) return res.destroy(error)
+    if (error?.statusCode === 400) return res.status(400).json({ ok: false, message: 'Invalid PDF identifier' })
     const missing = error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404
     return res.status(missing ? 404 : 500).json({ ok: false, message: missing ? 'PDF file is not available' : 'Unable to open private PDF' })
   }
