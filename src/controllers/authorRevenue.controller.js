@@ -21,7 +21,9 @@ import {
 import {
   syncSavedStoryBankQrV2,
 } from '../services/storyPayoutSettlementV2.service.js'
-
+import {
+  readPublicIncomeProtection,
+} from '../services/authorIncomeProtectionContext.service.js'
 
 const BOOST_REQUIRED_REQUIREMENTS = {
   total_published_episodes: 100,
@@ -2459,10 +2461,24 @@ async function getMyAuthorIncomeUncached(
       })
     }
 
-    const effectiveShare =
-      shareCandidates.sort(
-        (a, b) => b.percent - a.percent
-      )[0] || shareCandidates[0]
+    const incomeProtection =
+  await readPublicIncomeProtection(
+    supabase,
+    authorPage.id
+  )
+
+if (incomeProtection?.active === true) {
+  shareCandidates.push({
+    source: 'author_loyalty_reward',
+    percent: 50,
+    ends_at: null,
+  })
+}
+
+const effectiveShare =
+  shareCandidates.sort(
+    (a, b) => b.percent - a.percent
+  )[0] || shareCandidates[0]
 
     return res.status(200).json({
       ok: true,
@@ -2507,6 +2523,7 @@ async function getMyAuthorIncomeUncached(
       admin_100_percent_event:
         adminEvent,
       loyalty_reward: loyaltyReward,
+income_protection: incomeProtection,
       next_payout_date:
         getNextPayoutDate(settings),
       payment_method: {
