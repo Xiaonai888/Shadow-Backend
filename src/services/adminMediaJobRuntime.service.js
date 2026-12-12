@@ -35,7 +35,7 @@ export const adminMediaJobScheduler=createAdminMediaScheduler({
     try{getAdminMediaConfig()}catch{return false}
     if(String(process.env.MEDIA_DIRECT_UPLOAD_ENABLED||'').toLowerCase()!=='true')return false
     return adminMediaJobWorker.tick()
-  },idleMs:30000,
+  },idleMs:60000,
   report:code=>console.warn('ADMIN_MEDIA_SCHEDULER',code),
 })
 // Cleanup is independent of payout settlement and never blocks the next payout.
