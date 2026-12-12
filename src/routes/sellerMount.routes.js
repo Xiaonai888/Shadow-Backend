@@ -253,7 +253,116 @@ readerRouter.put('/me/notifications/:notificationId/read', notificationWriteIpLi
     }
   })
 )
-  readerRouter.post('/me/store',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.createStore(actor(req),sellerBody(req,['slug','name','bio','avatarUrl'],['slug','name']))}))
+  const createStoreStages = [
+  'backend_route',
+  'origin_and_content_type',
+  'reader_authentication',
+  'rate_limit',
+  'input_validation',
+  'supabase_rpc',
+  'rpc_response_validation',
+]
+
+function traceCreateStore(req, res, next) {
+  const stages = createStoreStages.map(stage => ({
+    stage,
+    status: 'SKIPPED',
+  }))
+
+  let current = -1
+  const startedAt = Date.now()
+
+  req.sellerCreateStep = name => {
+    const index = createStoreStages.indexOf(name)
+
+    if (index <= current) return
+
+    if (current >= 0) {
+      stages[current].status = 'PASS'
+    }
+
+    current = index
+    stages[current].status = 'RUNNING'
+  }
+
+  req.sellerCreateStep('backend_route')
+
+  const originalJson = res.json
+
+  res.json = function (body) {
+    if (
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body)
+    ) {
+      const success =
+        body.ok === true &&
+        res.statusCode >= 200 &&
+        res.statusCode < 300
+
+      if (current >= 0) {
+        stages[current].status =
+          success ? 'PASS' : 'FAIL'
+      }
+
+      const diagnostic = {
+        ...body.diagnostic,
+        version: 'seller-create-trace-v1',
+        stage: createStoreStages[current],
+        httpStatus: res.statusCode,
+        code: body.code || null,
+        durationMs: Date.now() - startedAt,
+        stages,
+      }
+
+      return originalJson.call(this, {
+        ...body,
+        diagnostic,
+      })
+    }
+
+    return originalJson.call(this, body)
+  }
+
+  next()
+}
+
+const createStoreStep = name =>
+  (req, res, next) => {
+    req.sellerCreateStep?.(name)
+    next()
+  }
+
+readerRouter.post(
+  '/me/store',
+
+  traceCreateStore,
+
+  createStoreStep('origin_and_content_type'),
+  writeGuard,
+
+  createStoreStep('reader_authentication'),
+  requireUser,
+
+  createStoreStep('rate_limit'),
+  readerWriteLimit,
+
+  createStoreStep('input_validation'),
+
+  sellerHandler(req => {
+    sellerQuery(req)
+
+    return catalog.createStore(
+      actor(req),
+      sellerBody(
+        req,
+        ['slug', 'name', 'bio', 'avatarUrl'],
+        ['slug', 'name']
+      ),
+      req.sellerCreateStep
+    )
+  })
+)
   readerRouter.put(store,...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.updateStore(actor(req),req.params.storeId,sellerBody(req,['name','bio','avatarUrl'],['name','bio','avatarUrl']))}))
   readerRouter.get(store+'/books',...readMiddleware,sellerHandler(req=>{const q=sellerQuery(req,['page','categoryId']);return catalog.listBooks(actor(req),req.params.storeId,q)}))
   readerRouter.get(store+'/categories',...readMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.listCategories(actor(req),req.params.storeId)}))
