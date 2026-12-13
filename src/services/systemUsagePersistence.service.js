@@ -1,3 +1,4 @@
+import { supabase } from '../config/supabase.js'
 import { materializeCompletedUsageHour } from './systemUsageCompletedHour.service.js'
 import { groupSourceRows } from './systemUsageRollup.service.js'
 import { persistResourceCostProviderObservations } from './resourceCostProviderSync.service.js'
@@ -2491,11 +2492,10 @@ export async function persistSystemUsageSnapshot() {
         }
       )
 
+
     if (error) throw error
 
     try {
-      await persistCompletedUsageGroupArchive(snapshot)
-          try {
       await materializeCompletedUsageHour({
         client: supabase,
         windowEnd,
@@ -2507,6 +2507,9 @@ export async function persistSystemUsageSnapshot() {
         error?.message || error
       )
     }
+
+    try {
+      await persistCompletedUsageGroupArchive(snapshot)
     } catch (archiveError) {
       console.error('SYSTEM_USAGE_GROUP_ARCHIVE_ERROR:', {
         window_from: new Date(snapshot.windowStart).toISOString(),
@@ -2515,6 +2518,7 @@ export async function persistSystemUsageSnapshot() {
         code: String(archiveError?.cause?.code || archiveError?.code || 'UNKNOWN').slice(0, 48),
       })
     }
+
 
     await recoverRecentSystemUsageArchivesSafely(now)
     await runRetentionIfDue(now)
