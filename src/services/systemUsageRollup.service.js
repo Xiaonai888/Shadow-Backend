@@ -368,7 +368,7 @@ async function loadRollupRowsOverlap(
   return rows
 }
 
-function groupSourceRows(
+export function groupSourceRows(
   rows,
   granularity,
   sourceType
