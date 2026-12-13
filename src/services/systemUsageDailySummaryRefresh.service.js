@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { supabase } from '../config/supabase.js'
-import { systemUsageCambodiaDay, buildSystemUsageDailySummary } from './systemUsageDailySummaryBuilder.service.js'
+import { systemUsageCambodiaDay, buildSystemUsageDailySummary, appendSystemUsageDailySummary } from './systemUsageDailySummaryBuilder.service.js'
 import { listSystemUsageArchiveIndex } from './systemUsageArchiveIndex.service.js'
 import { readSystemUsageArchiveObject } from './systemUsageArchiveStorage.service.js'
-import { readSystemUsageDailySummaryIdentity, saveSystemUsageDailySummary } from './systemUsageDailySummaryStore.service.js'
+import { readSystemUsageDailySummaryIdentity, readSystemUsageDailySummary, saveSystemUsageDailySummary } from './systemUsageDailySummaryStore.service.js'
 
 export async function refreshSystemUsageDailySummary({
   day, sourceKind = 'observed_aggregates', client = supabase,
@@ -16,6 +16,7 @@ export async function refreshSystemUsageDailySummary({
   const read = dependencies.readArchive || readSystemUsageArchiveObject
   const save = dependencies.saveSummary || saveSystemUsageDailySummary
   const readIdentity = dependencies.readSummaryIdentity || readSystemUsageDailySummaryIdentity
+  const readSummary = dependencies.readSummary || readSystemUsageDailySummary
   const selected = []
   let offset = 0
   let expectedCount = null
@@ -103,10 +104,22 @@ export async function refreshSystemUsageDailySummary({
     }
   }
 
-  // New/changed sets retain the existing verified rebuild path in stage 1.
-  // Incremental merging will be implemented separately, with reconciliation.
+  // Read the compact prior breakdown only when the set grows. If another
+  // process updated it since the identity read, retry rather than merge stale data.
+  let previous = null
+  let pendingEntries = selected
+  if (prior) {
+    previous = await readSummary({ day, sourceKind, client })
+    if (!previous || previous.summary_sha256 !== prior.summary_sha256 ||
+        previous.archive_set_sha256 !== prior.archive_set_sha256) {
+      throw new Error('Daily summary changed during refresh; retry later.')
+    }
+    const previousKeys = new Set(prior.archive_keys)
+    pendingEntries = selected.filter(entry => !previousKeys.has(entry.archive_key))
+    if (!pendingEntries.length) throw new Error('Daily archive ordering changed; explicit review required.')
+  }
   const archives = []
-  for (const entry of selected) {
+  for (const entry of pendingEntries) {
     const downloaded = await read({ path: entry.object_path, manifest: entry.manifest, client })
     if (!downloaded?.recovered?.summary || Date.parse(downloaded?.recovered?.from) !== Date.parse(entry.window_from) ||
         Date.parse(downloaded?.recovered?.to) !== Date.parse(entry.window_to)) {
@@ -117,7 +130,9 @@ export async function refreshSystemUsageDailySummary({
       recovered: { ...downloaded.recovered, manifest_sha256: entry.manifest.sha256 },
     })
   }
-  const summary = buildSystemUsageDailySummary({ day, sourceKind, archives })
+  const summary = previous
+    ? appendSystemUsageDailySummary({ day, sourceKind, prior: previous, entries: selected, archives })
+    : buildSystemUsageDailySummary({ day, sourceKind, archives })
   const stored = await save(summary, { client })
   return {
     status: 'saved',

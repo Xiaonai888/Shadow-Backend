@@ -146,3 +146,116 @@ export function buildSystemUsageDailySummary({ day, sourceKind = 'observed_aggre
   }
   return { ...payload, summary_sha256: sha256(payload) }
 }
+
+// Reconstruct the original canonical payload using immutable index metadata
+// and already verified breakdowns. JSONB may reorder object keys, so do not
+// hash the raw database response. This helper never claims to verify a new
+// object; new objects must first pass buildSystemUsageDailySummary.
+function summaryFromVerifiedParts({ day, sourceKind, entries, breakdowns }) {
+  const period = systemUsageCambodiaDay(day)
+  if (!Array.isArray(entries) || !entries.length || entries.length > 512) {
+    throw new RangeError('Invalid verified daily archive set.')
+  }
+  const ordered = [...entries].sort((a, b) =>
+    String(a.window_from).localeCompare(String(b.window_from)) ||
+    String(a.archive_key).localeCompare(String(b.archive_key)))
+  const keys = new Set(), groups = new Map(), totals = emptyCounters()
+  let sourceRows = 0, groupRows = 0, measuredMs = 0
+  let previousEnd = Date.parse(period.from), fullSourceCoverage = true
+  for (const entry of ordered) {
+    const start = Date.parse(entry.window_from), end = Date.parse(entry.window_to)
+    if (entry.source_kind !== sourceKind || !/^[0-9a-f]{64}$/.test(String(entry.archive_key)) ||
+        keys.has(entry.archive_key) || !Number.isFinite(start) || !Number.isFinite(end) ||
+        start < previousEnd || end > Date.parse(period.to) || start >= end ||
+        !Number.isSafeInteger(entry.source_rows) || entry.source_rows < 0 ||
+        !Number.isSafeInteger(entry.group_count) || entry.group_count < 0 ||
+        !entry.totals || typeof entry.totals !== 'object' ||
+        !/^[0-9a-f]{64}$/.test(String(entry.manifest?.sha256))) {
+      throw new Error('Invalid or overlapping verified daily archive index.')
+    }
+    keys.add(entry.archive_key)
+    previousEnd = end
+    measuredMs += end - start
+    sourceRows = addCounter(sourceRows, entry.source_rows, 'source_rows')
+    groupRows = addCounter(groupRows, entry.group_count, 'group_count')
+    mergeCounters(totals, entry.totals)
+    fullSourceCoverage = fullSourceCoverage && entry.source_complete === true &&
+      entry.coverage?.event_level_complete === true
+  }
+  for (const part of breakdowns) {
+    if (!Array.isArray(part)) throw new Error('Invalid saved daily breakdown.')
+    const seen = new Set()
+    for (const row of part) {
+      if (!row?.dimensions || !row?.counters) throw new Error('Invalid saved daily breakdown row.')
+      const dimensions = Object.fromEntries(BREAKDOWN_KEYS.map(field =>
+        [field, stringDimension(row.dimensions[field])]))
+      const key = JSON.stringify(dimensions)
+      if (seen.has(key)) throw new Error('Duplicate saved daily breakdown group.')
+      seen.add(key)
+      const current = groups.get(key) || { dimensions, counters: emptyCounters() }
+      mergeCounters(current.counters, row.counters)
+      groups.set(key, current)
+    }
+  }
+  const checkTotals = emptyCounters()
+  for (const group of groups.values()) mergeCounters(checkTotals, group.counters)
+  if (!sameCounters(totals, checkTotals)) throw new Error('Incremental daily grouped counters did not reconcile.')
+  const breakdown = [...groups.values()].sort((a, b) =>
+    (b.counters.bytes ?? 0) - (a.counters.bytes ?? 0) ||
+    (b.counters.errors ?? 0) - (a.counters.errors ?? 0) ||
+    JSON.stringify(a.dimensions).localeCompare(JSON.stringify(b.dimensions)))
+  const archiveKeys = [...keys]
+  const coverage = {
+    archived_windows: archiveKeys.length,
+    archived_group_rows: groupRows,
+    observed_window_seconds: Math.floor(measuredMs / 1000),
+    expected_window_seconds: 86_400,
+    full_day_windows: measuredMs === DAY_MS,
+    event_level_complete: fullSourceCoverage && measuredMs === DAY_MS,
+    status: fullSourceCoverage && measuredMs === DAY_MS ? 'complete' : 'partial',
+    archive_validation: 'sha256_verified',
+    counter_reconciliation: 'verified',
+    provider_billing_verified: false,
+  }
+  const payload = {
+    summary_date: day, source_kind: sourceKind,
+    archive_set_sha256: sha256(archiveKeys), archive_keys: archiveKeys,
+    source_rows: sourceRows, group_count: groups.size,
+    totals, breakdown, coverage,
+  }
+  return { ...payload, summary_sha256: sha256(payload) }
+}
+
+// Pure, restart-safe append. Verify the saved aggregate against its canonical
+// digest and the current index before reusing it. Reconstruct coverage using
+// ALL index windows, including gaps filled by late arrivals. Never sum an
+// archive twice or rewrite a summary if a previously verified key disappeared.
+export function appendSystemUsageDailySummary({ day, sourceKind = 'observed_aggregates', prior, entries, archives } = {}) {
+  if (!prior || prior.summary_date !== day || prior.source_kind !== sourceKind ||
+      !Array.isArray(prior.archive_keys) || !prior.archive_keys.length ||
+      new Set(prior.archive_keys).size !== prior.archive_keys.length ||
+      !Array.isArray(entries) || entries.length > 512 || !Array.isArray(archives) || !archives.length) {
+    throw new Error('Invalid prior or incremental daily summary input.')
+  }
+  const priorKeys = new Set(prior.archive_keys)
+  const oldEntries = entries.filter(entry => priorKeys.has(entry.archive_key))
+  const newEntries = entries.filter(entry => !priorKeys.has(entry.archive_key))
+  if (oldEntries.length !== priorKeys.size || newEntries.length !== archives.length) {
+    throw new Error('Incremental daily archive set is missing or inconsistent.')
+  }
+  const old = summaryFromVerifiedParts({ day, sourceKind, entries: oldEntries, breakdowns: [prior.breakdown] })
+  if (old.summary_sha256 !== prior.summary_sha256 || old.archive_set_sha256 !== prior.archive_set_sha256 ||
+      old.source_rows !== prior.source_rows || old.group_count !== prior.group_count ||
+      !sameCounters(old.totals, prior.totals) ||
+      old.archive_keys.some((key, i) => key !== prior.archive_keys[i]) ||
+      Object.keys(old.coverage).some(key => old.coverage[key] !== prior.coverage?.[key])) {
+    throw new Error('Saved daily summary failed incremental reconciliation; explicit review required.')
+  }
+  const delta = buildSystemUsageDailySummary({ day, sourceKind, archives })
+  const verifiedDelta = summaryFromVerifiedParts({ day, sourceKind, entries: newEntries, breakdowns: [delta.breakdown] })
+  if (verifiedDelta.summary_sha256 !== delta.summary_sha256 ||
+      verifiedDelta.archive_set_sha256 !== delta.archive_set_sha256) {
+    throw new Error('New archive index and verified incremental data do not match.')
+  }
+  return summaryFromVerifiedParts({ day, sourceKind, entries, breakdowns: [old.breakdown, delta.breakdown] })
+}
