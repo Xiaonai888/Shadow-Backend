@@ -16,7 +16,7 @@ test('legacy source, stock and preview remain valid and title-only',()=>{
  assert.deepEqual(validateSeoSourceRecord({...base,eligible:true}),{...base,eligible:true})
  assert.deepEqual(normalizeShard([base],entry),[base])
  const html=renderPreview(base,origin)
- assert.doesNotMatch(html,/<dl>|<section>|<img|<script/)
+ assert.doesNotMatch(html,/<dl|<section|<img|<script/i)
  assert.ok(html.includes('/story/'+id))
 })
 test('only bounded, explicitly approved fields are accepted',()=>{
@@ -39,7 +39,7 @@ test('full source to immutable stock preserves optional fields, escapes HTML and
  const html=renderPreview(rows[0],origin)
  assert.match(html,/Author &lt;&amp;&gt;/)
  assert.match(html,/&lt;script&gt;not executable&lt;\/script&gt;/)
- assert.doesNotMatch(html,/<script|<img|\/api\//)
+ assert.doesNotMatch(html,/<script|<img|\/api\//i)
  assert.ok(html.includes('/story/'+id))
  assert.ok(html.includes(INDEX_ROBOTS))
  assert.ok(renderShard(rows,origin).includes('/story-preview/'+id))
