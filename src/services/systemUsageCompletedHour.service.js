@@ -1,3 +1,5 @@
+import { materializeCompletedUsagePeriods } from './systemUsageCompletedPeriod.service.js'
+
 // Build only completed, fully covered hourly rollups. Reuses the existing
 // rollup table and builder, without invoking retention or opening archives.
 const HOUR_MS = 60 * 60 * 1000
@@ -74,7 +76,7 @@ export function buildCompletedUsageHour({ windowEnd, snapshots, buildRollups } =
   }
 }
 
-export async function materializeCompletedUsageHour({ client, windowEnd, buildRollups } = {}) {
+async function materializeHourOnly({ client, windowEnd, buildRollups } = {}) {
   if (!Number.isSafeInteger(windowEnd) || windowEnd <= HOUR_MS) throw new TypeError('Invalid completed hour end.')
   // No database work for the other three persistence ticks each hour.
   if (windowEnd % HOUR_MS !== 0) return { status: 'not_due' }
@@ -101,4 +103,16 @@ export async function materializeCompletedUsageHour({ client, windowEnd, buildRo
   })
   if (inserted.error) throw new Error('Completed hour rollup insert failed.', { cause: inserted.error })
   return { status: 'persisted_or_already_present', bucket_start: from, bucket_end: to }
+}
+
+// Keep the existing persistence entry point. A successful hourly attempt at
+// UTC midnight also closes the day and, when due, the month. No extra I/O
+// on ordinary hourly/quarter-hour ticks; never reopen the original archive.
+export async function materializeCompletedUsageHour(options = {}) {
+  const result = await materializeHourOnly(options)
+  if (result.status !== 'not_due' && result.status !== 'incomplete' &&
+      options.windowEnd % (24 * HOUR_MS) === 0) {
+    await materializeCompletedUsagePeriods(options)
+  }
+  return result
 }
