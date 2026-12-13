@@ -20,10 +20,10 @@ jobs:
       CI: 'true'
       npm_config_registry: https://registry.npmjs.org/
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node_version }}
       - name: Inventory and prepare candidate
@@ -133,7 +133,7 @@ jobs:
           echo 'Candidate passed isolated multipart tests, dependency checks, syntax and npm audit. Actual application routes, native install scripts, Render runtime and Dependabot remain unverified.' > "$report/status.txt"
       - name: Upload review
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-multer-security-candidate
           path: ${{ runner.temp }}/backend-multer-security-candidate/
