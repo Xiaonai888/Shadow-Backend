@@ -11,7 +11,8 @@ export function buildGroupPromotionMessage({candidates,topic,language,history=[]
   const stories=candidates.map(c=>c.story);if(topic==='similar'&&!similarTags.some(tag=>stories.every(s=>storyTags(s).includes(tag))))throw new TypeError('Missing common tag');if(new Set(stories.map(s=>String(s.id))).size!==stories.length)throw new TypeError('Duplicate group story')
   const copy=chooseGroupCaption({topic,language,stories,history,now,seed});if(!copy)return null
   let caption=[copy.heading,copy.intro,copy.tagLine].filter(Boolean).join('\n\n')
-  const entities=[{type:'bold',offset:0,length:copy.heading.length}]
+  const entities=copy.heading?[{type:'bold',offset:0,length:copy.heading.length}]:[]
+  if(!copy.heading)caption+='\n'
   for(const [i,s] of stories.entries()){
     const title=truncate(s.title,100);if(!title)throw new TypeError('Missing story title')
     const prefix=`\n${String(i+1).padStart(2,'0')}. `;caption+=prefix

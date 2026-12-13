@@ -1,3 +1,4 @@
+import { KH_SOLO } from './khmerCaptionsV2.service.js'
 import { normalizePromotionLanguage } from './policy.service.js'
 import { extractPromotionText, truncatePromotionText } from './extractor.service.js'
 import { extractChatStoryPreview } from './chatStoryPreview.service.js'
@@ -8,7 +9,18 @@ const DEFAULT_LINKS={register:`${BASE}/register`,install:`${BASE}/install`,tutor
 const TYPES={novel:'Novel',manga:'Manga',chat_story:'Chat Story'}
 const LABELS={km:['📖 អានរឿងបន្ត','👤 បង្កើតគណនី','📲 ដំឡើងកម្មវិធី','🎬 របៀបប្រើប្រាស់'],en:['📖 Continue reading','👤 Create account','📲 Install app','🎬 Tutorial']}
 const BUTTONS={km:['📖 ចុចទីនេះដើម្បីមើលរឿង','👤 បង្កើតគណនី','📲 ដំឡើង App','▶️ វីដេអូបង្កើត Account'],en:['📖 View story','👤 Create account','📲 Install app','▶️ Account tutorial']}
-const SOLO={km:{completed:'✅ រឿងចេញចប់',short:'📕 រឿងខ្លីដែលចេញចប់',trending:'🔥 រឿងពេញនិយមប្រចាំសប្តាហ៍',hidden:'💎 ស្នាដៃដែលអ្នកប្រហែលជាមិនទាន់ស្គាល់',author:'✍️ ស្នាដៃអ្នកនិពន្ធ',new:'🆕 ស្វែងរករឿងថ្មី',default:'📖 រឿងណែនាំសម្រាប់ថ្ងៃនេះ'},en:{completed:'✅ Completed Story',short:'📕 Short & Completed',trending:'🔥 Weekly Trending',hidden:'💎 Hidden Gem',author:'✍️ Featured Author',new:'🆕 Discover New Stories',default:'📖 Today’s Reading Pick'}}
+const SOLO_EN={completed:'✅ Completed Story',short:'📕 Short & Completed',trending:'🔥 Weekly Trending',hidden:'💎 Hidden Gem',author:'✍️ Featured Author',new:'🆕 Discover New Stories',default:'📖 Today’s Reading Pick'}
+function soloHeading(lang,topic,status,storyId){
+  if(topic==='completed'&&status==='completed')return '✅ Just Completed'
+  if(lang==='km'){
+    const lines=Object.hasOwn(KH_SOLO,topic)?KH_SOLO[topic]:KH_SOLO.default
+    // Keep the copy stable if the same story is prepared again.
+    let hash=0
+    for(const c of String(storyId))hash=(Math.imul(hash,31)+c.codePointAt(0))>>>0
+    return lines[hash%lines.length]
+  }
+  return SOLO_EN[topic]||SOLO_EN.default
+}
 const clean=(v,n)=>truncatePromotionText(String(v??'').replace(/[\r\n\t]+/g,' ').trim(),n)
 function url(v){if(!String(v??'').trim())throw new TypeError('Missing promotion URL');const u=new URL(String(v),BASE);if(u.protocol!=='https:'||u.username||u.password)throw new TypeError('Invalid promotion URL');return u.href}
 function absolutePhoto(v){const u=new URL(String(v??''));if(u.protocol!=='https:'||u.username||u.password)throw new TypeError('Invalid preview photo');return u.href}
@@ -26,7 +38,7 @@ export function buildStoryPromotionV2({story,episode,language,postType='update',
   const safety=resolvePreviewSafety({story,episode,approvedPublicPreview,approvedPublicCover})
   const manga=type==='Manga'
   const status=updateStatusV2({story,episode,statusContext})
-  const heading=postType==='update'?`🔔 Update Today · ${type}`:`${topic==='completed'&&status==='completed'?'✅ Just Completed':SOLO[lang][topic]||SOLO[lang].default} · ${type}`
+  const heading=postType==='update'?`🔔 Update Today · ${type}`:`${soloHeading(lang,topic,status,story.id)} · ${type}`
   const isAlbum=postType==='update'&&manga&&safety.allowExcerpt&&Array.isArray(mangaPreview?.photos)&&mangaPreview.photos.length>=3&&mangaPreview.photos.length<=5&&Number.isFinite(mangaPreview.coveragePercent)&&mangaPreview.coveragePercent>0&&mangaPreview.coveragePercent<=30
   const cover=safety.allowCover?story.cover_url:safeCoverUrl
   if(!isAlbum&&!cover)return null
