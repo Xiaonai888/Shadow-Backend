@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { characterError, characterInput, characterUuid } from './authorCharacterValidation.service.js'
 import { characterRelatedStoryArgs } from './authorCharacterRelatedStory.service.js'
 import { invalidateCharacterTop10 } from './authorCharacterDiscovery.service.js'
+import { characterSeoConsentArgs } from './authorCharacterSeoConsentPolicy.service.js'
 
 const errors = Object.freeze({
   CHARACTER_AUTHOR_REQUIRED: [403, 'An active author page is required.'],
@@ -12,6 +13,9 @@ const errors = Object.freeze({
   CHARACTER_INVALID_PAYLOAD: [400, 'Invalid character data.'],
   CHARACTER_INVALID_REQUEST_ID: [400, 'Invalid request ID.'],
   CHARACTER_INVALID_RELATED_STORY: [400, 'Select a published story from your own author page.'],
+  CHARACTER_SEO_CONSENT_INVALID: [400, 'Only the selected public profile image can be published.'],
+  CHARACTER_SEO_CONSENT_STALE: [409, 'Character changed. Reload before enabling image discovery.'],
+  CHARACTER_SEO_PROFILE_NOT_READY: [409, 'This profile is not ready for public discovery. Keep it private or replace the photo.'],
 })
 
 function characterStoryTitleArgs(body) {
@@ -42,7 +46,9 @@ function characterStoryTitleArgs(body) {
 
 async function action(userId, operation, args = {}) {
   if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
-  const { data, error } = await supabase.rpc('author_character_action_v3', {
+  // Install migration 15 before deploying this service. Never fall back on an
+  // uncertain save: one existing HTTP operation maps to exactly one RPC.
+  const { data, error } = await supabase.rpc('author_character_action_v4', {
     p_user_id: String(userId), p_action: operation, ...args,
   })
   if (error) {
@@ -69,6 +75,7 @@ export const createCharacter = (userId, body) => action(userId, 'create', {
   p_payload: characterInput(body),
   ...characterRelatedStoryArgs(body),
   ...characterStoryTitleArgs(body),
+  ...characterSeoConsentArgs(body,'create'),
 })
 
 export const updateCharacter = (userId, id, body) => action(userId, 'update', {
@@ -76,6 +83,7 @@ export const updateCharacter = (userId, id, body) => action(userId, 'update', {
   p_payload: characterInput(body),
   ...characterRelatedStoryArgs(body),
   ...characterStoryTitleArgs(body),
+  ...characterSeoConsentArgs(body,'update'),
 })
 export const deleteCharacter = (userId, id) => action(userId, 'delete', { p_id: characterUuid(id) })
 // Existing compatibility export; media-direct finalize uses the separate v2 media service.
