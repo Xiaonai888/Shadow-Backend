@@ -6,6 +6,7 @@ const MIN = 1000
 const SLOT_RETRY = 15 * 60000
 const RECOVERY_CONTINUE = 5000
 const PREPARE_RETRY = 60000
+const EMPTY_EDIT_TTL = 60000
 const DAY = 86400000
 const safe = value => String(value?.message || value || 'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
 const dateMs = value => { const n = Date.parse(value || ''); return Number.isFinite(n) ? n : Infinity }
@@ -32,6 +33,8 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   const alertChecks=new Map()
   // A due event that failed or made no progress must not trigger a 5s retry loop.
   const prepareRetries=new Map()
+  // Cache only successful empty edit lookups, scoped to language and settings.
+  const emptyEditChecks=new Map()
   const report = (error,language=null) => { try { onError({code:'TELEGRAM_PROMOTION_SCHEDULER_FAILED',language,message:safe(error)}) } catch {} }
   const canSend = settings => settings?.enabled && settings.channel_id && /^\d+:[A-Za-z0-9_-]+$/.test(String(token(settings.language)||'').trim())
   function nextAlertCheckpoint(now){
@@ -58,16 +61,18 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     const refresh=async()=>{due=await stage('RUNTIME_DUE',()=>modernRecovery.due(language))}
     const send=async()=>{
       attemptedSend=true
+      emptyEditChecks.delete(language)
       const result=await stage('QUEUE_SEND',()=>v2.worker.run(settings))
       if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000)
       await refresh()
     }
     const slot=await stage('SLOT_RECOVERY',()=>v2.reliability.run(settings))
-    if(slot){later(slot.nextAt);if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
+    if(slot){if(slot.state!=='idle')emptyEditChecks.delete(language);later(slot.nextAt);if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
     else later(clock()+60000)
     await refresh()
     if(due?.scheduled_ready&&dateMs(due.queue_due_at)<=clock())await send()
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
+    if(restored?.more||restored?.added>0)emptyEditChecks.delete(language)
     if(restored?.more)later(clock()+RECOVERY_CONTINUE)
     if(!due||restored?.added>0||restored?.more)await refresh()
     const eventDueAt=dateMs(due?.event_due_at)
@@ -83,6 +88,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         // Preserve a failed stage's health status without suppressing independent queue sends.
         if(retry.problem)problem=problem||retry.problem
       }else{
+        emptyEditChecks.delete(language)
         let prepareProblem=null
         const outcome=await stage('UPDATE_PREPARE',async()=>{
           try{return await v2.prepare({source,queue,settings,now:clock(),onError})}
@@ -107,17 +113,29 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       const completion=await stage('COMPLETION',()=>v2.completion.run(settings))
       const nextCheck=clock()+(completion?(completion.queued>=3?60000:IDLE):60000)
       completionChecks.set(language,nextCheck)
-      if(completion?.queued>0)await refresh()
+      if(completion?.queued>0){emptyEditChecks.delete(language);await refresh()}
     }
     if(v2.completion)later(completionChecks.get(language))
     if(!attemptedSend&&due&&!due.update_waiting&&!restored?.more&&dateMs(due.event_due_at)>clock()&&(!due.priority_until||dateMs(due.priority_until)<=clock())&&dateMs(due.queue_due_at)>clock()){
-      const editAt=dateMs(await stage('EDIT_DUE',()=>v2.updateQueue.nextEditDue(language)))
-      if(editAt<=clock()){
-        attemptedEdit=true
-        await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
-        later(clock()+60000)
-        await refresh()
-      }else later(editAt)
+      const cached=emptyEditChecks.get(language)
+      if(cached?.enabledAt===settings.enabled_at&&cached?.channelId===settings.channel_id&&cached.until>clock()){
+        later(cached.until)
+      }else{
+        emptyEditChecks.delete(language)
+        // Wrap the result so a successful SQL NULL cannot be confused with a failed stage.
+        const lookup=await stage('EDIT_DUE',async()=>({value:await v2.updateQueue.nextEditDue(language)}))
+        if(lookup?.value===null){
+          emptyEditChecks.set(language,{enabledAt:settings.enabled_at,channelId:settings.channel_id,until:clock()+EMPTY_EDIT_TTL})
+        }else if(lookup){
+          const editAt=dateMs(lookup.value)
+          if(editAt<=clock()){
+            attemptedEdit=true
+            await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
+            later(clock()+60000)
+            await refresh()
+          }else later(editAt)
+        }
+      }
     }
     const alertAt=alertChecks.get(language)
     if(v2.slotAlert&&(!alertAt||alertAt.enabledAt!==settings.enabled_at||alertAt.nextAt<=clock())){
@@ -255,12 +273,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     let delay=IDLE
     try { delay=await tick(); failures=0 }
     catch(error) { failures=Math.min(6,failures+1); delay=Math.min(30*60000,60000*2**(failures-1)); report(error) }
-    finally { running=false; const immediate=wakePending && failures===0; wakePending=false; schedule(immediate?MIN:delay) }
+    finally { running=false; const immediate=wakePending && failures===0; if(wakePending)emptyEditChecks.clear(); wakePending=false; schedule(immediate?MIN:delay) }
   }
   return {
     tick,
     start(){if(started || !enabled()) return false; started=true;schedule(MIN);return true},
-    wake(){if(!started || !enabled()) return false;if(running) wakePending=true;else schedule(failures?60000:MIN);return true},
-    stop(){started=false;wakePending=false;if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
+    wake(){if(!started || !enabled()) return false;emptyEditChecks.clear();if(running) wakePending=true;else schedule(failures?60000:MIN);return true},
+    stop(){started=false;wakePending=false;emptyEditChecks.clear();if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
   }
 }
