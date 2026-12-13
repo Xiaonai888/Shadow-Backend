@@ -27,7 +27,23 @@ export function facebookOAuthConfig(env=process.env){
   }catch{throw new SocialOAuthError('SOCIAL_OAUTH_META_CONFIG_REQUIRED',503)}
   return {appId,secret,version,configId,redirectUri}
 }
-export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch}={}){
+// Only safe, bounded request metadata; never return the URL, state, token, code or secret.
+export function facebookOAuthAuthorizationDetails(value){
+  try{
+    const u=new URL(value),p=u.searchParams
+    const match=/^\/(v[1-9]\d*\.\d+)\/dialog\/oauth$/.exec(u.pathname)
+    if(u.origin!=='https://www.facebook.com'||u.username||u.password||!match)return null
+    let redirectOrigin=null,redirectPath=null
+    try{
+      const r=new URL(p.get('redirect_uri'))
+      if(r.protocol==='https:'&&!r.username&&!r.password&&!r.search&&!r.hash&&!r.port&&r.pathname==='/api/social-oauth/link/facebook'){
+        redirectOrigin=r.origin;redirectPath=r.pathname
+      }
+    }catch{}
+    return {graphVersion:match[1],display:p.get('display')==='popup'?'popup':p.has('display')?'other':'default',responseType:p.get('response_type')==='code'?'code':p.get('response_type')==='token'?'token':'other',overrideDefaultResponseType:p.get('override_default_response_type')==='true',hasAppId:idValid(p.get('client_id')),hasConfigurationId:idValid(p.get('config_id')),hasState:statePattern.test(p.get('state')||''),redirectOrigin,redirectPath}
+  }catch{return null}
+}
+export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,displayPopup=false}={}){
   if(typeof fetchImpl!=='function')throw new TypeError('SOCIAL_OAUTH_FETCH_REQUIRED')
   async function get(path,params,token){
     const c=facebookOAuthConfig(env)
@@ -53,6 +69,7 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch}
       if(typeof state!=='string'||!statePattern.test(state))throw new SocialOAuthError('SOCIAL_OAUTH_STATE_INVALID')
       const c=facebookOAuthConfig(env),url=new URL(`https://www.facebook.com/${c.version}/dialog/oauth`)
       url.search=new URLSearchParams({client_id:c.appId,redirect_uri:c.redirectUri,config_id:c.configId,state,response_type:'code',override_default_response_type:'true'}).toString()
+      if(displayPopup===true)url.searchParams.set('display','popup')
       return url.href
     },
     async exchangeCode(code){

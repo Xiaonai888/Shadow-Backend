@@ -1,6 +1,6 @@
 import {createSocialOAuthAdmin} from './socialOAuthAdmin.service.js'
 import {createSocialOAuthAccountStore} from './socialOAuthAccountStore.service.js'
-import {createFacebookOAuth,facebookOAuthConfig,facebookOAuthDiagnostic} from './facebookOAuth.service.js'
+import {createFacebookOAuth,facebookOAuthConfig,facebookOAuthDiagnostic,facebookOAuthAuthorizationDetails} from './facebookOAuth.service.js'
 import {createFacebookOAuthGrants} from './facebookOAuthGrants.service.js'
 import {createFacebookProfileLookup} from './facebookProfile.service.js'
 import {createThreadsOAuth} from './threadsOAuth.service.js'
@@ -56,7 +56,7 @@ export function socialOAuthLinkProviders(env=process.env){
   const fbEnv=()=>({...env,SOCIAL_META_OAUTH_REDIRECT_URI:callback(env.SOCIAL_META_LINK_REDIRECT_URI,'/api/social-oauth/link/facebook')})
   const thEnv=()=>({...env,SOCIAL_THREADS_OAUTH_REDIRECT_URI:callback(env.SOCIAL_THREADS_LINK_REDIRECT_URI,'/api/social-oauth/link/threads')})
   return {
-    facebook(){const e=fbEnv();facebookOAuthConfig(e);return {facebook:createFacebookOAuth({env:e}),grantedPermissions:createFacebookOAuthGrants({env:e}),profileLookup:createFacebookProfileLookup({getConfig:()=>facebookOAuthConfig(e)})}},
+    facebook(){const e=fbEnv();facebookOAuthConfig(e);return {facebook:createFacebookOAuth({env:e,displayPopup:true}),grantedPermissions:createFacebookOAuthGrants({env:e}),profileLookup:createFacebookProfileLookup({getConfig:()=>facebookOAuthConfig(e)})}},
     threads(){const e=thEnv();threadsGraphConfig(e);return {threads:createThreadsOAuth({env:e})}}
   }
 }
@@ -87,6 +87,11 @@ export function createSocialOAuthLinkFlow({store,providers=socialOAuthLinkProvid
         if(attemptId)attached=await safe(()=>diagnostics.attachLink(attemptId,id))===true
         let authorizationUrl
         try{authorizationUrl=await log.run('generate_authorization_url','backend',()=>authorize(state))}catch(error){try{await store.cancel(req,id)}catch{}throw error}
+        // A local request-build diagnostic, not proof that Meta accepted authorization.
+        // Only authenticated attempts with an existing diagnostics report are logged.
+        if(provider==='facebook'&&attemptId){
+          try{console.info('SOCIAL_FACEBOOK_AUTHORIZATION_REQUEST',JSON.stringify({diagnosticId:attemptId,request:facebookOAuthAuthorizationDetails(authorizationUrl)}))}catch{}
+        }
         log.mark({stage:'receive_callback',status:'waiting'})
         await log.finish('waiting')
         return {id,authorizationUrl,expiresInSeconds:900,...(attached?{diagnosticId:attemptId}:{})}
