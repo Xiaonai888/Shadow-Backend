@@ -1,0 +1,6 @@
+-- Read-only. Run before migration 15; do not activate SEO or grant permissions here.
+select to_regprocedure('public.author_character_action_v3(text,text,uuid,uuid,jsonb,text,integer,integer,boolean,text,boolean,text)') is not null as v3_signature_ready,
+ coalesce((select proargnames[1:12]=array['p_user_id','p_action','p_id','p_request_id','p_payload','p_search','p_page','p_limit','p_related_story_set','p_related_story_id','p_story_title_set','p_story_title'] from pg_proc where oid=to_regprocedure('public.author_character_action_v3(text,text,uuid,uuid,jsonb,text,integer,integer,boolean,text,boolean,text)')),false) as v3_arguments_ready,
+ exists(select 1 from information_schema.columns where table_schema='public' and table_name='author_registered_characters' and column_name='seo_public_profile_key') as profile_column_ready,
+ exists(select 1 from pg_trigger where tgrelid='public.author_registered_characters'::regclass and tgname='author_character_seo_clear_profile_consent' and tgenabled in ('O','A')) as clear_trigger_ready,
+ exists(select 1 from pg_trigger where tgrelid='public.author_registered_characters'::regclass and tgname='author_character_seo_change' and tgenabled in ('O','A')) as queue_trigger_ready;
