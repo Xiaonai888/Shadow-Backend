@@ -9,6 +9,8 @@ import { lstat, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { assertDiskBackedUploadFile } from './mediaStoragePolicy.service.js'
+import { supabase } from '../config/supabase.js'
+import { assertUnreferencedPrivatePdfKey } from './authorStorePdfProtectionStorageGuard.service.js'
 
 let privateR2Client = null
 
@@ -160,6 +162,8 @@ export async function deletePrivatePdfFromR2(storageKey) {
   const key = String(storageKey || '').trim()
 
   if (!key) return
+
+  await assertUnreferencedPrivatePdfKey(supabase, key)
 
   await getPrivateR2Client().send(
     new DeleteObjectCommand({
