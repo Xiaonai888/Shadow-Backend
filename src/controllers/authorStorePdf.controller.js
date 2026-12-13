@@ -227,6 +227,7 @@ export async function attachMyAuthorStorePrivatePdf(req, res) {
       .eq('id', productId)
       .eq('author_page_id', authorPage.id)
       .eq('user_id', userId)
+      .is('pdf_removed_at', null)
       .maybeSingle()
 
     if (productError) throw productError
@@ -288,6 +289,7 @@ export async function attachMyAuthorStorePrivatePdf(req, res) {
       .eq('id', productId)
       .eq('author_page_id', authorPage.id)
       .eq('user_id', userId)
+      .is('pdf_removed_at', null)
       .select('id, pdf_file_name, pdf_storage_provider, pdf_is_private, pdf_mime_type, pdf_file_size_bytes, access_rule, pdf_version, pdf_updated_at, pdf_update_note')
       .single()
 
