@@ -115,6 +115,7 @@ import { startAuthorCommentCleanup } from './src/services/authorCommentCleanup.s
 import { startAuthorPostCleanup } from './src/services/authorPostCleanup.service.js'
 import { startCommentTrashCleanup } from './src/services/commentTrashCleanup.service.js'
 import { startReaderLibraryTrashCleanup } from './src/services/readerLibraryTrashCleanup.service.js'
+import { startAuthorStorePdfCleanup } from './src/services/authorStorePdfCleanupRuntime.service.js'
 import { startStudioYoutubeHealthWorker } from './src/services/shadowStudioYoutubeHealthWorker.service.js'
 import fastRoutes from './src/routes/fast.routes.js'
 import studioAnalyticsRoutes from './src/routes/shadowStudioAnalytics.routes.js'
@@ -1488,6 +1489,7 @@ app.listen(PORT, () => {
   startAuthorPostCleanup()
   startCommentTrashCleanup()
   startReaderLibraryTrashCleanup()
+  startAuthorStorePdfCleanup()
   startStudioYoutubeHealthWorker()
   startChatRetentionCleanup()
   startSupportDeletedCleanup({
