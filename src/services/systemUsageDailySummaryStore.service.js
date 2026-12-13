@@ -49,6 +49,18 @@ export async function readSystemUsageDailySummary({ day, sourceKind = 'observed_
   return data || null
 }
 
+// Read only the persisted identity and coverage; never load the full breakdown
+// to decide whether the immutable archive set needs to be rebuilt.
+export async function readSystemUsageDailySummaryIdentity({ day, sourceKind = 'observed_aggregates', client = supabase } = {}) {
+  systemUsageCambodiaDay(day)
+  validSourceKind(sourceKind)
+  const { data, error } = await client.from(TABLE)
+    .select('summary_date,source_kind,archive_set_sha256,summary_sha256,archive_keys,coverage')
+    .eq('summary_date', day).eq('source_kind', sourceKind).maybeSingle()
+  if (error) throw new Error('Failed to load saved daily summary identity.', { cause: error })
+  return data || null
+}
+
 export async function listSystemUsageDailySummaries({
   from, to, sourceKind = 'observed_aggregates', offset = 0, limit = 100, client = supabase,
 } = {}) {
