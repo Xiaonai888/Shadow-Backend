@@ -1,4 +1,5 @@
-import { supabase } from '../config/supabase.js'
+import { materializeCompletedUsageHour } from './systemUsageCompletedHour.service.js'
+import { groupSourceRows } from './systemUsageRollup.service.js'
 import { persistResourceCostProviderObservations } from './resourceCostProviderSync.service.js'
 import {
   parseSupabaseUsageCountsStrict,
@@ -2453,8 +2454,21 @@ export async function persistSystemUsageSnapshot() {
       initial.totals.bytes === 0 &&
       initial.totals.errors === 0
     ) {
-      await recoverRecentSystemUsageArchivesSafely(now)
-      await runRetentionIfDue(now)
+      try {
+      await materializeCompletedUsageHour({
+        client: supabase,
+        windowEnd,
+        buildRollups: groupSourceRows,
+      })
+    } catch (error) {
+      console.error(
+        'SYSTEM_USAGE_HOURLY_ROLLUP_ERROR:',
+        error?.message || error
+      )
+    }
+
+    await recoverRecentSystemUsageArchivesSafely(now)
+    await runRetentionIfDue(now)
       return
     }
 
