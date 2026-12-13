@@ -2454,19 +2454,7 @@ export async function persistSystemUsageSnapshot() {
       initial.totals.bytes === 0 &&
       initial.totals.errors === 0
     ) {
-      try {
-      await materializeCompletedUsageHour({
-        client: supabase,
-        windowEnd,
-        buildRollups: groupSourceRows,
-      })
-    } catch (error) {
-      console.error(
-        'SYSTEM_USAGE_HOURLY_ROLLUP_ERROR:',
-        error?.message || error
-      )
-    }
-
+      
     await recoverRecentSystemUsageArchivesSafely(now)
     await runRetentionIfDue(now)
       return
@@ -2507,6 +2495,18 @@ export async function persistSystemUsageSnapshot() {
 
     try {
       await persistCompletedUsageGroupArchive(snapshot)
+          try {
+      await materializeCompletedUsageHour({
+        client: supabase,
+        windowEnd,
+        buildRollups: groupSourceRows,
+      })
+    } catch (error) {
+      console.error(
+        'SYSTEM_USAGE_HOURLY_ROLLUP_ERROR:',
+        error?.message || error
+      )
+    }
     } catch (archiveError) {
       console.error('SYSTEM_USAGE_GROUP_ARCHIVE_ERROR:', {
         window_from: new Date(snapshot.windowStart).toISOString(),
