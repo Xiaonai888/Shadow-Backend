@@ -67,3 +67,23 @@ test('incomplete snapshots do not write or delete',async()=>{
 test('database errors stop the operation',async()=>{
   for(const fail of ['identity','read','write']){const f=fixture({fail});await assert.rejects(f.run(),/failed/)}
 })
+
+test('existing persistence entry point closes UTC day and month only when due', async () => {
+  const seen = []
+  const client = { from(table) {
+    assert.equal(table, 'system_usage_rollups')
+    return { select(columns) { assert.equal(columns, 'id'); return this },
+      eq(key, value) { if (key === 'granularity') seen.push(value); return this },
+      async maybeSingle() { return {data:{id:1},error:null} },
+    }
+  } }
+  const run = windowEnd => materializeCompletedUsageHour({client, windowEnd, buildRollups:builder})
+  await run(Date.parse('2026-12-14T00:00:00Z'))
+  assert.deepEqual(seen.splice(0), ['hour','day'])
+  await run(Date.parse('2027-01-01T00:00:00Z'))
+  assert.deepEqual(seen.splice(0), ['hour','day','month'])
+  await run(Date.parse('2027-01-01T01:00:00Z'))
+  assert.deepEqual(seen.splice(0), ['hour'])
+  await run(Date.parse('2027-01-01T01:15:00Z'))
+  assert.deepEqual(seen, [])
+})
