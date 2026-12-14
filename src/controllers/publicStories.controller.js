@@ -44,6 +44,7 @@ import {
 } from '../services/genreSearchTitleIds.service.js'
 import { queryQuickGenreSearch } from '../services/genreQuickSearch.service.js'
 import { searchConfidenceFields } from '../services/searchConfidenceReport.service.js'
+import { searchSubmitCandidateFields } from '../services/searchSubmitCandidate.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
 
 function resolveRelationshipGroup(value) {
@@ -1408,7 +1409,12 @@ export async function getPublicStories(req, res) {
         return res.status(200).json({
           ok: true,
           stories,
-          pagination: quickPage.pagination,
+                    pagination: quickPage.pagination,
+          ...searchSubmitCandidateFields(search, stories, {
+            submitted: req.query.search_submit === '1',
+            firstPage: !genreCursor,
+            hasMore: quickPage.pagination.has_more === true,
+          }),
           ...searchConfidenceFields(search, stories, {
             scope: 'genre'
           }),
@@ -2189,6 +2195,12 @@ export async function getPublicStories(req, res) {
       ),
       ...searchConfidenceFields(search, stories, {
         scope: genrePagination ? 'genre' : 'story',
+      }),
+      ...searchSubmitCandidateFields(search, stories, {
+        submitted: req.query.search_submit === '1' &&
+          (useSharedStorySearch || useGenreTitleSearch),
+        firstPage: !genreCursor && !newArrivalsPagination,
+        hasMore: genrePageResult?.pagination?.has_more === true,
       }),
       ...(genrePageResult
         ? {
