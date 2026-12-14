@@ -720,7 +720,13 @@ async function searchMatchingPages(keyword, matchedUserIds, scanLimit) {
 }
 
 async function searchStories(
-
+  keyword,
+  matchedPages,
+  limit,
+  ageAccess,
+  storySetting,
+  storyLanguage
+) {
   const scanLimit =
     getScanLimit(limit, keyword)
   const select =
@@ -1282,7 +1288,7 @@ function finalizeStoryResults(
   limit,
   pageMap
 ) {
-  return sortBySearchScore(
+  const legacyRanked = sortBySearchScore(
     stories,
     keyword,
     (story) => [
@@ -1316,6 +1322,11 @@ function finalizeStoryResults(
         story.total_likes || 0
       ) *
         5
+  )
+
+  return prioritizeStoryTitleMatches(
+    keyword,
+    legacyRanked
   )
     .slice(0, limit)
     .map((story) =>
@@ -1583,7 +1594,8 @@ async function buildDiscoverSearchPayload({
         matchedPages,
         sectionLimit,
         ageAccess,
-        storySetting
+        storySetting,
+        storyLanguage
       ).then((items) => {
         storyCandidates =
           items
@@ -1647,30 +1659,6 @@ async function buildDiscoverSearchPayload({
           (query) => query.eq('status', 'active')
         )
         matchedPages.push(...pages)
-      })())
-    }
-
-    if ((type === 'all' || type === 'stories') && storyCandidates.length === 0) {
-      fallbackRequests.push((async () => {
-        storyCandidates = await fuzzySearch(
-  'stories',
-  'title',
-  `id, author_id, user_id, title, story_type, story_language, main_genre, story_status, tags, description, is_adult, cover_url, landscape_thumbnail_url, status, access_type, total_episodes, total_views, total_likes, total_comments, created_at, updated_at, ${READER_VISIBLE_EPISODE_EMBED}`,
-  (query) => {
-    let filtered = query
-      .eq('status', 'published')
-      .is('deleted_at', null)
-
-    filtered = requireReaderVisibleEpisode(filtered)
-    filtered = applyAdultStoryVisibility(filtered, ageAccess)
-
-    if (storySetting) {
-      filtered = filtered.contains('story_settings', [storySetting])
-    }
-
-    return filtered
-  }
-)
       })())
     }
 
