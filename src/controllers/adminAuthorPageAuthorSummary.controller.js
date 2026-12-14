@@ -251,7 +251,11 @@ export async function getAdminAuthorPageAuthors(req, res) {
       const av = field === 'latest_income_at' ? (a[field] ? Date.parse(a[field]) || 0 : 0) : amount(a[field])
       const bv = field === 'latest_income_at' ? (b[field] ? Date.parse(b[field]) || 0 : 0) : amount(b[field])
       const difference = direction === 'asc' ? av - bv : bv - av
-      return difference || a.author_name.localeCompare(b.author_name)
+      return difference ||
+  (sortField === 'pending'
+    ? amount(b.author_earnings_usd) - amount(a.author_earnings_usd)
+    : 0) ||
+  a.author_name.localeCompare(b.author_name)
     })
     const total = rows.length
     const pages = Math.max(1, Math.ceil(total / limit))
