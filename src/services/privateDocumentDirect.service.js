@@ -13,8 +13,35 @@ const hmac = (k,v) => createHmac('sha256',k).update(v).digest()
 const enc = v => encodeURIComponent(String(v)).replace(/[!'()*]/g,c=>`%${c.charCodeAt(0).toString(16).toUpperCase()}`)
 let client
 function config() {
-  const c = { account: String(process.env.R2_ACCOUNT_ID || '').trim(), access: String(process.env.R2_PRIVATE_ACCESS_KEY_ID || '').trim(), secret: String(process.env.R2_PRIVATE_SECRET_ACCESS_KEY || '').trim(), bucket: String(process.env.R2_PRIVATE_BUCKET_NAME || '').trim(), publicBucket: String(process.env.R2_BUCKET_NAME || '').trim(), jwtSecret: String(process.env.JWT_SECRET || '') }
-  if (String(process.env.MEDIA_DIRECT_UPLOAD_ENABLED || '').toLowerCase() !== 'true' || !/^[a-z0-9-]+$/i.test(c.account) || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(c.bucket) || !c.publicBucket || c.bucket === c.publicBucket || !c.access || !c.secret || !c.jwtSecret) throw fail(503,'Private direct document upload unavailable')
+  const env = process.env
+  const read = key => String(env[key] || '').trim()
+  const privateAccess = read('R2_PRIVATE_ACCESS_KEY_ID')
+  const privateSecret = read('R2_PRIVATE_SECRET_ACCESS_KEY')
+  // Keep credential pairs together; never mix private and general keys.
+  const usePrivate = Boolean(privateAccess || privateSecret)
+  const c = {
+    account: read('R2_ACCOUNT_ID'),
+    access: usePrivate ? privateAccess : read('R2_ACCESS_KEY_ID'),
+    secret: usePrivate ? privateSecret : read('R2_SECRET_ACCESS_KEY'),
+    bucket: read('R2_PRIVATE_BUCKET_NAME'),
+    publicBucket: read('R2_BUCKET_NAME'),
+    jwtSecret: String(env.JWT_SECRET || '')
+  }
+
+  const errors = []
+  if (String(env.MEDIA_DIRECT_UPLOAD_ENABLED || '').toLowerCase() !== 'true') errors.push('MEDIA_DIRECT_UPLOAD_ENABLED')
+  if (!/^[a-z0-9-]+$/i.test(c.account)) errors.push('R2_ACCOUNT_ID')
+  if (!c.access || !c.secret) errors.push(usePrivate ? 'R2_PRIVATE_CREDENTIALS' : 'R2_CREDENTIALS')
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(c.bucket)) errors.push('R2_PRIVATE_BUCKET_NAME')
+  if (!c.publicBucket) errors.push('R2_BUCKET_NAME')
+  if (c.bucket === c.publicBucket) errors.push('PRIVATE_BUCKET_MUST_BE_SEPARATE')
+  if (!c.jwtSecret) errors.push('JWT_SECRET')
+
+  if (errors.length) {
+    // Report only configuration names, never credential values.
+    console.error('PRIVATE_DOCUMENT_CONFIG_ERROR', errors)
+    throw fail(503, 'Private direct document upload unavailable: ' + errors.join(', '))
+  }
   return c
 }
 function policy(kind) { if (!Object.hasOwn(LIMITS,kind)) throw fail(400,'Invalid document type'); return LIMITS[kind] }
