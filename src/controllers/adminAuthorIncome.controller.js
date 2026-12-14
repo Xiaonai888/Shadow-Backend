@@ -11,6 +11,8 @@ const ALLOWED_STATUSES = new Set([
 ])
 
 const ALLOWED_SORTS = new Set([
+  'pending_desc',
+  'pending_asc',
   'author_earned_desc',
   'author_earned_asc',
   'paid_diamonds_desc',
