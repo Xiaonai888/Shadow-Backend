@@ -1603,6 +1603,47 @@ export async function getPublicStories(req, res) {
         ])
       : [await buildStoriesQuery()]
 
+        if (
+      useSharedStorySearch &&
+      queryResults.every(result => !result.error)
+    ) {
+      const primary = queryResults.flatMap(
+        result => result.data || []
+      )
+
+      if (!hasStrongStoryTitle(search, primary)) {
+        const candidateFilter =
+          buildStoryTitleCandidateFilter(search)
+
+        if (candidateFilter) {
+          const fuzzyResults = genre && !relationshipGroup
+            ? await Promise.all([
+                buildStoriesQuery('main', candidateFilter),
+                buildStoriesQuery('tag', candidateFilter),
+              ])
+            : [
+                await buildStoriesQuery(
+                  'main',
+                  candidateFilter
+                ),
+              ]
+
+          const fallback = fuzzyResults
+            .filter(result => !result.error)
+            .flatMap(result => result.data || [])
+
+          queryResults = [{
+            data: mergeStorySearchCandidates(
+              search,
+              primary,
+              fallback
+            ),
+            error: null,
+          }]
+        }
+      }
+    }
+    
     const queryError =
       queryResults.find(
         (result) => result.error
@@ -1869,7 +1910,9 @@ export async function getPublicStories(req, res) {
                   0
               ) > 0
           )
-        : sortedStories
+        : useSharedStorySearch
+          ? prioritizeStoryTitleMatches(search, sortedStories)
+          : sortedStories
 
     const genrePaginationSortColumn =
       ['updated', 'episode_updated'].includes(
