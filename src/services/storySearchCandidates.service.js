@@ -11,6 +11,11 @@ const cachedTitleScore = createSearchScoreCache({
   score: (keyword, title) => scoreSmartSearchResult(keyword, [title]),
 })
 
+// Public score accessor for confidence evaluation; uses the same bounded cache.
+export function scoreStoryTitle(keyword, title) {
+  return cachedTitleScore(keyword, title)
+}
+
 export function buildStoryTitleCandidateFilter(keyword) {
   const clean = normalizeSmartSearch(keyword).replace(/[^\p{L}\p{M}\p{N} ]/gu, ' ')
   const points = Array.from(clean.replace(/\s+/gu, ''))
