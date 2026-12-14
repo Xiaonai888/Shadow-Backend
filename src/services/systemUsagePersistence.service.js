@@ -28,7 +28,7 @@ import { flushResourceCostUploadAudit } from './resourceCostUploadAudit.service.
 import { summarizeStoredErrorEvidence } from './systemUsageHistoricalErrorEvidence.service.js'
 import { getRuntimeMemoryEvidenceSnapshot } from './runtimeMemoryEvidence.service.js'
 import { getRuntimeMemoryGrowthSnapshot } from './runtimeMemoryGrowth.service.js'
-
+import { createSystemUsageHistoryCache } from './systemUsageHistoryCache.service.js'
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -2940,7 +2940,15 @@ function buildPassiveRequestHistory(stored, fromMs, toMs) {
   }
 }
 
-export async function getSystemUsageHistory({
+const sharedSystemUsageHistory = createSystemUsageHistoryCache({
+  load: buildSystemUsageHistory,
+})
+
+export async function getSystemUsageHistory(options = {}) {
+  return sharedSystemUsageHistory(options)
+}
+
+async function buildSystemUsageHistory({
   from,
   to,
 } = {}) {
