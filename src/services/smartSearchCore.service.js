@@ -1,3 +1,5 @@
+import { compactSmartSearchKey, scoreSmartSearchSimilarity } from './smartSearchSimilarity.service.js'
+
 const MAX_QUERY_LENGTH = 120
 const MAX_VARIANTS = 20
 const MAX_FILTER_TERMS = 12
@@ -207,13 +209,20 @@ export function scoreSmartSearchResult(keyword, fields) {
       else if (text.includes(variant)) best = Math.max(best, exact ? 650 : 420)
     }
 
+    // Exact matches keep their original priority. Whole-title and compact
+    // matching complement legacy word matching (including Khmer names).
+    if (best < 1000 && text !== query) {
+      const similarity = scoreSmartSearchSimilarity(query, text)
+      best = Math.max(best, similarity.score)
+    }
     if (best < 650) best = Math.max(best, approximateWordScore(query, text))
+    if (best === 1000) break
   }
 
   return best
 }
 
-export function rankSmartSearchResults(items, keyword, options = {}) {
+export function rankSmartSearchEntries(items, keyword, options = {}) {
   if (!Array.isArray(items)) return []
 
   const fields = Array.isArray(options.fields) && options.fields.length
@@ -236,7 +245,10 @@ export function rankSmartSearchResults(items, keyword, options = {}) {
     .filter((entry) => entry.score >= minimumScore)
     .sort((a, b) => b.score - a.score || b.popularity - a.popularity || a.index - b.index)
     .slice(0, limit)
-    .map((entry) => entry.item)
+}
+
+export function rankSmartSearchResults(items, keyword, options = {}) {
+  return rankSmartSearchEntries(items, keyword, options).map((entry) => entry.item)
 }
 
 export function suggestSmartSearchCorrection(keyword, candidates, minSimilarity = 0.72) {
@@ -244,10 +256,34 @@ export function suggestSmartSearchCorrection(keyword, candidates, minSimilarity 
   if (!query || !Array.isArray(candidates)) return ''
 
   const original = getGraphemes(query)
-  if (original.length < 3 || original.length > 32) return ''
+  if (original.length < 3) return ''
 
   const threshold = Math.max(0.5, Math.min(0.95, Number(minSimilarity) || 0.72))
   const allowed = original.length <= 5 ? 1 : original.length <= 10 ? 2 : 3
+  // Prefer an unambiguous near-full-title correction. Do not turn a partial
+  // title match or a mere spacing difference into a forced correction.
+  const wholeMatches = new Map()
+  const compactQuery = compactSmartSearchKey(query)
+  // A known exact/space-equivalent candidate is not a spelling error.
+  if (candidates.slice(0, 200).some(candidate =>
+    typeof candidate === 'string' && compactSmartSearchKey(normalizeSmartSearch(candidate)) === compactQuery
+  )) return ''
+  for (const candidate of candidates.slice(0, 200)) {
+    if (typeof candidate !== 'string') continue
+    const text = normalizeSmartSearch(candidate)
+    if (!text || text === query) continue
+    const match = scoreSmartSearchSimilarity(query, text)
+    if (match.kind === 'whole_fuzzy' && match.score >= Math.max(850, Math.round(threshold * 1000))) {
+      wholeMatches.set(text, match.score)
+    }
+  }
+  const wholeRanked = [...wholeMatches].sort((a, b) => b[1] - a[1])
+  if (wholeRanked.length) {
+    if (wholeRanked.length > 1 && wholeRanked[0][1] - wholeRanked[1][1] < 40) return ''
+    return wholeRanked[0][0]
+  }
+
+  if (original.length > 32) return ''
   let best = ''
   let bestSimilarity = threshold
 
