@@ -5,6 +5,7 @@ import {
 } from '../services/storyAgeAccess.service.js'
 import { getSmartSearchVariants } from '../services/smartSearchCore.service.js'
 import { discoverSearchConfidenceFields } from '../services/searchConfidenceReport.service.js'
+import { withDiscoverSearchSubmitCandidate } from '../services/searchSubmitCandidate.service.js'
 import {
   buildStoryTitleCandidateFilter,
   hasStrongStoryTitle,
@@ -1887,6 +1888,10 @@ export async function searchDiscover(
         storyLanguage,
       })
 
+    const decorate = payload => withDiscoverSearchSubmitCandidate(
+      payload, keyword, { submitted: req.query.search_submit === '1' }
+    )
+
     const cached =
       readDiscoverSearchCache(
         cacheKey
@@ -1900,7 +1905,7 @@ export async function searchDiscover(
 
       return res
         .status(200)
-        .json(cached)
+        .json(decorate(cached))
     }
 
     const pending =
@@ -1919,7 +1924,7 @@ export async function searchDiscover(
 
       return res
         .status(200)
-        .json(payload)
+        .json(decorate(payload))
     }
 
     const request =
@@ -1955,7 +1960,7 @@ export async function searchDiscover(
 
       return res
         .status(200)
-        .json(payload)
+        .json(decorate(payload))
     } finally {
       if (
         discoverSearchPending.get(
