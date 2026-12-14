@@ -4,6 +4,7 @@ import {
   getReaderAgeAccess,
 } from '../services/storyAgeAccess.service.js'
 import { getSmartSearchVariants } from '../services/smartSearchCore.service.js'
+import { discoverSearchConfidenceFields } from '../services/searchConfidenceReport.service.js'
 import {
   buildStoryTitleCandidateFilter,
   hasStrongStoryTitle,
@@ -1795,6 +1796,7 @@ async function buildDiscoverSearchPayload({
     type,
     results,
     sections,
+    ...discoverSearchConfidenceFields(keyword, type, sections),
     shown_counts: {
       ...shownCounts,
       all:
