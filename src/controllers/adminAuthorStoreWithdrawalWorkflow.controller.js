@@ -1,5 +1,4 @@
 import { supabase } from '../config/supabase.js'
-import { verifyAdminPasskeyPin } from '../services/adminPasskeyPin.service.js'
 import {
   initStoreWithdrawalReceiptDirect,
   promoteStoreWithdrawalReceiptDirect,
@@ -49,15 +48,14 @@ async function loadWithdrawal(id) {
   return data
 }
 
+// Compatibility name used by both transfer and paid-status controllers.
+// Only the verified server-side grant may authorize a Store payout.
 export async function verifyStoreOwnerPin(req, res, id) {
-  const pin = String(req.body?.passkey_pin || '').trim()
-  if (!/^\d{6}$/.test(pin)) {
-    res.status(400).json({ ok: false, message: 'Enter your six-digit Owner Passkey' })
-    return false
-  }
-  const result = await verifyAdminPasskeyPin({ admin: req.admin, req, pin, purpose: `author_store_withdrawal:${id}` })
-  if (!result.ok) {
-    res.status(result.status || 403).json(result)
+  const grant = req.storyPayoutPageAccess
+  const owner = String(req.admin?.admin_id || '')
+  if (String(req.admin?.role || '').toLowerCase() !== 'owner' || !owner ||
+      !grant || grant.owner !== owner || !Number.isFinite(grant.expiresAt) || grant.expiresAt <= Date.now()) {
+    res.status(403).json({ ok: false, code: 'PAYOUT_PAGE_LOCKED', message: 'Unlock Withdrawal again' })
     return false
   }
   return true
