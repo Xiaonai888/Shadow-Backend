@@ -25,6 +25,9 @@ export function createSystemUsageHistoryCache({
   function remove(key) {
     const row = cached.get(key)
     if (!row) return
+
+    clearTimeout(row.expiryTimer)
+
     bytes -= row.bytes
     cached.delete(key)
   }
@@ -79,8 +82,23 @@ export function createSystemUsageHistoryCache({
         while (cached.size >= maxEntries || bytes + size > maxBytes) {
           remove(cached.keys().next().value)
         }
-        cached.set(key, { json, bytes: size, expiresAt })
-        bytes += size
+        const entry = {
+  json,
+  bytes: size,
+  expiresAt,
+  expiryTimer: null,
+}
+
+entry.expiryTimer = setTimeout(() => {
+  if (cached.get(key) === entry) {
+    remove(key)
+  }
+}, Math.max(1, expiresAt - completed))
+
+entry.expiryTimer.unref?.()
+
+cached.set(key, entry)
+bytes += size
       }
       return json
     })
