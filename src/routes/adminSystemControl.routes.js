@@ -37,6 +37,7 @@ import storyPublishDiagnosticsReportRoutes from './storyPublishDiagnosticsReport
 import databaseIoDownloadRoutes from './databaseIoDownload.routes.js'
 import { getRuntimeMemoryGrowthSnapshot } from '../services/runtimeMemoryGrowth.service.js'
 import { getRuntimeMemoryEvidenceSnapshot } from '../services/runtimeMemoryEvidence.service.js'
+import { getSystemUsageHistorySummary } from '../services/systemUsageHistorySummaryRuntime.service.js'
 
 const router = express.Router()
 const viewSystemControl = requireAdminPermission('system_control.view')
@@ -318,7 +319,11 @@ router.post(
 
 router.get('/history', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
-    const history = await getSystemUsageHistory({
+    const loadHistory = req.query?.view === 'summary'
+      ? getSystemUsageHistorySummary
+      : getSystemUsageHistory
+
+    const history = await loadHistory({
       from: req.query?.from,
       to: req.query?.to,
     })
