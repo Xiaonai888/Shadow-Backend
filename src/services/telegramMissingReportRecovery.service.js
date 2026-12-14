@@ -510,6 +510,12 @@ export async function recoverMissingTelegramReports() {
 
 export function startTelegramMissingReportRecovery() {
   if (started) return
+
+  if (
+    !process.env.TELEGRAM_BOT_TOKEN &&
+    !process.env.TELEGRAM_AUTHOR_STORE_BOT_TOKEN
+  ) return
+
   started = true
   console.info('TELEGRAM REPORT RECOVERY WORKER STARTED:', {
     admin_bot_configured: Boolean(process.env.TELEGRAM_BOT_TOKEN),
