@@ -4,12 +4,14 @@ const grace=15*60000
 export function createSocialPromotionScheduler({db,integration,enabled,clock=Date.now,onError=()=>{}}={}){
   if(!db?.rpc||!integration?.plan||!integration?.runWorker||typeof enabled!=='function'||typeof clock!=='function'||typeof onError!=='function')throw new TypeError('SOCIAL_SCHEDULER_DEPENDENCIES')
   let running=false,timer=null,started=false
+  let nextDelay=60000, generation=0
   const attempted=new Map()
   const report=stage=>{try{onError({code:`SOCIAL_SCHEDULER_${stage}_FAILED`})}catch{}}
   async function tick(){
     if(!enabled())return {state:'disabled'}
     if(running)return {state:'busy'}
     running=true
+    nextDelay=60000
     try{
       const now=clock()
       if(!Number.isFinite(now))throw new Error('SOCIAL_SCHEDULER_CLOCK_INVALID')
@@ -36,13 +38,19 @@ export function createSocialPromotionScheduler({db,integration,enabled,clock=Dat
       if(enabled()&&(queued||data.hasWork)){
         try{worker=await integration.runWorker()}catch{report('WORKER')}
       }
+      if(data.due.length===0&&!data.hasWork)nextDelay=120000
       return {state:'ok',planned,worker}
     }catch{report('POLL');return {state:'failed'}}finally{running=false}
   }
-  function schedule(){
-    if(!started)return
-    timer=setTimeout(async()=>{try{await tick()}finally{schedule()}},60000)
+  function schedule(owner=generation){
+    if(!started||owner!==generation)return
+    if(!enabled()){started=false;timer=null;return}
+    timer=setTimeout(async()=>{
+      if(!started||owner!==generation)return
+      timer=null
+      try{await tick()}finally{schedule(owner)}
+    },nextDelay)
     timer.unref?.()
   }
-  return {tick,start(){if(started||!enabled())return false;started=true;schedule();return true},stop(){started=false;clearTimeout(timer);timer=null;attempted.clear()}}
+  return {tick,start(){if(started||!enabled())return false;started=true;nextDelay=60000;schedule(++generation);return true},stop(){started=false;generation++;clearTimeout(timer);timer=null;attempted.clear()}}
 }
