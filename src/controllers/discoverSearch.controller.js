@@ -4,6 +4,13 @@ import {
   getReaderAgeAccess,
 } from '../services/storyAgeAccess.service.js'
 import { getSmartSearchVariants } from '../services/smartSearchCore.service.js'
+import {
+  buildStoryTitleCandidateFilter,
+  hasStrongStoryTitle,
+  mergeStorySearchCandidates,
+  prioritizeStoryTitleMatches,
+  STORY_SEARCH_CANDIDATE_LIMIT,
+} from '../services/storySearchCandidates.service.js'
 
 const STORY_LANGUAGE_NAMES = Object.freeze({
   km: 'Khmer',
@@ -713,12 +720,7 @@ async function searchMatchingPages(keyword, matchedUserIds, scanLimit) {
 }
 
 async function searchStories(
-  keyword,
-  matchedPages,
-  limit,
-  ageAccess,
-  storySetting
-) {
+
   const scanLimit =
     getScanLimit(limit, keyword)
   const select =
@@ -827,8 +829,44 @@ return query
       ? await Promise.all(requests)
       : []
 
-  return uniqueById(
-    groups.flat()
+  const primary = uniqueById(groups.flat())
+
+  const preferred = storyLanguage
+    ? primary.filter(
+        story =>
+          normalizeStoryLanguage(story.story_language) ===
+          storyLanguage
+      )
+    : primary
+
+  if (hasStrongStoryTitle(keyword, preferred)) {
+    return primary
+  }
+
+  const candidateFilter =
+    buildStoryTitleCandidateFilter(keyword)
+
+  if (!candidateFilter) {
+    return primary
+  }
+
+  const { data, error } = await baseQuery()
+    .or(candidateFilter)
+    .order('total_views', { ascending: false })
+    .limit(STORY_SEARCH_CANDIDATE_LIMIT)
+
+  if (error) {
+    console.error(
+      'DISCOVER STORY TITLE FALLBACK ERROR:',
+      error.message
+    )
+    return primary
+  }
+
+  return mergeStorySearchCandidates(
+    keyword,
+    primary,
+    data || []
   )
 }
 
