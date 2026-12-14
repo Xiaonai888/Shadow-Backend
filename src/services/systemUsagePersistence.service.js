@@ -3048,9 +3048,6 @@ async function buildSystemUsageHistory({
       ).getTime()
   )
 
-  const source =
-    getSystemUsageSnapshot()
-
   const lastPersistedEnd =
     persisted.length
       ? new Date(
@@ -3067,6 +3064,12 @@ async function buildSystemUsageHistory({
         ? lastPersistedEnd
         : fromMs
     )
+
+  const source = getSystemUsageSnapshot({
+  completedMinutesOnly: true,
+  from: liveStart,
+  to: toMs,
+})
 
   const liveMinutes =
     (source.recent_minutes || []).filter(
@@ -3334,11 +3337,12 @@ export async function refreshSystemUsageProviders({
   }
 
   await syncProvidersIfDue(
-    getSystemUsageSnapshot(),
+    () => getSystemUsageSnapshot({
+      completedMinutesOnly: true,
+    }),
     now,
     Boolean(force)
   )
-
   return cloneProviderState()
 }
 export function startSystemUsagePersistence() {
