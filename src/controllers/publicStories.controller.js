@@ -31,6 +31,13 @@ import {
 } from '../services/publicGenrePagination.service.js'
 import { isRelationshipGroup, normalizeRelationshipTag } from '../utils/storyRelationshipGroups.js'
 import { makeSmartSearchOrFilter } from '../services/smartSearchCore.service.js'
+import {
+  buildStoryTitleCandidateFilter,
+  hasStrongStoryTitle,
+  mergeStorySearchCandidates,
+  prioritizeStoryTitleMatches,
+  STORY_SEARCH_CANDIDATE_LIMIT,
+} from '../services/storySearchCandidates.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
 
 function resolveRelationshipGroup(value) {
@@ -1400,8 +1407,18 @@ export async function getPublicStories(req, res) {
       }
     }
 
+    const useSharedStorySearch = Boolean(
+      search &&
+      !newArrivalsPagination &&
+      !genrePagination &&
+      !rankingOnly &&
+      !isDiscoverMoreSort(sort) &&
+      !['episode_updated', 'weekly_updates'].includes(normalizedSort)
+    )
+
     const buildStoriesQuery = (
-      genreMode = 'main'
+      genreMode = 'main',
+      titleCandidateFilter = ''
     ) => {
       const needsGenreSort = newArrivalsPagination && genre && !relationshipGroup
       const newArrivalsSelect = !needsGenreSort
@@ -1509,7 +1526,9 @@ export async function getPublicStories(req, res) {
         )
       }
 
-            if (search) {
+      if (titleCandidateFilter) {
+        nextQuery = nextQuery.or(titleCandidateFilter)
+      } else if (search) {
         const tagKeyword = search
           .replace(/\\([%_])/g, '$1')
           .replace(/[\\",{}()]/g, '')
@@ -1562,10 +1581,19 @@ export async function getPublicStories(req, res) {
         )
       }
 
+      const candidateLimit = titleCandidateFilter
+        ? STORY_SEARCH_CANDIDATE_LIMIT
+        : useSharedStorySearch
+          ? Math.max(
+              queryLimit,
+              Math.min(STORY_SEARCH_CANDIDATE_LIMIT, limit * 3)
+            )
+          : queryLimit
+
       return applyStorySort(
         nextQuery,
         sort
-      ).limit(queryLimit)
+      ).limit(candidateLimit)
     }
 
         let queryResults = genre && !relationshipGroup
@@ -1574,72 +1602,6 @@ export async function getPublicStories(req, res) {
           buildStoriesQuery('tag'),
         ])
       : [await buildStoriesQuery()]
-
-    if (
-      search &&
-      !newArrivalsPagination &&
-      !genrePagination &&
-      !genre &&
-      !language &&
-      !storySetting &&
-      !storyStatus &&
-      !authorId &&
-      !exclude &&
-      !rankingOnly &&
-      !(maxEpisodes > 0) &&
-      queryResults.every((result) => !result.error && !(result.data || []).length)
-    ) {
-      const { normalizeSmartSearch, rankSmartSearchResults } = await import(
-        '../services/smartSearchCore.service.js'
-      )
-      const normalized = normalizeSmartSearch(search)
-        .replace(/[^\p{L}\p{M}\p{N}]/gu, '')
-      const characters = Array.from(normalized)
-
-      if (characters.length >= 4 && characters.length <= 32) {
-        const width = characters.length >= 12 ? 4 : 3
-        const windowCount = Math.min(6, characters.length - width + 1)
-        const fragments = new Set()
-
-        for (let i = 0; i < windowCount; i += 1) {
-          const start = Math.round(
-            i * (characters.length - width) / Math.max(1, windowCount - 1)
-          )
-          fragments.add(characters.slice(start, start + width).join(''))
-        }
-
-        let fuzzyQuery = supabase
-  .from('shadow_reader_visible_stories_v1')
-  .select(PUBLIC_STORY_LIST_SELECT)
-          .eq('status', 'published')
-          .is('deleted_at', null)
-          .or('is_shadow_exclusive.is.null,is_shadow_exclusive.eq.false')
-          .or([...fragments].map((term) => `title.ilike.*${term}*`).join(','))
-          .order('total_views', { ascending: false })
-          .limit(80)
-
-        
-        fuzzyQuery = applyAdultStoryVisibility(fuzzyQuery, ageAccess)
-        if (['novel', 'manga', 'chat_story'].includes(storyType)) {
-          fuzzyQuery = fuzzyQuery.eq('story_type', storyType)
-        }
-
-        const fuzzyResult = await fuzzyQuery
-
-        if (!fuzzyResult.error) {
-          const fuzzyStories = rankSmartSearchResults(fuzzyResult.data || [], search, {
-            fields: ['title'],
-            minimumScore: 180,
-            limit,
-          })
-
-          if (fuzzyStories.length) {
-            queryResults = [{ data: fuzzyStories, error: null }]
-          }
-        }
-      }
-    }
-
 
     const queryError =
       queryResults.find(
