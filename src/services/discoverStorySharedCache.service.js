@@ -7,6 +7,25 @@ let sharedCache = null
 let sharedCacheExpiresAt = 0
 let sharedCacheRequest = null
 let sharedCacheGeneration = 0
+let sharedCacheExpiryTimer = null
+
+function clearSharedCache() {
+  if (sharedCacheExpiryTimer !== null) clearTimeout(sharedCacheExpiryTimer)
+  sharedCacheExpiryTimer = null
+  sharedCache = null
+  sharedCacheExpiresAt = 0
+}
+
+function storeSharedCache(value) {
+  clearSharedCache()
+  sharedCache = value
+  sharedCacheExpiresAt = Date.now() + CACHE_TTL_MS
+  const timer = setTimeout(() => {
+    if (sharedCacheExpiryTimer === timer) clearSharedCache()
+  }, CACHE_TTL_MS)
+  sharedCacheExpiryTimer = timer
+  timer.unref?.()
+}
 
 function filterUnexpiredStories(rows, nowMs) {
   return (Array.isArray(rows) ? rows : []).filter(story => {
@@ -48,8 +67,7 @@ async function loadSharedCatalog(nowIso) {
 
 export function invalidateDiscoverStorySharedCache() {
   sharedCacheGeneration += 1
-  sharedCache = null
-  sharedCacheExpiresAt = 0
+  clearSharedCache()
   sharedCacheRequest = null
 }
 
@@ -57,8 +75,7 @@ export async function getDiscoverStorySharedCatalog(nowIso = new Date().toISOStr
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const nowMs = Date.now()
     if (sharedCache && nowMs < sharedCacheExpiresAt) return normalizeCache(sharedCache, nowMs)
-    sharedCache = null
-    sharedCacheExpiresAt = 0
+    clearSharedCache()
     let request = sharedCacheRequest
     if (!request) {
       const generation = sharedCacheGeneration
@@ -67,8 +84,7 @@ export async function getDiscoverStorySharedCatalog(nowIso = new Date().toISOStr
         const value = await loadSharedCatalog(attempt === 0 ? nowIso : new Date().toISOString())
         if (generation !== sharedCacheGeneration) return null
         if (Buffer.byteLength(JSON.stringify(value)) <= MAX_CACHE_BYTES) {
-          sharedCache = value
-          sharedCacheExpiresAt = Date.now() + CACHE_TTL_MS
+          storeSharedCache(value)
         }
         return value
       })().finally(() => {

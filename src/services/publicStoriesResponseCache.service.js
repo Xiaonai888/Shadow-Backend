@@ -27,6 +27,25 @@ let staleFallbacks = 0
 let skippedOriginQueries = 0
 let originFailuresWithStale = 0
 let lastStaleFallbackAt = null
+let publicStoriesExpiryTimer = null
+
+// Only one timer while entries exist. Keep the original TTL and stale grace.
+function schedulePublicStoriesExpiry() {
+  if (publicStoriesExpiryTimer !== null) clearTimeout(publicStoriesExpiryTimer)
+  publicStoriesExpiryTimer = null
+  const now = Date.now()
+  let nextExpiry = Infinity
+  for (const [key, entry] of publicStoriesCache) {
+    if (now > entry.expiresAt) publicStoriesCache.delete(key)
+    else nextExpiry = Math.min(nextExpiry, entry.expiresAt)
+  }
+  if (!Number.isFinite(nextExpiry)) return
+  publicStoriesExpiryTimer = setTimeout(() => {
+    publicStoriesExpiryTimer = null
+    schedulePublicStoriesExpiry()
+  }, Math.max(1, nextExpiry - now + 1))
+  publicStoriesExpiryTimer.unref?.()
+}
 
 function getCacheTtlMs(req, body = null) {
   const filter = String(req?.query?.genre_filter || '').trim().toLowerCase()
@@ -106,7 +125,7 @@ async function getCacheKey(req) {
   })
 }
 
-function setCacheEntry(key, entry) {
+function setCacheEntry(key, entry, graceMs = 0) {
   let bodyBytes
 
   try {
@@ -131,6 +150,7 @@ function setCacheEntry(key, entry) {
   publicStoriesCache.set(key, {
     ...entry,
     bodyBytes,
+    expiresAt: entry.cachedAt + entry.ttlMs + graceMs,
   })
 
   let totalBytes = 0
@@ -154,6 +174,7 @@ function setCacheEntry(key, entry) {
     publicStoriesCache.delete(oldestKey)
   }
 
+  schedulePublicStoriesExpiry()
   return true
 }
 
@@ -177,6 +198,7 @@ function invalidateViewSensitiveEntries() {
     }
   }
 
+  schedulePublicStoriesExpiry()
   publicStoriesViewSensitiveVersion += 1
   lastViewSensitiveInvalidationAt = Date.now()
 }
@@ -194,6 +216,7 @@ export function invalidatePublicStoriesCache({
   if (!viewSensitiveOnly) {
     clearViewSensitiveInvalidationTimer()
     publicStoriesCache.clear()
+    schedulePublicStoriesExpiry()
     publicStoriesCacheVersion += 1
     lastViewSensitiveInvalidationAt = Date.now()
     return
@@ -241,6 +264,7 @@ export async function cachePublicStoriesResponse(
 
   if (cached && (age < 0 || age > ttl + grace)) {
     publicStoriesCache.delete(key)
+    schedulePublicStoriesExpiry()
   }
 
   const retainedCache = publicStoriesCache.get(key)
@@ -405,7 +429,7 @@ export async function cachePublicStoriesResponse(
         ttlMs: getCacheTtlMs(req, body),
       }
 
-      setCacheEntry(key, entry)
+      setCacheEntry(key, entry, grace)
     }
 
     if (originStatus >= 500 && originStatus < 600 && body?.message === 'Failed to load stories' && globalVersionMatches && viewSensitiveVersionMatches) {
