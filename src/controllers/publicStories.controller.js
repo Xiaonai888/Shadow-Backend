@@ -42,6 +42,7 @@ import {
   genreTitleIdFilter,
   resolveGenreTitleIds,
 } from '../services/genreSearchTitleIds.service.js'
+import { queryQuickGenreSearch } from '../services/genreQuickSearch.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
 
 function resolveRelationshipGroup(value) {
@@ -1337,8 +1338,8 @@ export async function getPublicStories(req, res) {
         return res.status(400).json({ ok: false, message: 'Invalid Genre cursor' })
       }
 
-      const { data: quickRows, error: quickError } = await supabase.rpc(
-        'get_genre_quick_story_ids_v1',
+      const { data: quickRows, error: quickError } = await queryQuickGenreSearch(
+        supabase,
         {
           p_mode: genreFilter,
           p_language: language,
