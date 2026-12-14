@@ -315,8 +315,16 @@ export function evaluateHeavyJobAdmission({
     projectedMb < snapshot.container_limit_mb
 
 
-  let allowed = true
-  let reason = 'safe'
+  const compactReportMayRecover =
+  jobType === 'resource_cost_compact_report' &&
+  snapshot.container_total_mb <= 400 &&
+  costMb <= 24 &&
+  reserveMb >= SAFETY_RESERVE_MB &&
+  !snapshot.active_manga_upload &&
+  projectedMb < snapshot.container_limit_mb
+
+let allowed = true
+let reason = 'safe'
 
   if (snapshot.emergency) {
     allowed = false
@@ -324,10 +332,17 @@ export function evaluateHeavyJobAdmission({
   } else if (snapshot.critical) {
     allowed = false
     reason = 'critical_memory'
-    } else if (jobType === 'story_image_pipeline' && snapshot.active_manga_upload) {
+    } else if (
+  ['story_image_pipeline', 'resource_cost_compact_report'].includes(jobType) &&
+  snapshot.active_manga_upload
+) {
     allowed = false
     reason = 'manga_upload_active'
-  } else if (snapshot.blocked && !storyImageMayRecover) {
+  } else if (
+    snapshot.blocked &&
+    !storyImageMayRecover &&
+    !compactReportMayRecover
+  ) {
     allowed = false
     reason = 'protect_state'
   } else if (
