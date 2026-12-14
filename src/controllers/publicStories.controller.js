@@ -1413,7 +1413,8 @@ export async function getPublicStories(req, res) {
           ...searchSubmitCandidateFields(search, stories, {
             submitted: req.query.search_submit === '1',
             firstPage: !genreCursor,
-            hasMore: quickPage.pagination.has_more === true,
+                        hasMore: quickPage.pagination.has_more === true,
+            learnFrom: req.query.search_learn_from ?? null,
           }),
           ...searchConfidenceFields(search, stories, {
             scope: 'genre'
@@ -2200,7 +2201,10 @@ export async function getPublicStories(req, res) {
         submitted: req.query.search_submit === '1' &&
           (useSharedStorySearch || useGenreTitleSearch),
         firstPage: !genreCursor && !newArrivalsPagination,
-        hasMore: genrePageResult?.pagination?.has_more === true,
+                hasMore: genrePageResult?.pagination?.has_more === true,
+        learnFrom: (useSharedStorySearch || useGenreTitleSearch)
+          ? (req.query.search_learn_from ?? null)
+          : null,
       }),
       ...(genrePageResult
         ? {
