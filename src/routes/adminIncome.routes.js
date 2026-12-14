@@ -415,6 +415,7 @@ router.get(
   adminIncomePreAuthLimit,
   requireAdmin,
   adminIncomePostAuthLimit,
+  requireStoryPayoutPageV2,
   getAdminAuthorStoreWithdrawalExcel
 )
 

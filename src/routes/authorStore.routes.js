@@ -77,6 +77,7 @@ import {
 } from '../services/readerClassificationCountrySource.service.js'
 import { createRateLimit as createIpLimiter } from '../middleware/rateLimit.middleware.js'
 import { requireAdmin } from '../middleware/auth.middleware.js'
+import { requireStoryPayoutPageV2 } from '../services/storyPayoutPageAccessV2.service.js'
 import { getAdminAuthorStoreWithdrawalNotifications } from '../controllers/adminAuthorStoreWithdrawalNotifications.controller.js'
 import { deleteMyAuthorStoreTemporaryPdf } from '../controllers/authorStorePdfGuard.controller.js'
 import authorStoreBookProofRoutes from './authorStoreBookProof.routes.js'
@@ -138,9 +139,9 @@ router.get('/admin/orders', requireAdmin, getAdminAuthorStoreOrders)
 router.get('/admin/books/holds', requireAdmin, getAdminAuthorStoreBookHolds)
 router.post('/admin/books/:orderId/approve-hold', requireAdmin, approveAdminAuthorStoreBookHold)
 router.patch('/admin/orders/:orderId/status', requireAdmin, updateAdminAuthorStoreOrderStatus)
-router.get('/admin/withdrawals', requireAdmin, getAdminAuthorStoreWithdrawals)
+router.get('/admin/withdrawals', requireAdmin, requireStoryPayoutPageV2, getAdminAuthorStoreWithdrawals)
 router.get('/admin/withdrawal-notifications', requireAdmin, getAdminAuthorStoreWithdrawalNotifications)
-router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, recordAdminAuthorStoreTransfer)
+router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, requireStoryPayoutPageV2, recordAdminAuthorStoreTransfer)
 
 // Bound receipt requests by IP before authentication, independent of withdrawal ID.
 // Separate the write budget from receipt reads so normal viewing does not block uploads.
@@ -206,6 +207,7 @@ router.post(
   storeReceiptWriteIpLimit,
   requireAdmin,
   storeReceiptInitLimit,
+  requireStoryPayoutPageV2,
   requireStoreReceiptJson,
   initAdminAuthorStoreReceipt
 )
@@ -215,6 +217,7 @@ router.post(
   storeReceiptWriteIpLimit,
   requireAdmin,
   storeReceiptFinalizeLimit,
+  requireStoryPayoutPageV2,
   requireStoreReceiptJson,
   finalizeAdminAuthorStoreReceipt
 )
@@ -224,6 +227,7 @@ router.post(
   storeReceiptWriteIpLimit,
   requireAdmin,
   storeReceiptLegacyLimit,
+  requireStoryPayoutPageV2,
   uploadAdminAuthorStoreReceipt
 )
 
@@ -232,6 +236,7 @@ router.get(
   storeReceiptReadIpLimit,
   requireAdmin,
   storeReceiptReadLimit,
+  requireStoryPayoutPageV2,
   getAdminAuthorStoreReceipt
 )
 
@@ -253,7 +258,7 @@ const withdrawalStatusAdminLimit = rateLimit({
   message: { ok: false, message: 'Too many requests. Please try again later.' },
 })
 
-router.patch('/admin/withdrawals/:withdrawalId/status', withdrawalStatusIpLimit, requireAdmin, withdrawalStatusAdminLimit, updateAdminAuthorStoreWithdrawalStatus)
+router.patch('/admin/withdrawals/:withdrawalId/status', withdrawalStatusIpLimit, requireAdmin, withdrawalStatusAdminLimit, requireStoryPayoutPageV2, updateAdminAuthorStoreWithdrawalStatus)
 
 const authorBookCountryGate = (req, res, next) =>
   isReaderClassificationCountryPolicyEnabled()
