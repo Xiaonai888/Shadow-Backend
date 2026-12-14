@@ -38,6 +38,10 @@ import {
   prioritizeStoryTitleMatches,
   STORY_SEARCH_CANDIDATE_LIMIT,
 } from '../services/storySearchCandidates.service.js'
+import {
+  genreTitleIdFilter,
+  resolveGenreTitleIds,
+} from '../services/genreSearchTitleIds.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
 
 function resolveRelationshipGroup(value) {
@@ -1416,6 +1420,14 @@ export async function getPublicStories(req, res) {
       !['episode_updated', 'weekly_updates'].includes(normalizedSort)
     )
 
+    const useGenreTitleSearch = Boolean(
+      search && genrePagination && !newArrivalsPagination &&
+      !rankingOnly &&
+      !['wait_free', 'fully_free', 'completed'].includes(genreFilter)
+    )
+
+    let extraGenreTitleFilter = ''
+
     const buildStoriesQuery = (
       genreMode = 'main',
       titleCandidateFilter = ''
@@ -1552,7 +1564,13 @@ export async function getPublicStories(req, res) {
 
         const oldFilter = `title.ilike.%${search}%,description.ilike.%${search}%,main_genre.ilike.%${search}%`
         const smartFilter = makeSmartSearchOrFilter(['title', 'description', 'main_genre'], search, 6)
-        nextQuery = nextQuery.or(`${smartFilter || oldFilter}${tagFilter}`)
+        const extraFilter = extraGenreTitleFilter
+          ? `,${extraGenreTitleFilter}`
+          : ''
+
+        nextQuery = nextQuery.or(
+          `${smartFilter || oldFilter}${tagFilter}${extraFilter}`
+        )
       }
 
 
@@ -1573,7 +1591,7 @@ export async function getPublicStories(req, res) {
             )
       }
 
-      if (genrePagination) {
+      if (genrePagination && !titleCandidateFilter) {
         return applyGenrePaginationQuery(
           nextQuery,
           genreCursor,
@@ -1596,7 +1614,60 @@ export async function getPublicStories(req, res) {
       ).limit(candidateLimit)
     }
 
-        let queryResults = genre && !relationshipGroup
+            if (useGenreTitleSearch) {
+      try {
+        const ids = await resolveGenreTitleIds({
+          keyword: search,
+          scope: [
+            genre,
+            relationshipGroup,
+            language,
+            storyType,
+            storySetting,
+            storyStatus,
+            authorId,
+            exclude,
+            Number.isFinite(maxEpisodes)
+              ? maxEpisodes
+              : null,
+            Boolean(ageAccess?.can_view_adult_stories),
+            normalizedSort,
+          ],
+          loadRows: async (candidateFilter) => {
+            const modes = genre && !relationshipGroup
+              ? ['main', 'tag']
+              : ['main']
+
+            const results = await Promise.all(
+              modes.map(mode =>
+                buildStoriesQuery(mode, candidateFilter)
+                  .select('id,title')
+              )
+            )
+
+            const error = results.find(
+              result => result.error
+            )?.error
+
+            if (error) throw error
+
+            return results.flatMap(
+              result => result.data || []
+            )
+          },
+        })
+
+        extraGenreTitleFilter = genreTitleIdFilter(ids)
+
+      } catch (error) {
+        console.error(
+          'GENRE TITLE SEARCH ERROR:',
+          error.message
+        )
+      }
+    }
+
+    let queryResults = genre && !relationshipGroup
       ? await Promise.all([
           buildStoriesQuery('main'),
           buildStoriesQuery('tag'),
