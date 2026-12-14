@@ -84,8 +84,13 @@ function busyError(reason) {
   return error
 }
 
-function ensureReportMemory(estimatedJobMb) {
-  const admission = evaluateHeavyJobAdmission({ jobType: 'resource_cost_report', estimatedJobMb })
+function ensureReportMemory(estimatedJobMb, compact = false) {
+  const admission = evaluateHeavyJobAdmission({
+    jobType: compact
+      ? 'resource_cost_compact_report'
+      : 'resource_cost_report',
+    estimatedJobMb,
+  })
   if (admission.warning || !admission.allowed) clearReportCache()
   if (!admission.allowed || admission.active_manga_upload) {
     const reason = admission.active_manga_upload ? 'manga_upload_active' : admission.reason
@@ -155,7 +160,7 @@ async function prepareExport({ query, now, format, checkpoint, update }) {
     const range = resourceCostRange(period.from, period.to, 31)
     const guard = () => {
       checkpoint?.()
-      ensureReportMemory(COMPACT_REPORT_ESTIMATE_MB)
+      ensureReportMemory(COMPACT_REPORT_ESTIMATE_MB, true)
     }
     const start = Date.now()
     try {
@@ -278,7 +283,10 @@ router.get('/download', resourceCostGuard, viewResourceCost, async (req, res) =>
       } })
       try {
         if (res.destroyed) return
-        ensureReportMemory(format === 'full-zip' ? 8 : DOWNLOAD_ESTIMATE_MB)
+        ensureReportMemory(
+  format === 'full-zip' ? 8 : DOWNLOAD_ESTIMATE_MB,
+  format === 'full-zip'
+)
         const filename = String(file.filename || 'shadow-resource-cost.zip').replace(/[^a-zA-Z0-9._-]/g, '_')
         res.set('Content-Type', file.contentType)
         res.set('Content-Disposition', `attachment; filename="${filename}"`)
@@ -314,7 +322,12 @@ router.post('/report-jobs', resourceCostGuard, viewResourceCost, async (req, res
       admit: () => {
         if (reportActive) throw busyError('report_in_progress')
         if (format === 'full-zip') clearReportCache()
-        ensureReportMemory(format === 'full-zip' ? COMPACT_REPORT_ESTIMATE_MB : BUILD_ESTIMATE_MB)
+        ensureReportMemory(
+  format === 'full-zip'
+    ? COMPACT_REPORT_ESTIMATE_MB
+    : BUILD_ESTIMATE_MB,
+  format === 'full-zip'
+)
       },
       run: async (update, id, cleanupExpired) => {
         reportActive = true
@@ -326,7 +339,7 @@ router.post('/report-jobs', resourceCostGuard, viewResourceCost, async (req, res
           update('saving_report', 90)
           return await saveResourceCostReportFile({
             id, owner, key, format, file,
-            checkpoint: () => ensureReportMemory(8),
+            checkpoint: () => ensureReportMemory(8, format === 'full-zip'),
             onProgress: ({ completed, total }) => update('saving_report', 90 + 9 * completed / total),
           })
         } finally {
