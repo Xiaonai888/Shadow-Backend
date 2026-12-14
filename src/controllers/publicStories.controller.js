@@ -43,6 +43,7 @@ import {
   resolveGenreTitleIds,
 } from '../services/genreSearchTitleIds.service.js'
 import { queryQuickGenreSearch } from '../services/genreQuickSearch.service.js'
+import { searchConfidenceFields } from '../services/searchConfidenceReport.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
 
 function resolveRelationshipGroup(value) {
@@ -1408,6 +1409,9 @@ export async function getPublicStories(req, res) {
           ok: true,
           stories,
           pagination: quickPage.pagination,
+          ...searchConfidenceFields(search, stories, {
+            scope: 'genre'
+          }),
         })
       }
     }
@@ -2183,6 +2187,9 @@ export async function getPublicStories(req, res) {
             )
           )
       ),
+      ...searchConfidenceFields(search, stories, {
+        scope: genrePagination ? 'genre' : 'story',
+      }),
       ...(genrePageResult
         ? {
             pagination:
