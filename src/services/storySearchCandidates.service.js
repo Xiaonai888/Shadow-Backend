@@ -1,10 +1,15 @@
 import { normalizeSmartSearch, scoreSmartSearchResult } from './smartSearchCore.service.js'
+import { createSearchScoreCache } from './sharedSearchCache.service.js'
 
 // Bounded candidate retrieval; all visibility/scope filters belong to the caller.
-// No DB, AI, cache or network dependencies.
+// No DB, AI or network dependencies; only pure title scores are memoized.
 export const STORY_SEARCH_CANDIDATE_LIMIT = 80
 const STRONG_TITLE_SCORE = 800
 const FALLBACK_TITLE_SCORE = 600
+
+const cachedTitleScore = createSearchScoreCache({
+  score: (keyword, title) => scoreSmartSearchResult(keyword, [title]),
+})
 
 export function buildStoryTitleCandidateFilter(keyword) {
   const clean = normalizeSmartSearch(keyword).replace(/[^\p{L}\p{M}\p{N} ]/gu, ' ')
@@ -30,14 +35,14 @@ export function buildStoryTitleCandidateFilter(keyword) {
 }
 
 export function hasStrongStoryTitle(keyword, items) {
-  return (items || []).some(item => scoreSmartSearchResult(keyword, [item?.title]) >= STRONG_TITLE_SCORE)
+  return (items || []).some(item => cachedTitleScore(keyword, item?.title) >= STRONG_TITLE_SCORE)
 }
 
 export function mergeStorySearchCandidates(keyword, primary, fallback = []) {
   const rows = new Map()
   for (const item of primary || []) if (item?.id && !rows.has(String(item.id))) rows.set(String(item.id), item)
   for (const item of fallback || []) {
-    if (item?.id && !rows.has(String(item.id)) && scoreSmartSearchResult(keyword, [item.title]) >= FALLBACK_TITLE_SCORE) {
+    if (item?.id && !rows.has(String(item.id)) && cachedTitleScore(keyword, item.title) >= FALLBACK_TITLE_SCORE) {
       rows.set(String(item.id), item)
     }
   }
@@ -47,7 +52,7 @@ export function mergeStorySearchCandidates(keyword, primary, fallback = []) {
 // Keep normal results and caller's existing ranking as tie-breaker. Strong
 // title matches must beat unrelated popular or metadata-only results.
 export function prioritizeStoryTitleMatches(keyword, items) {
-  return (items || []).map((item, index) => ({ item, index, score: scoreSmartSearchResult(keyword, [item?.title]) }))
+  return (items || []).map((item, index) => ({ item, index, score: cachedTitleScore(keyword, item?.title) }))
     .sort((a, b) => {
       const left = a.score >= FALLBACK_TITLE_SCORE ? a.score : 0
       const right = b.score >= FALLBACK_TITLE_SCORE ? b.score : 0
