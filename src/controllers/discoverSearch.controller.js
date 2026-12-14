@@ -1889,7 +1889,10 @@ export async function searchDiscover(
       })
 
     const decorate = payload => withDiscoverSearchSubmitCandidate(
-      payload, keyword, { submitted: req.query.search_submit === '1' }
+      payload, keyword, {
+        submitted: req.query.search_submit === '1',
+        learnFrom: req.query.search_learn_from ?? null,
+      }
     )
 
     const cached =
