@@ -34,7 +34,7 @@ export async function unlockStoryPayoutPageV2(req,res) {
     const revision = result.status?.last_changed_at
     if (!revision || !result.status?.is_enabled) throw fail(403,'Passkey protection unavailable')
     const token = jwt.sign({v:2,...ids,revision}, key(), {algorithm:'HS256',audience:AUD,issuer:ISS,expiresIn:TTL})
-    return res.json({ok:true,payout_access_token:token,expires_in_seconds:TTL})
+    return res.json({ok:true,payout_access_token:token,expires_in_seconds:TTL,withdrawal_shared_access_ready:true})
   } catch(e) {return res.status(e.statusCode || 503).json({ok:false,message:e.statusCode?e.message:'Could not unlock payout page'})}
 }
 export async function requireStoryPayoutPageV2(req,res,next) {
