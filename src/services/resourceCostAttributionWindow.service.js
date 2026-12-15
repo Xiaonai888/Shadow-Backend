@@ -1,4 +1,5 @@
 import { compactResourceCostAttribution } from './resourceCostAttributionMinute.service.js'
+import { unpackStoredResourceCostAttribution } from './resourceCostAttributionStorage.service.js'
 
 function number(value) {
   const parsed = Number(value)
@@ -6,8 +7,18 @@ function number(value) {
 }
 
 function sourceOf(window) {
-  if (window?.resource_cost_attribution?.version === 1) return window.resource_cost_attribution
-  if (window?.payload?.resource_cost_attribution?.version === 1) return window.payload.resource_cost_attribution
+  if (window?.resource_cost_attribution?.version === 1) {
+    return unpackStoredResourceCostAttribution(
+      window.resource_cost_attribution
+    )
+  }
+
+  if (window?.payload?.resource_cost_attribution?.version === 1) {
+    return unpackStoredResourceCostAttribution(
+      window.payload.resource_cost_attribution
+    )
+  }
+
   return null
 }
 
