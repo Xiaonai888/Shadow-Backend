@@ -361,8 +361,9 @@ export async function deleteAdminReaderMail(req, res) {
     const { data, error } = await supabase
       .from('reader_mails')
       .update({ deleted_at: new Date().toISOString() })
-      .eq('id', mailId)
-      .is('deleted_at', null)
+.eq('id', mailId)
+.is('deleted_at', null)
+.or('reference_id.is.null,reference_id.neq.referral_welcome_gift_v1,claimed_at.not.is.null')
       .select('id, title, message, users(name, email)')
       .maybeSingle()
 
@@ -429,8 +430,9 @@ export async function updateAdminReaderMail(req, res) {
     const { data, error } = await supabase
       .from('reader_mails')
       .update(payload)
-      .eq('id', mailId)
-      .is('deleted_at', null)
+.eq('id', mailId)
+.is('deleted_at', null)
+.or('reference_id.is.null,reference_id.neq.referral_welcome_gift_v1')
       .select('id, title, message, users(name, email)')
       .maybeSingle()
 
