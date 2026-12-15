@@ -1,4 +1,5 @@
 import express from 'express'
+import { getAdminWithdrawalPaymentDetails, saveAdminWithdrawalPaymentDetails } from '../controllers/adminWithdrawalPaymentDetails.controller.js'
 import { rateLimit } from 'express-rate-limit'
 import { createRateLimit } from '../middleware/rateLimit.middleware.js'
 import { supabase } from '../config/supabase.js'
@@ -497,6 +498,10 @@ router.get(
   requireStoryPayoutPageV2,
   getAdminStoryPayoutDetailV2
 )
+
+// Paid display metadata only; the same Owner Passkey grant protects both sources.
+router.get('/payouts/:id/payment-details/:kind', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, requireStoryPayoutPageV2, getAdminWithdrawalPaymentDetails)
+router.post('/payouts/:id/payment-details/:kind', adminIncomePreAuthLimit, requireAdmin, adminIncomePostAuthLimit, requireStoryPayoutPageV2, saveAdminWithdrawalPaymentDetails)
 
 function legacyStoryPayoutDisabled(req, res) {
   return res.status(410).json({
