@@ -3,9 +3,9 @@
 import { pathToFileURL } from 'node:url'
 import { performance } from 'node:perf_hooks'
 
-const TITLE='កម្មសិទ្ធិអាល់ដូស៍'
-const TYPO='កម្មសិទ្ធិអាលដូស៍'
-const STORY_ID='4c80648d-092e-40d3-84cf-c1ab125d6b28'
+const TITLE='កំពូលអ្នកកប់សព'
+const TYPO='កំពូលអ្នកកបសព'
+const STORY_ID='c67d0188-fc2e-433b-a960-858cc3883028'
 const modes=new Set(['off','on','skip'])
 const routes=[
   {name:'story',path:'/api/public/stories',key:'search',params:{language:'Khmer',sort:'updated',limit:'10'}},
@@ -63,6 +63,16 @@ export async function runSmartSearchSmoke({baseUrl,local='off',fetchImpl=globalT
     }else{
       record(`${route.name}:submit`,submitted,false,'EXPECTED_LOCAL_CANDIDATE_NOT_FOUND')
     }
+  }
+  // Reproduce the original long-query failure without expecting a guest to
+  // see an adult-only story. The response must still be successful and safe.
+  if(local!=='skip'){
+    const route=routes[2]
+    const answer=await read(route,'រកចំណងជើង កម្មសិទ្ធិអាល់ដូស៍')
+    const adultId='4c80648d-092e-40d3-84cf-c1ab125d6b28'
+    const rows=[...(storyRows(route,answer.body)||[]),...(answer.body?.sections?.other_language_stories||[])]
+    const ok=Boolean(answer.body&&!rows.some(row=>String(row?.id)===adultId)&&!Object.hasOwn(answer.body,'search_correction_candidate'))
+    record('discover:long_query_guest',answer,ok,ok?'VALID_RESPONSE_ADULT_HIDDEN':'LONG_QUERY_FAILED_OR_ADULT_VISIBLE')
   }
   // Quick modes may legitimately have zero results for this particular title.
   for(const mode of ['wait_free','fully_free','completed']){
