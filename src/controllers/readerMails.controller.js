@@ -1,4 +1,7 @@
 import { supabase } from '../config/supabase.js'
+import { createReferralWelcomeGiftService } from '../services/referralWelcomeGift.service.js'
+import { isReferralWelcomeGiftMail } from '../services/referralWelcomeGiftPolicy.service.js'
+import { applyReferralWelcomeGiftRetention } from '../services/referralWelcomeGiftRetention.service.js'
 
 const MAIL_RETENTION_DAYS = 365
 const REMINDER_MAIL_RETENTION_DAYS = 7
@@ -101,6 +104,7 @@ async function cleanupOldMails(userId) {
     .update({ deleted_at: now })
     .eq('user_id', userId)
     .is('deleted_at', null)
+    .or('reference_id.is.null,reference_id.neq.referral_welcome_gift_v1,claimed_at.not.is.null')
     .lt('created_at', cutoffDate.toISOString())
 
   if (error) {
@@ -165,11 +169,10 @@ function getMailRetentionCutoffs() {
 function applyRetentionFilter(query) {
   const { generalCutoff, reminderCutoff } = getMailRetentionCutoffs()
 
-  return query
-    .gte('created_at', generalCutoff)
-    .or(
-      `reference_id.is.null,reference_id.not.ilike.${DAILY_CHECKIN_REMINDER_PREFIX}%,created_at.gte.${reminderCutoff}`
-    )
+  return applyReferralWelcomeGiftRetention(query, {
+    generalCutoff,
+    reminderCutoff,
+  })
 }
 
 function applyMailTypeFilter(query, type) {
@@ -206,7 +209,7 @@ async function getReaderMailCounts(userId) {
   const { generalCutoff, reminderCutoff } = getMailRetentionCutoffs()
 
   const { data, error } = await supabase.rpc(
-    'shadow_reader_mail_counts_v1',
+    'shadow_reader_mail_counts_v2',
     {
       p_user_id: userId,
       p_general_cutoff: generalCutoff,
@@ -631,8 +634,28 @@ export async function claimMailReward(req, res) {
       })
     }
 
-    if (mail.claimed_at) {
-      return res.status(200).json({
+    if (isReferralWelcomeGiftMail(mail)) {
+  try {
+    const result = await createReferralWelcomeGiftService(supabase).claim({
+      userId,
+      mailId,
+    })
+
+    return res.status(200).json({
+      ...result,
+      mail: publicMail(result.mail),
+    })
+  } catch (error) {
+    return res.status(error.status || 503).json({
+      ok: false,
+      code: error.code || 'REFERRAL_WELCOME_GIFT_CLAIM_FAILED',
+      message: 'Failed to claim referral welcome gift',
+    })
+  }
+}
+
+if (mail.claimed_at) {
+  return res.status(200).json({
         ok: true,
         already_claimed: true,
         mail: publicMail(mail),
