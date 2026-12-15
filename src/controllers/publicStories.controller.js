@@ -2127,6 +2127,32 @@ export async function getPublicStories(req, res) {
       })
     }
 
+    if (
+  req.query.view === 'home_card' &&
+  ['popular', 'trending', 'updated', 'latest'].includes(normalizedSort) &&
+  !newArrivalsPagination &&
+  !genrePagination &&
+  Object.keys(req.query).every(key =>
+    ['view', 'sort', 'limit', 'language', 'story_type', 'story_status', 'genre'].includes(key)
+  ) &&
+  Object.values(req.query).every(value => typeof value === 'string')
+) {
+  return res.status(200).json({
+    ok: true,
+    stories: stories.map(story => ({
+      id: story.id,
+      title: story.title,
+      cover_url: story.cover_url,
+      main_genre: story.main_genre,
+      story_type: story.story_type || 'novel',
+      story_status: story.story_status || 'New',
+      total_episodes: story.total_episodes,
+      is_adult: story.is_adult,
+      is_completed: isStoryCompleted(story),
+    })),
+  })
+}
+
     const authorIds = [
       ...new Set(
         stories
