@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabase.js'
 import { blockedWordsWarningPayload, findBlockedWordsInContent } from '../utils/blockedWords.js'
 import { updateEpisodeStatus } from './stories.controller.js'
+import { saveChatStoryEpisodeRecord } from '../services/chatStoryEpisodePersistence.service.js'
 
 const MAX_MESSAGES = 1000
 const MAX_MESSAGE_CHARACTERS = 2000
@@ -478,136 +479,22 @@ characters: episodeCharacters.map((character) => {
   ...(notificationSettings ? { notification_settings: notificationSettings } : {}),
 })
 
-    const requestedEpisodeId = cleanNullableText(req.body.episode_id || req.body.episodeId)
-    const existingEpisode = await getOwnedEpisode(storyId, requestedEpisodeId, userId)
-    const checkpoint = req.body.checkpoint === true
-    const expectedUpdatedAt = cleanNullableText(req.body.expected_updated_at)
-    const clientEpisodeId = cleanNullableText(req.body.client_episode_id)
-    if (requestedEpisodeId && !existingEpisode) {
-      const prior = await getOwnedEpisode(storyId, requestedEpisodeId, userId, { includeDeleted: true })
-      if (prior?.deleted_at) return deletedEpisodeResponse(res)
-      return res.status(404).json({ ok: false, message: 'Episode not found' })
-    }
-    if (checkpoint && !existingEpisode) {
-      return res.status(400).json({ ok: false, message: 'Save the new episode before automatic server backup' })
-    }
-    if (clientEpisodeId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientEpisodeId)) {
-      return res.status(400).json({ ok: false, message: 'Invalid draft identifier' })
-    }
-    if (!requestedEpisodeId && clientEpisodeId) {
-      const previous = await getOwnedEpisode(storyId, clientEpisodeId, userId, { includeDeleted: true })
-      if (previous?.deleted_at) return deletedEpisodeResponse(res, 'EPISODE_CREATE_ID_DELETED')
-      if (previous) {
-        // Idempotent retry is safe only for the same payload, not a newly written draft.
-        if (previous.content !== content || previous.title !== title) {
-          return res.status(409).json({
-            ok: false,
-            code: 'EPISODE_CREATE_ID_REUSED',
-            message: 'This draft identifier belongs to another episode. Start a new episode with a new draft identifier.',
-          })
-        }
-        return res.status(200).json({ ok: true, episode: previous, is_first_episode: Number(previous.episode_number || 0) === 1 })
-      }
-    }
-    if (existingEpisode && expectedUpdatedAt && existingEpisode.updated_at !== expectedUpdatedAt) {
-      return res.status(409).json({ ok: false, code: 'DRAFT_VERSION_CONFLICT', message: 'A newer episode version exists. Reload before saving.' })
-    }
-    const now = new Date().toISOString()
-    const episodeNumber = existingEpisode?.episode_number || await getNextEpisodeNumber(storyId)
-    const payload = {
-      title,
-      content,
-      status: existingEpisode?.status || 'ready',
-      published_at: existingEpisode?.published_at || null,
-      is_locked:
-        typeof req.body.is_locked === 'boolean'
-          ? req.body.is_locked
-          : typeof req.body.isLocked === 'boolean'
-            ? req.body.isLocked
-            : existingEpisode?.is_locked ?? true,
-      character_count: normalized.totalCharacters,
-      word_count: calculateWordCount(storyPlainText),
-      page_count: 0,
-      updated_at: now,
-    }
-
-    let episode
-
-    if (existingEpisode) {
-      let updateQuery = supabase
-        .from('episodes')
-        .update(payload)
-        .eq('id', existingEpisode.id)
-        .eq('story_id', storyId)
-        .eq('user_id', userId)
-        .is('deleted_at', null)
-      updateQuery = existingEpisode.updated_at
-        ? updateQuery.eq('updated_at', existingEpisode.updated_at)
-        : updateQuery.is('updated_at', null)
-      const { data, error } = await updateQuery.select().maybeSingle()
-      if (error) throw error
-      if (!data) {
-        return res.status(409).json({ ok: false, code: 'DRAFT_VERSION_CONFLICT', message: 'A newer episode version exists. Reload before saving.' })
-      }
-      episode = data
-    } else {
-      const { data, error } = await supabase
-        .from('episodes')
-        .insert({
-          ...(clientEpisodeId ? { id: clientEpisodeId } : {}),
-          story_id: story.id,
-          author_id: story.author_id,
-          user_id: userId,
-          episode_number: episodeNumber,
-          cover_url: null,
-          is_adult: false,
-          unlock_methods: [],
-          ...payload,
-        })
-        .select()
-        .single()
-
-      if (error?.code === '23505' && clientEpisodeId) {
-        const previous = await getOwnedEpisode(storyId, clientEpisodeId, userId, { includeDeleted: true })
-        if (previous?.deleted_at) return deletedEpisodeResponse(res, 'EPISODE_CREATE_ID_DELETED')
-        if (previous) {
-          if (previous.content !== content || previous.title !== title) {
-            return res.status(409).json({
-              ok: false,
-              code: 'EPISODE_CREATE_ID_REUSED',
-              message: 'This draft identifier belongs to another episode. Start a new episode with a new draft identifier.',
-            })
-          }
-          return res.status(200).json({ ok: true, episode: previous, is_first_episode: Number(previous.episode_number || 0) === 1 })
-        }
-      }
-      if (error) throw error
-      episode = data
-
-      const { count, error: countError } = await supabase
-        .from('episodes')
-        .select('id', { count: 'exact', head: true })
-        .eq('story_id', storyId)
-        .is('deleted_at', null)
-
-      if (countError) throw countError
-
-      const { error: storyUpdateError } = await supabase
-        .from('stories')
-        .update({ total_episodes: count || 0, updated_at: now })
-        .eq('id', storyId)
-
-      if (storyUpdateError) throw storyUpdateError
-    }
-
-    return res.status(existingEpisode ? 200 : 201).json({
-      ok: true,
-      message: existingEpisode
-        ? 'Chat Story episode updated successfully'
-        : 'Chat Story episode created successfully',
-      episode,
-      is_first_episode: Number(episode.episode_number || 0) === 1,
+        const result = await saveChatStoryEpisodeRecord({
+      supabase,
+      story,
+      userId,
+      body: req.body,
+      contentFields: {
+        title,
+        content,
+        character_count: normalized.totalCharacters,
+        word_count: calculateWordCount(storyPlainText),
+        page_count: 0,
+      },
     })
+
+    return res.status(result.status).json(result.body)
+
   } catch (error) {
     console.error('SAVE CHAT STORY EPISODE ERROR:', error)
 
