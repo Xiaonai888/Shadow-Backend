@@ -1,6 +1,7 @@
 import { resourceCostRange } from './resourceCostMath.service.js'
 import { readSharedMonitoringRows } from './sharedMonitoring/sharedMonitoringRows.service.js'
 import { sharedMonitoringRenderServiceIds } from './sharedMonitoring/sharedMonitoringRender.service.js'
+import { unpackStoredResourceCostAttribution } from './resourceCostAttributionStorage.service.js'
 
 const HOUR = 3600000
 const DAY = 24 * HOUR
@@ -88,7 +89,7 @@ function routeCounter() {
 function consumeWindow(row, route, hour) {
   const expected = {count:number(row.request_count),bytes:number(row.bytes),errors:number(row.errors)}
   if (Object.values(expected).some(v=>v===null)) throw new Error('Invalid monitoring window counters.')
-  const a = row.attribution
+  const a = unpackStoredResourceCostAttribution(row.attribution)
   const raw = a?.version === 1 && Array.isArray(a.rows) ? a.rows : []
   const listed = raw.reduce((s,r)=>add(s,r),counters())
   if (Object.keys(expected).some(k=>listed[k]>expected[k])) {
