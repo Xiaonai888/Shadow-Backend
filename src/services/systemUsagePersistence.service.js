@@ -29,7 +29,10 @@ import { summarizeStoredErrorEvidence } from './systemUsageHistoricalErrorEviden
 import { getRuntimeMemoryEvidenceSnapshot } from './runtimeMemoryEvidence.service.js'
 import { getRuntimeMemoryGrowthSnapshot } from './runtimeMemoryGrowth.service.js'
 import { createSystemUsageHistoryCache } from './systemUsageHistoryCache.service.js'
-import { unpackStoredResourceCostAttribution } from './resourceCostAttributionStorage.service.js'
+import {
+  packStoredResourceCostAttribution,
+  unpackStoredResourceCostAttribution,
+} from './resourceCostAttributionStorage.service.js'
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -525,6 +528,10 @@ function packUsageSnapshotPayload(payload) {
   return {
     ...payload,
     version: 4,
+    resource_cost_attribution:
+      packStoredResourceCostAttribution(
+        payload.resource_cost_attribution
+      ),
     page_requests: {
       ...payload.page_requests,
       pages: packUsageRows(payload.page_requests?.pages),
