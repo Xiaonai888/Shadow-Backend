@@ -1,5 +1,6 @@
 // New endpoints; do not mount without requireAdmin + requireStoryPayoutPageV2.
 // Reuse existing direct init/finalize endpoints under the same middleware.
+import { resolveRecordedWithdrawalReference } from './adminWithdrawalPaymentDetails.controller.js'
 import { supabase } from '../config/supabase.js'
 import { settleVerifiedStoryPayoutV2 } from '../services/storyPayoutSettlementV2.service.js'
 const UUID=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -30,19 +31,21 @@ function errorResponse(res,e) {
 // Awaiting receipt remains an internal recovery state if upload fails.
 export async function recordStoryPayoutTransferV2(req,res) {
   try {
-    const {id}=context(req,res), ref=reference(req)
+    const {id}=context(req,res)
+    if(req.body?.transfer_confirmed!==true) throw fail(400,'Confirm the completed bank transfer first')
+    const ref=await resolveRecordedWithdrawalReference('story',id,req.body?.transfer_reference)
     const p=await load(id)
     if(p.status==='paid') throw fail(409,'Already paid. Do not transfer again.')
     if(p.status==='awaiting_receipt') {
       if(p.transfer_reference!==ref || !p.transfer_recorded_at) throw fail(409,'Recorded transfer differs. Do not transfer again.')
-      return res.json({ok:true,already_recorded:true,status:p.status,receipt_path:p.receipt_path})
+      return res.json({ok:true,already_recorded:true,status:p.status,receipt_path:p.receipt_path,transfer_reference:p.transfer_reference})
     }
     if(p.status!=='scheduled'||!p.payment_method_id||Number(p.net_payout_usd)<10) throw fail(409,'Payout is not ready')
     const {data,error}=await supabase.rpc('record_author_story_payout_transfer',{p_payout_id:id,p_reference:ref})
     if(error) throw error
     const current=await load(id)
     if(current.status!=='awaiting_receipt'||!current.transfer_recorded_at||current.transfer_reference!==ref) throw fail(409,'Transfer state changed. Do not transfer again.')
-    return res.json({ok:true,status:current.status,already_recorded:Boolean(data?.already_recorded),receipt_path:current.receipt_path})
+    return res.json({ok:true,status:current.status,already_recorded:Boolean(data?.already_recorded),receipt_path:current.receipt_path,transfer_reference:current.transfer_reference})
   } catch(e){return errorResponse(res,e)}
 }
 export async function confirmStoryPayoutV2(req,res) {

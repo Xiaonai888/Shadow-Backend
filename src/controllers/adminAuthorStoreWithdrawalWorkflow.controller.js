@@ -1,3 +1,4 @@
+import { resolveRecordedWithdrawalReference } from './adminWithdrawalPaymentDetails.controller.js'
 import { supabase } from '../config/supabase.js'
 import {
   initStoreWithdrawalReceiptDirect,
@@ -64,17 +65,17 @@ export async function verifyStoreOwnerPin(req, res, id) {
 export async function recordAdminAuthorStoreTransfer(req, res) {
   const id = ownerAndId(req, res)
   if (!id) return
-  const reference = String(req.body?.transfer_reference || '').trim()
-  if (req.body?.transfer_confirmed !== true || reference.length < 4 || reference.length > 120) {
-    return res.status(400).json({ ok: false, message: 'Confirm the completed bank transfer and enter its 4–120 character reference' })
+  if (req.body?.transfer_confirmed !== true) {
+    return res.status(400).json({ ok: false, message: 'Confirm the completed bank transfer first' })
   }
   try {
+    if (!await verifyStoreOwnerPin(req, res, id)) return
+    const reference = await resolveRecordedWithdrawalReference('store', id, req.body?.transfer_reference)
     const row = await loadWithdrawal(id)
     if (!row) return res.status(404).json({ ok: false, message: 'Withdrawal not found' })
     if (row.status !== 'approved' || row.paid_transaction_id || row.paid_proof_url || !row.payment_method_id || Number(row.amount_usd) < 10) {
       return res.status(409).json({ ok: false, code: 'TRANSFER_ALREADY_RECORDED_OR_INELIGIBLE', message: 'Transfer is already recorded or request is not approved. Check status; do not send money again.' })
     }
-    if (!await verifyStoreOwnerPin(req, res, id)) return
     let query = supabase.from('author_store_withdrawal_requests')
       .update({ paid_transaction_id: reference, updated_at: new Date().toISOString() })
       .eq('id', id).eq('status', 'approved').is('deleted_at', null)
@@ -86,6 +87,7 @@ export async function recordAdminAuthorStoreTransfer(req, res) {
     res.set('Cache-Control', 'no-store')
     return res.status(200).json({ ok: true, transfer_reference: updated.paid_transaction_id })
   } catch (error) {
+    if (error?.statusCode === 400) return res.status(400).json({ ok: false, message: error.message })
     console.error('AUTHOR STORE TRANSFER RECORD ERROR:', error)
     return res.status(500).json({ ok: false, message: 'Unable to record transfer. Check the request before retrying; do not resend money.' })
   }
