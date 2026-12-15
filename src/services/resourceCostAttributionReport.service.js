@@ -1,3 +1,5 @@
+import { unpackStoredResourceCostAttribution } from './resourceCostAttributionStorage.service.js'
+
 function number(value) {
   const parsed = Number(value)
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0
@@ -5,7 +7,9 @@ function number(value) {
 
 function sourceRows(window) {
   const payload = window?.payload || {}
-  const modern = payload.resource_cost_attribution
+  const modern = unpackStoredResourceCostAttribution(
+  payload.resource_cost_attribution
+)
   if (modern?.version === 1 && Array.isArray(modern.rows)) return {
     rows: modern.rows,
     detail: 'route',
