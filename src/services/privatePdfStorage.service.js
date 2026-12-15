@@ -11,6 +11,7 @@ import path from 'node:path'
 import { assertDiskBackedUploadFile } from './mediaStoragePolicy.service.js'
 import { supabase } from '../config/supabase.js'
 import { assertUnreferencedPrivatePdfKey } from './authorStorePdfProtectionStorageGuard.service.js'
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 
 let privateR2Client = null
 
@@ -180,4 +181,18 @@ export async function getPrivatePdfFromR2(storageKey) {
     Bucket: getPrivatePdfBucketName(),
     Key: key,
   }))
+}
+
+export async function signPrivatePdfDownloadUrl(
+  storageKey,
+  { expiresIn, signingDate }
+) {
+  return getSignedUrl(
+    getPrivateR2Client(),
+    new GetObjectCommand({
+      Bucket: getPrivatePdfBucketName(),
+      Key: storageKey,
+    }),
+    { expiresIn, signingDate }
+  )
 }
