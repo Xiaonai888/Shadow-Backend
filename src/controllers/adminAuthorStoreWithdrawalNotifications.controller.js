@@ -5,16 +5,21 @@ const PAGE_SIZE = 20
 export async function getAdminAuthorStoreWithdrawalNotifications(req, res) {
   const pageText = String(req.query.page || '1').trim()
   const page = Number(pageText)
+  const status = String(req.query.status || 'in_review').trim()
   if (!/^\d{1,6}$/.test(pageText) || !Number.isSafeInteger(page) || page < 1 || page > 100000) {
     return res.status(400).json({ ok: false, message: 'Invalid notification page' })
+  }
+  if (!['in_review', 'open'].includes(status)) {
+    return res.status(400).json({ ok: false, message: 'Invalid notification status' })
   }
 
   try {
     const start = (page - 1) * PAGE_SIZE
-    const { data, count, error } = await supabase
+    let query = supabase
       .from('author_store_withdrawal_requests')
-      .select('id,author_page_id,user_id,amount_usd,created_at', { count: 'exact' })
-      .eq('status', 'in_review')
+      .select('id,author_page_id,user_id,amount_usd,created_at,status', { count: 'exact' })
+    query = status === 'open' ? query.in('status', ['in_review', 'approved']) : query.eq('status', 'in_review')
+    const { data, count, error } = await query
       .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -44,6 +49,7 @@ export async function getAdminAuthorStoreWithdrawalNotifications(req, res) {
         id: row.id,
         amount_usd: row.amount_usd,
         created_at: row.created_at,
+        status: row.status,
         author_page: authors.get(String(row.author_page_id)) || null,
         author_user: people.get(String(row.user_id)) || null,
       })),
