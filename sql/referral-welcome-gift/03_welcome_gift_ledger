@@ -1,0 +1,31 @@
+-- Install only; does not send mail or credit wallets. Run as database owner.
+BEGIN;
+DO $$
+BEGIN
+  IF to_regclass('public.reader_reward_history') IS NULL OR EXISTS (
+    SELECT 1 FROM unnest(ARRAY['id','user_id','source_key','source_title','amount_gems','amount_vouchers','metadata']) AS x(col)
+    WHERE NOT EXISTS (SELECT 1 FROM information_schema.columns c
+      WHERE c.table_schema='public' AND c.table_name='reader_reward_history' AND c.column_name=x.col)
+  ) THEN RAISE EXCEPTION 'REFERRAL_WELCOME_GIFT_HISTORY_SCHEMA_MISSING'; END IF;
+END $$;
+-- The existing links table records one lifetime binding. The new ledger records
+-- one lifetime welcome entitlement, independently of referral commission/rewards.
+-- No cascade to mail or user: a removed mail must not permit a second grant.
+CREATE TABLE IF NOT EXISTS public.shadow_referral_welcome_gifts_v1 (
+  user_id uuid PRIMARY KEY,
+  mail_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  claimed_at timestamptz,
+  reward_history_id uuid UNIQUE,
+  CONSTRAINT shadow_referral_welcome_gift_claim_state_v1 CHECK (
+    (claimed_at IS NULL AND reward_history_id IS NULL) OR
+    (claimed_at IS NOT NULL AND reward_history_id IS NOT NULL)
+  )
+);
+ALTER TABLE public.shadow_referral_welcome_gifts_v1 ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.shadow_referral_welcome_gifts_v1 FROM PUBLIC, anon, authenticated, service_role;
+-- Only the dedicated owner-defined RPCs may write the ledger; no Data API table grants.
+-- One mail per recipient, including soft-deleted mail. Index contains only welcome gifts.
+CREATE UNIQUE INDEX IF NOT EXISTS reader_mails_referral_welcome_once_v1
+ON public.reader_mails(user_id) WHERE reference_id='referral_welcome_gift_v1';
+COMMIT;
