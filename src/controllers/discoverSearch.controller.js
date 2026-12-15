@@ -4,6 +4,7 @@ import {
   getReaderAgeAccess,
 } from '../services/storyAgeAccess.service.js'
 import { getSmartSearchVariants } from '../services/smartSearchCore.service.js'
+import { buildBoundedDiscoverIlikeFilter, boundDiscoverTagTerms } from '../services/discoverSearchQueryBudget.service.js'
 import { discoverSearchConfidenceFields } from '../services/searchConfidenceReport.service.js'
 import { withDiscoverSearchSubmitCandidate } from '../services/searchSubmitCandidate.service.js'
 import {
@@ -240,15 +241,7 @@ function getScanLimit(limit, keyword = '') {
 }
 
 function makeIlikeFilter(columns, keyword) {
-  const terms = getSearchTerms(keyword)
-
-  if (!terms.length) return ''
-
-  return terms
-    .flatMap((term) =>
-      columns.map((column) => `${column}.ilike.*${term}*`)
-    )
-    .join(',')
+  return buildBoundedDiscoverIlikeFilter(columns, getSearchTerms(keyword))
 }
 
 function uniqueById(items) {
@@ -813,7 +806,7 @@ return query
   }
 
   const tagTerms =
-    getSearchTerms(keyword)
+    boundDiscoverTagTerms(getSearchTerms(keyword))
 
   if (tagTerms.length) {
     requests.push(
