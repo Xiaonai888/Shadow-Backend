@@ -79,7 +79,7 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
     // Opt-in only: old clients and read-only flows retain the existing contract.
     // Ownership, access rule and protection expiry are verified before issuing a grant.
     if (mode === 'download' && req.query.delivery === 'direct' && privatePdfDirectDownloadEnabled()) {
-      const grant = createPrivatePdfDownloadGrant(product)
+      const grant = await createPrivatePdfDownloadGrant(product)
       return res.status(200).json(grant)
     }
     const file = await getPrivatePdfFromR2(String(product.pdf_storage_key))
