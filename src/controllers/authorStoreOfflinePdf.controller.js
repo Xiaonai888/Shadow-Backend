@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { getPrivatePdfFromR2 } from '../services/privatePdfStorage.service.js'
 import { normalizePdfVersion, setPurchasedPdfVersionHeader } from '../services/authorStorePdfVersion.service.js'
 import { verifyPurchasedPdf } from '../services/authorStorePdfProtection.service.js'
+import { createPrivatePdfDownloadGrant, privatePdfDirectDownloadEnabled } from '../services/privatePdfDirectDelivery.service.js'
 
 async function getPaidPdf(buyerId, productId) {
   return verifyPurchasedPdf(supabase, { buyerId, productId })
@@ -75,6 +76,12 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
     const { product } = access
     if (mode === 'download' && !canDownloadPdf(product)) return res.status(403).json({ ok: false, message: 'This PDF download mode is not permitted' })
     if (product.pdf_is_private !== true || !validPrivateKey(product)) return res.status(404).json({ ok: false, message: 'Private PDF is not available' })
+    // Opt-in only: old clients and read-only flows retain the existing contract.
+    // Ownership, access rule and protection expiry are verified before issuing a grant.
+    if (mode === 'download' && req.query.delivery === 'direct' && privatePdfDirectDownloadEnabled()) {
+      const grant = createPrivatePdfDownloadGrant(product)
+      return res.status(200).json(grant)
+    }
     const file = await getPrivatePdfFromR2(String(product.pdf_storage_key))
     const body = file?.Body
     if (typeof body?.pipe !== 'function') throw new Error('Private PDF stream is unavailable')
@@ -90,8 +97,11 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
     res.on('close', () => body.destroy?.())
     body.pipe(res)
   } catch (error) {
-    console.error('GET AUTHOR STORE PRIVATE PDF ERROR:', error)
     if (res.headersSent) return res.destroy(error)
+    if (error?.code === 'PDF_DIRECT_CONFIG_INVALID') return res.status(503).json({ ok: false, code: error.code, message: 'PDF direct download is temporarily unavailable' })
+    if (error?.code === 'PDF_PROTECTION_EXPIRED') return res.status(410).json({ ok: false, code: error.code, message: 'PDF purchase protection has expired' })
+    if (error?.code === 'PDF_DIRECT_ACCESS_DENIED') return res.status(403).json({ ok: false, code: error.code, message: 'This PDF download mode is not permitted' })
+    console.error('GET AUTHOR STORE PRIVATE PDF ERROR:', error)
     if (error?.statusCode === 400) return res.status(400).json({ ok: false, message: 'Invalid PDF identifier' })
     const missing = error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404
     return res.status(missing ? 404 : 500).json({ ok: false, message: missing ? 'PDF file is not available' : 'Unable to open private PDF' })
