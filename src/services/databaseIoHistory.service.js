@@ -1,4 +1,4 @@
-import { databaseIoArchiveConfigured, readDatabaseIoObject, writeDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
+import { databaseIoArchiveConfigured, readDatabaseIoObject, readCachedDatabaseIoObject, writeDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
 import { databaseIoDay, databaseIoDayRange, databaseIoIntervalId, mergeDatabaseIoDay, summarizeDatabaseIoDay } from './databaseIoDailySummary.service.js'
 
 const PREFIX = 'database-io/v1'
@@ -44,7 +44,7 @@ export async function getDatabaseIoDailyHistory(days = 7) {
   try {
     for (const day of dates) {
       try {
-        const record = await readDatabaseIoObject(dailyKey(day))
+        const record = await readCachedDatabaseIoObject(dailyKey(day))
         result.push(record ? { status: 'available', ...summarizeDatabaseIoDay(record) } : { day, status: 'missing' })
       } catch { result.push({ day, status: 'unavailable' }); break }
     }
@@ -55,7 +55,7 @@ export async function getDatabaseIoDailyHistory(days = 7) {
 export async function getDatabaseIoArchivedInterval(from, to) {
   const id = databaseIoIntervalId({ from, to, status: 'observed' })
   if (Date.now() - Date.parse(to) > 30 * 86400000 || Date.parse(to) > Date.now()) return null
-  const record = await readDatabaseIoObject(detailKey(databaseIoDay(to), id))
+  const record = await readCachedDatabaseIoObject(detailKey(databaseIoDay(to), id))
   if (!record) return null
   if (record.version !== 1 || databaseIoIntervalId(record.interval) !== id) throw new Error('IO_ARCHIVE_INVALID_DETAIL')
   return record.interval

@@ -1,6 +1,6 @@
 import { getDatabaseIoReport } from './databaseIoMonitor.service.js'
 import { getDatabaseIoArchiveState, getDatabaseIoArchivedInterval } from './databaseIoHistory.service.js'
-import { readDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
+import { readCachedDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
 import { databaseIoDay, compactDatabaseIoInterval, summarizeDatabaseIoDay } from './databaseIoDailySummary.service.js'
 import { buildDatabaseIoAttribution } from './databaseIoAttribution.service.js'
 
@@ -78,7 +78,7 @@ export async function buildDatabaseIoDownload(range) {
   try {
     const deadline=Date.now()+12000, report=getDatabaseIoReport(), archive=getDatabaseIoArchiveState()
     const dates=datesFor(range), live=new Map(report.intervals.map(r=>[compactDatabaseIoInterval(r).id,r]))
-    const stored=archive.configured?await bounded(dates,async day=>({record:await readDatabaseIoObject(`database-io/v1/daily/${day}.json.gz`)}),deadline):[]
+    const stored=archive.configured?await bounded(dates,async day=>({record:await readCachedDatabaseIoObject(`database-io/v1/daily/${day}.json.gz`)}),deadline):[]
     const all=new Map(), days=[], totals=blank(), features=new Map(), archiveCoverage=[]
     let boundary=0,overlaps=0,lastEnd=0,covered=0,partial=0,missing=0
     for(let i=0;i<dates.length;i++) {
