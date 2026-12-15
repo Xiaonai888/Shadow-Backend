@@ -7,6 +7,7 @@ import { ReferralError, requireUuid, pageNumber, historyKind, withdrawalStatus, 
 import { reportMonth, reportStatus } from '../services/referralAdminReportRepository.service.js'
 
 import { createReferralAtomicTransfer } from '../services/referralReader.service.js'
+import { createReferralWelcomeGiftBinding } from '../services/referralWelcomeGiftBinding.service.js'
 import { attachReferralRewardDisplay } from '../services/referralRewardDisplay.service.js'
 import { registerReferralPrivateQrRoutes } from '../services/referralPrivateQr.service.js'
 import { registerReferralOwnerReviewRoutes } from '../services/referralOwnerReview.service.js'
@@ -107,8 +108,9 @@ export function createReferralReadRouters({Router,db,requireUser,requireAdmin,re
     const payment=(req,action,params={})=>rpc('shadow_referral_reader_payment_server_v1',{p_user:user(req),p_action:action,p_request_key:null,p_diamonds:null,p_request:null,...params})
     if(writesReady===true){
       const transfer=createReferralAtomicTransfer(db)
+      const bindWelcomeGift=createReferralWelcomeGiftBinding(db)
       readerRouter.post('/code',readerWriteLimit,handle(async req=>{queryFields(req);bodyFields(req,[]);const result=await identity(req,'code');return {code:referralCode(result.code)}}))
-      readerRouter.post('/bind',readerWriteLimit,handle(async req=>{queryFields(req);const b=bodyFields(req,['code','consent'],['code','consent']);if(b.consent!==true)throw new ReferralError('REFERRAL_EXPLICIT_CONSENT_REQUIRED');return identity(req,'bind',referralCode(b.code),true)}))
+      readerRouter.post('/bind',readerWriteLimit,handle(async req=>{queryFields(req);const b=bodyFields(req,['code','consent'],['code','consent']);if(b.consent!==true)throw new ReferralError('REFERRAL_EXPLICIT_CONSENT_REQUIRED');return bindWelcomeGift({userId:user(req),code:b.code,consent:true})}))
       readerRouter.post('/transfer',readerWriteLimit,handle(req=>{queryFields(req);const b=bodyFields(req,['diamonds','key'],['diamonds','key']);return transfer({userId:user(req),diamonds:b.diamonds,requestKey:b.key})}))
     }
     if(withdrawalReady===true){
