@@ -1,23 +1,19 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPrivatePdfDownloadGrant, privatePdfDirectDownloadEnabled } from '../src/services/privatePdfDirectDelivery.service.js'
-import worker from '../cloudflare/private-pdf-download/worker.mjs'
-
-const secret='ab'.repeat(32), origin='https://example.test', url='https://pdf.example.test/pdf'
-const env={SHADOW_PDF_DIRECT_DOWNLOAD_ENABLED:'true',SHADOW_PDF_DIRECT_TOKEN_KEY:secret,SHADOW_PDF_DIRECT_WORKER_URL:url}
-const product={pdf_is_private:true,author_page_id:'author-1',pdf_storage_key:'author-private-pdfs/author-1/book.pdf',pdf_version:3,access_rule:'Download and read online'}
-const pdf='%PDF-1.7\nTest'
-const request=(token,overrides={})=>new Request(url,{method:'POST',headers:{Origin:origin,'Content-Type':'text/plain'},body:token,...overrides})
-function fixture(overrides={}){let gets=0;return {env:{SHADOW_PDF_DIRECT_TOKEN_KEY:secret,PDF_ALLOWED_ORIGINS:origin,PRIVATE_PDF_BUCKET:{async get(key){gets++;assert.equal(key,product.pdf_storage_key);return {body:new TextEncoder().encode(pdf),size:pdf.length}}},...overrides},gets:()=>gets}}
-const issue=(p=product,options={})=>createPrivatePdfDownloadGrant(p,{env,...options})
-
-test('feature flag is opt-in and config fails closed',()=>{assert.equal(privatePdfDirectDownloadEnabled({}),false);assert.throws(()=>issue(product,{env:{}}),{code:'PDF_DIRECT_CONFIG_INVALID'});assert.throws(()=>issue(product,{env:{...env,SHADOW_PDF_DIRECT_WORKER_URL:'http://example.test/pdf'}}),{code:'PDF_DIRECT_CONFIG_INVALID'})})
-test('download permission and matching private prefix required',()=>{for(const p of [{...product,access_rule:'Read only'},{...product,pdf_is_private:false},{...product,pdf_storage_key:'author-private-pdfs/other/book.pdf'}])assert.throws(()=>issue(p),{code:'PDF_DIRECT_ACCESS_DENIED'})})
-test('opaque token, unique ciphertext, no raw key in response',()=>{const a=issue(),b=issue();assert.equal(a.pdf_version,3);assert.notEqual(a.download_token,b.download_token);assert.ok(!JSON.stringify(a).includes(product.pdf_storage_key));assert.equal(a.download_url,url)})
-test('worker returns PDF bytes, correct version and private CORS headers',async()=>{const f=fixture();const res=await worker.fetch(request(issue().download_token),f.env);assert.equal(res.status,200);assert.equal(await res.text(),pdf);assert.equal(res.headers.get('x-shadow-pdf-version'),'3');assert.equal(res.headers.get('content-length'),String(pdf.length));assert.equal(res.headers.get('access-control-allow-origin'),origin);assert.match(res.headers.get('cache-control'),/no-store/);assert.equal(f.gets(),1)})
-test('tampered token and wrong secret never fetch R2',async()=>{const t=issue().download_token;const changed=t.slice(0,18)+(t[18]==='A'?'B':'A')+t.slice(19);const f=fixture();assert.equal((await worker.fetch(request(changed),f.env)).status,403);assert.equal(f.gets(),0);const g=fixture({SHADOW_PDF_DIRECT_TOKEN_KEY:'cd'.repeat(32)});assert.equal((await worker.fetch(request(t),g.env)).status,403);assert.equal(g.gets(),0)})
-test('expired token never fetches R2',async()=>{const f=fixture();const t=issue(product,{now:Date.now()-130_000}).download_token;assert.equal((await worker.fetch(request(t),f.env)).status,403);assert.equal(f.gets(),0)})
-test('90-day protection caps token lifetime and expired purchase is rejected',()=>{const now=Date.now();const p={...product,pdf_removed_at:new Date(now-1000).toISOString(),protection_expires_at:new Date(now+5000).toISOString()};assert.equal(Date.parse(issue(p,{now}).expires_at),now+5000);assert.throws(()=>issue(p,{now:now+5000}),{code:'PDF_PROTECTION_EXPIRED'})})
-test('unauthorized origin and wrong method never fetch R2',async()=>{const f=fixture(),t=issue().download_token;assert.equal((await worker.fetch(request(t,{headers:{Origin:'https://other.test','Content-Type':'text/plain'}}),f.env)).status,403);assert.equal((await worker.fetch(new Request(url,{headers:{Origin:origin}}),f.env)).status,405);assert.equal(f.gets(),0)})
-test('missing R2 file returns 404, unavailable storage returns 503',async()=>{const t=issue().download_token;assert.equal((await worker.fetch(request(t),fixture({PRIVATE_PDF_BUCKET:{get:async()=>null}}).env)).status,404);assert.equal((await worker.fetch(request(t),fixture({PRIVATE_PDF_BUCKET:{get:async()=>{throw Error('R2')}}}).env)).status,503)})
-test('oversized request is denied and allowed preflight works',async()=>{const f=fixture();assert.equal((await worker.fetch(request('a'.repeat(4097)),f.env)).status,403);const res=await worker.fetch(new Request(url,{method:'OPTIONS',headers:{Origin:origin,'Access-Control-Request-Method':'POST'}}),f.env);assert.equal(res.status,204);assert.equal(f.gets(),0)})
+const now = Date.parse('2026-12-15T12:00:00.123Z')
+const env = { SHADOW_PDF_DIRECT_DOWNLOAD_ENABLED: 'true' }
+const product = { pdf_is_private: true, author_page_id: 'author1', pdf_storage_key: 'author-private-pdfs/author1/book.pdf', access_rule: 'Download and read online', pdf_version: 3 }
+const calls = []
+const sign = async (key, options) => { calls.push({ key, ...options }); return `https://${'a'.repeat(32)}.r2.cloudflarestorage.com/shadow-private-pdfs/${key}?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=${options.expiresIn}&X-Amz-Signature=${'b'.repeat(64)}` }
+const grant = (changes={}, options={}) => createPrivatePdfDownloadGrant({...product,...changes},{env,now,sign,...options})
+test('disabled by default; no signing',async()=>{assert.equal(privatePdfDirectDownloadEnabled({}),false);await assert.rejects(grant({}, {env:{},sign:()=>assert.fail('sign')}),{code:'PDF_DIRECT_CONFIG_INVALID'})})
+test('signed GET uses existing object, exact version and 120-second cap',async()=>{const r=await grant();assert.equal(r.delivery,'r2_presigned');assert.equal(r.pdf_version,3);assert.equal(r.download_token,undefined);assert.equal(calls.at(-1).key,product.pdf_storage_key);assert.equal(calls.at(-1).expiresIn,120);assert.equal(Date.parse(r.expires_at),Math.floor(now/1000)*1000+120000)})
+test('download-only product permitted',async()=>{assert.equal((await grant({access_rule:'Download after payment'})).ok,true)})
+test('read-only denied before signing',async()=>{await assert.rejects(grant({access_rule:'Read online only'},{sign:()=>assert.fail('sign')}),{statusCode:403})})
+test('public PDF denied',async()=>{await assert.rejects(grant({pdf_is_private:false}),{statusCode:403})})
+test('wrong author denied',async()=>{await assert.rejects(grant({author_page_id:'author2'}),{statusCode:403})})
+test('empty object path denied',async()=>{await assert.rejects(grant({pdf_storage_key:'author-private-pdfs/author1/'}),{statusCode:403})})
+test('protection deadline caps signature to whole seconds',async()=>{const end=now+2150;const r=await grant({pdf_removed_at:'2026-09-15',protection_expires_at:new Date(end).toISOString()});assert.ok(Date.parse(r.expires_at)<=end);assert.equal(calls.at(-1).expiresIn,2)})
+test('expired and subsecond protection denied',async()=>{for(const end of [now-1,now+10])await assert.rejects(grant({pdf_removed_at:'2026-09-15',protection_expires_at:new Date(end).toISOString()},{sign:()=>assert.fail('sign')}),{statusCode:410})})
+test('invalid signer output and failures do not leak signed URLs',async()=>{for(const signer of [async()=>{throw Error('secret')},async()=> 'https://evil.example/pdf'])await assert.rejects(grant({}, {sign:signer}),{code:'PDF_DIRECT_CONFIG_INVALID'})})
