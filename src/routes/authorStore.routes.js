@@ -139,9 +139,41 @@ router.get('/admin/orders', requireAdmin, getAdminAuthorStoreOrders)
 router.get('/admin/books/holds', requireAdmin, getAdminAuthorStoreBookHolds)
 router.post('/admin/books/:orderId/approve-hold', requireAdmin, approveAdminAuthorStoreBookHold)
 router.patch('/admin/orders/:orderId/status', requireAdmin, updateAdminAuthorStoreOrderStatus)
-router.get('/admin/withdrawals', requireAdmin, requireStoryPayoutPageV2, getAdminAuthorStoreWithdrawals)
+// Keep withdrawal listing and transfer recording on separate IP and admin budgets.
+const withdrawalListIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+const withdrawalListAdminLimit = rateLimit({
+  windowMs: 60000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || req.admin?.sub || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+const withdrawalTransferIpLimit = rateLimit({
+  windowMs: 60000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+const withdrawalTransferAdminLimit = rateLimit({
+  windowMs: 60000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: req => String(req.admin?.admin_id || req.admin?.id || req.admin?.sub || 'unknown-admin'),
+  message: { ok: false, message: 'Too many requests. Please try again later.' },
+})
+
+router.get('/admin/withdrawals', withdrawalListIpLimit, requireAdmin, withdrawalListAdminLimit, requireStoryPayoutPageV2, getAdminAuthorStoreWithdrawals)
 router.get('/admin/withdrawal-notifications', requireAdmin, getAdminAuthorStoreWithdrawalNotifications)
-router.post('/admin/withdrawals/:withdrawalId/transfer-record', requireAdmin, requireStoryPayoutPageV2, recordAdminAuthorStoreTransfer)
+router.post('/admin/withdrawals/:withdrawalId/transfer-record', withdrawalTransferIpLimit, requireAdmin, withdrawalTransferAdminLimit, requireStoryPayoutPageV2, recordAdminAuthorStoreTransfer)
 
 // Bound receipt requests by IP before authentication, independent of withdrawal ID.
 // Separate the write budget from receipt reads so normal viewing does not block uploads.
