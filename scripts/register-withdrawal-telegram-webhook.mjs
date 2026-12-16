@@ -1,7 +1,5 @@
-// Run on Render only after the updated backend is deployed.
-const token = (process.env.TELEGRAM_WITHDRAWAL_BOT_TOKEN || '').trim()
-const secret = (process.env.TELEGRAM_WITHDRAWAL_WEBHOOK_SECRET || '').trim()
-const group = (process.env.TELEGRAM_WITHDRAWAL_ADMIN_CHAT_ID || '').trim()
+const secret = (process.env.TELEGRAM_WITHDRAWAL_NATIVE_QR_WEBHOOK_SECRET || '').trim()
+const group = (process.env.TELEGRAM_WITHDRAWAL_REPORT_CHAT_ID || '').trim()
 const base = (process.env.WITHDRAWAL_TELEGRAM_PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL || '').trim()
 const apply = process.argv.includes('--apply')
 async function api(method, payload = {}) {
