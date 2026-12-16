@@ -6,7 +6,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3'
 import { createPresignedPutUrl } from './storyVideoDirectUpload.service.js'
-import { mangaDevicePartsError, MANGA_DEVICE_PARTS_LIMITS } from './mangaDevicePartsPolicy.service.js'
+import { mangaDevicePartsError, MANGA_DEVICE_PARTS_LIMITS, normalizeMangaDeviceMimeType, mangaDeviceExtension, mangaNonWebpDimensions } from './mangaDevicePartsPolicy.service.js'
 
 let client = null
 
@@ -34,17 +34,17 @@ function r2() {
   return client
 }
 
-export function mangaDevicePartKeys(owner, sessionId, partIndex) {
-  const suffix = `part-${String(partIndex).padStart(3, '0')}.webp`
+export function mangaDevicePartKeys(owner, sessionId, partIndex, mimeType = 'image/webp') {
+  const suffix = `part-${String(partIndex).padStart(3, '0')}.${mangaDeviceExtension(mimeType)}`
   return {
     temporary: `temp-processing/manga-device-parts/${owner}/${sessionId}/${suffix}`,
     final: `episode-content/${owner}/manga-v2/device/${sessionId}/${suffix}`,
   }
 }
 
-export function createMangaDevicePartSignedUrl(key, size) {
+export function createMangaDevicePartSignedUrl(key, size, mimeType = 'image/webp') {
   config()
-  return createPresignedPutUrl(key, 'image/webp', MANGA_DEVICE_PARTS_LIMITS.signedUrlSeconds, size)
+  return createPresignedPutUrl(key, normalizeMangaDeviceMimeType(mimeType), MANGA_DEVICE_PARTS_LIMITS.signedUrlSeconds, size)
 }
 
 function webpDimensions(bytes, fullBytes) {
@@ -90,14 +90,20 @@ async function inspectObject(key, part) {
 
   const size = Number(head.ContentLength || 0)
   const mime = String(head.ContentType || '').toLowerCase().split(';')[0].trim()
-  if (size !== part.size || mime !== 'image/webp') {
+  const expectedMime = normalizeMangaDeviceMimeType(part.mimeType)
+  if (size !== part.size || mime !== expectedMime) {
     throw mangaDevicePartsError(422, 'MANGA_DEVICE_PART_MISMATCH', 'Manga part size or MIME type does not match', 'verify')
   }
 
+  // Keep existing 64-byte WebP path; JPEG SOF may follow APP metadata.
+  const maxHeaderBytes = expectedMime === 'image/jpeg' ? 65536 : 64
+  const range = expectedMime === 'image/jpeg'
+    ? { Range: 'bytes=0-65535' }
+    : { Range: 'bytes=0-63' }
   const response = await r2().send(new GetObjectCommand({
     Bucket: cfg.bucket,
     Key: key,
-    Range: 'bytes=0-63',
+    ...range,
   }))
   const stream = response.Body
   if (!stream) {
@@ -110,7 +116,7 @@ async function inspectObject(key, part) {
     for await (const chunk of stream) {
       const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
       received += value.length
-      if (received > 64) {
+      if (received > maxHeaderBytes) {
         throw mangaDevicePartsError(422, 'MANGA_DEVICE_RANGE_TOO_LARGE', 'R2 returned more image data than requested', 'verify')
       }
       chunks.push(value)
@@ -119,9 +125,11 @@ async function inspectObject(key, part) {
     stream.destroy?.()
   }
   const bytes = Buffer.concat(chunks, received)
-  const dimensions = webpDimensions(bytes, size)
+  const dimensions = expectedMime === 'image/webp'
+    ? webpDimensions(bytes, size)
+    : mangaNonWebpDimensions(bytes, expectedMime)
   if (!dimensions || dimensions.width !== part.width || dimensions.height !== part.height) {
-    throw mangaDevicePartsError(422, 'MANGA_DEVICE_PART_IMAGE_INVALID', 'Manga WebP header or dimensions are invalid', 'verify')
+    throw mangaDevicePartsError(422, 'MANGA_DEVICE_PART_IMAGE_INVALID', 'Manga image header or dimensions are invalid', 'verify')
   }
   if (!head.ETag) {
     throw mangaDevicePartsError(503, 'MANGA_DEVICE_ETAG_MISSING', 'R2 did not return an object version marker', 'verify')
@@ -130,21 +138,22 @@ async function inspectObject(key, part) {
 }
 
 export async function verifyMangaDevicePart({ owner, sessionId, part }) {
-  const keys = mangaDevicePartKeys(owner, sessionId, part.partIndex)
+  const keys = mangaDevicePartKeys(owner, sessionId, part.partIndex, part.mimeType)
   const { etag } = await inspectObject(keys.temporary, part)
   return { ...keys, etag }
 }
 
 export async function copyVerifiedMangaDevicePart({ owner, sessionId, part, checked }) {
   const cfg = config()
-  const { final, temporary } = mangaDevicePartKeys(owner, sessionId, part.partIndex)
+  const mimeType = normalizeMangaDeviceMimeType(part.mimeType)
+  const { final, temporary } = mangaDevicePartKeys(owner, sessionId, part.partIndex, mimeType)
   await r2().send(new CopyObjectCommand({
     Bucket: cfg.bucket,
     Key: final,
     CopySource: `/${encodeURIComponent(cfg.bucket)}/${temporary.split('/').map(encodeURIComponent).join('/')}`,
     CopySourceIfMatch: checked.etag,
     MetadataDirective: 'REPLACE',
-    ContentType: 'image/webp',
+    ContentType: mimeType,
     CacheControl: 'public, max-age=31536000, immutable',
   }))
   await inspectObject(final, part)
@@ -155,7 +164,7 @@ export async function copyVerifiedMangaDevicePart({ owner, sessionId, part, chec
     width: part.width,
     height: part.height,
     file_size: part.size,
-    mime_type: 'image/webp',
+    mime_type: mimeType,
     quality: part.quality,
   }
 }
@@ -164,6 +173,7 @@ export async function deleteMangaDeviceTemporaryParts({
   owner,
   sessionId,
   partCount,
+  mimeType = 'image/webp',
 }) {
   const safeOwner = String(owner || '').trim()
   const safeSession = String(sessionId || '').trim()
@@ -193,7 +203,8 @@ export async function deleteMangaDeviceTemporaryParts({
       Key: mangaDevicePartKeys(
         safeOwner,
         safeSession,
-        index
+        index,
+        mimeType
       ).temporary,
     })
   )

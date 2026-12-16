@@ -89,9 +89,9 @@ function doneResponse(sessionId, result) {
   }
 }
 
-async function cleanupCompletedSession(owner, sessionId, partCount) {
+async function cleanupCompletedSession(owner, sessionId, partCount, mimeType = 'image/webp') {
   try {
-    await deleteMangaDeviceTemporaryParts({ owner, sessionId, partCount })
+    await deleteMangaDeviceTemporaryParts({ owner, sessionId, partCount, mimeType })
   } catch (error) {
     console.error(
       'MANGA_DEVICE_TEMP_CLEANUP_FAILED:',
@@ -113,7 +113,7 @@ async function cleanupCompletedSession(owner, sessionId, partCount) {
       './mangaPageStorage.service.js'
     )
     const temporaryParts = Array.from({ length: partCount }, (_, index) => ({
-      image_url: `${publicUrl}/${mangaDevicePartKeys(owner, sessionId, index).temporary}`,
+      image_url: `${publicUrl}/${mangaDevicePartKeys(owner, sessionId, index, mimeType).temporary}`,
     }))
     const retry = await deleteStoredMangaParts(temporaryParts)
     if (retry.failed > 0 || retry.queue_failed > 0) {
@@ -153,7 +153,7 @@ async function completedResponseWithCleanup(owner, sessionId, result, cleanupAt 
   ) {
     cleanupInFlight.add(sessionId)
     setImmediate(() => {
-      void cleanupCompletedSession(owner, sessionId, partCount)
+      void cleanupCompletedSession(owner, sessionId, partCount, result.mime_type || 'image/webp')
         .catch((error) => {
           console.error(
             'MANGA_DEVICE_TEMP_CLEANUP_RETRY_ERROR:',
@@ -185,12 +185,12 @@ export async function createMangaDevicePartsUploadSession({ userId, manifest }) 
   }
 
   const parts = normalized.parts.map((part) => {
-    const keys = mangaDevicePartKeys(owner, sessionId, part.partIndex)
+    const keys = mangaDevicePartKeys(owner, sessionId, part.partIndex, part.mimeType)
     return {
       part_index: part.partIndex,
-      upload_url: createMangaDevicePartSignedUrl(keys.temporary, part.size),
+      upload_url: createMangaDevicePartSignedUrl(keys.temporary, part.size, part.mimeType),
       file_size: part.size,
-      required_headers: { 'Content-Type': 'image/webp' },
+      required_headers: { 'Content-Type': part.mimeType },
     }
   })
   const uploadToken = signMangaDevicePartsToken({ owner, sessionId })
@@ -274,7 +274,7 @@ export async function finalizeMangaDevicePartsUploadSession({ userId, uploadToke
       width: normalized.width,
       height: normalized.height,
       file_size: normalized.totalBytes,
-      mime_type: 'image/webp',
+      mime_type: normalized.mimeType,
       part_count: parts.length,
       parts,
       processed_by: 'device',
