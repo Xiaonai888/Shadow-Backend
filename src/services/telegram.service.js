@@ -1,54 +1,72 @@
 const TELEGRAM_API_URL = 'https://api.telegram.org'
 const TELEGRAM_TIMEOUT_MS = 12000
+const TIMEOUT_CODES = new Set([
+  'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+])
 
-async function requestTelegram(botToken, method, payload) {
-  let response
+function isTimeout(error) {
+  return error?.name === 'TimeoutError' || error?.name === 'AbortError' ||
+    TIMEOUT_CODES.has(error?.code)
+}
+
+function connectTimeout(error) {
+  return error?.code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    (error?.code === 'ETIMEDOUT' && error?.syscall === 'connect')
+}
+
+function onlyConnectTimeouts(error) {
+  const root = error?.cause || error
+  if (Array.isArray(root?.errors)) {
+    return root.errors.length > 0 && root.errors.every(connectTimeout)
+  }
+  return connectTimeout(root)
+}
+
+async function requestTelegram(botToken, method, payload, bot) {
+  const started = performance.now()
+  const signal = AbortSignal.timeout(TELEGRAM_TIMEOUT_MS)
+  const canRetry = bot === 'main' && method === 'sendMessage'
+  const operation = method === 'sendMessage'
+    ? (payload?.reply_to_message_id == null ? 'send' : 'reply')
+    : 'other'
+  let response, data
+  let phase = 'request'
 
   try {
-    response = await fetch(
-      `${TELEGRAM_API_URL}/bot${botToken}/${method}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(TELEGRAM_TIMEOUT_MS),
-      }
-    )
-  } catch (cause) {
-    const timedOut =
-      cause?.name === 'TimeoutError' ||
-      cause?.name === 'AbortError'
-
-    const error = new Error(
-      timedOut
-        ? 'Telegram request timed out'
-        : 'Telegram network request failed'
-    )
-
-    error.code = timedOut
-      ? 'TELEGRAM_TIMEOUT'
-      : 'TELEGRAM_NETWORK_ERROR'
-
-    const root = cause?.cause || cause
-    const clean = (value) => String(value ?? '').replace(/\b\d+(?::|%3a)[A-Za-z0-9_-]+/gi, '[REDACTED]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 500)
-    const detail = (item) => ({
-      name: clean(item?.name),
-      message: clean(item?.message),
-      code: clean(item?.code),
-      errno: clean(item?.errno),
-      syscall: clean(item?.syscall)
-    })
-    error.cause = {
-      ...detail(root),
-      errors: Array.isArray(root?.errors) ? root.errors.slice(0, 3).map(detail) : []
+    const url = `${TELEGRAM_API_URL}/bot${botToken}/${method}`
+    const options = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+      // A redirected POST could already have reached the first destination.
+      ...(canRetry ? { redirect: 'error' } : {}),
     }
 
-    throw error
-  }
+    try {
+      response = await fetch(url, options)
+    } catch (cause) {
+      // Only retry a proven connection failure. Store sends have their own retry loop.
+      if (!canRetry || signal.aborted || !onlyConnectTimeouts(cause) ||
+          performance.now() - started >= TELEGRAM_TIMEOUT_MS - 1000) throw cause
 
-  const data = await response.json().catch(() => null)
+      console.warn('TELEGRAM_TRANSPORT', { bot, operation, phase: 'connect', action: 'retry' })
+      response = await fetch(url, options)
+    }
+
+    phase = 'body'
+    data = await response.json()
+  } catch (cause) {
+    const root = cause?.cause || cause
+    const timedOut = signal.aborted || isTimeout(cause) || isTimeout(root) ||
+      (Array.isArray(root?.errors) && root.errors.some(isTimeout))
+
+    if (response && !timedOut && cause?.name === 'SyntaxError') {
+      data = null
+    } else {
+      throw transportError(cause, { timedOut, bot, operation, phase, status: response?.status })
+    }
+  }
 
   if (!data || typeof data !== 'object') {
     const error = new Error('Invalid Telegram API response')
@@ -78,6 +96,39 @@ async function requestTelegram(botToken, method, payload) {
 
   return data
 }
+
+function transportError(cause, { timedOut, bot, operation, phase, status }) {
+  const error = new Error(
+    timedOut
+      ? 'Telegram request timed out'
+      : 'Telegram network request failed'
+  )
+
+  error.code = timedOut
+    ? 'TELEGRAM_TIMEOUT'
+    : 'TELEGRAM_NETWORK_ERROR'
+
+  const root = cause?.cause || cause
+  const clean = (value) => String(value ?? '').replace(/\b\d+(?::|%3a)[A-Za-z0-9_-]+/gi, '[REDACTED]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]').slice(0, 500)
+  const detail = (item) => ({
+    name: clean(item?.name),
+    message: clean(item?.message),
+    code: clean(item?.code),
+    errno: clean(item?.errno),
+    syscall: clean(item?.syscall)
+  })
+  error.cause = {
+    ...detail(root),
+    errors: Array.isArray(root?.errors) ? root.errors.slice(0, 3).map(detail) : []
+  }
+  if (status) error.statusCode = status
+  console.warn('TELEGRAM_TRANSPORT', {
+    bot, operation, phase: phase === 'request' && onlyConnectTimeouts(cause) ? 'connect' : phase,
+    code: error.code, action: 'failed',
+  })
+  return error
+}
+
 function isTelegramConfigured() {
   return Boolean(process.env.TELEGRAM_BOT_TOKEN)
 }
@@ -153,7 +204,8 @@ export async function callTelegram(method, payload) {
   return requestTelegram(
     process.env.TELEGRAM_BOT_TOKEN,
     method,
-    payload
+    payload,
+    'main'
   )
 }
 export async function callAuthorStoreTelegram(method, payload) {
@@ -164,7 +216,8 @@ export async function callAuthorStoreTelegram(method, payload) {
   return requestTelegram(
     process.env.TELEGRAM_AUTHOR_STORE_BOT_TOKEN,
     method,
-    payload
+    payload,
+    'author_store'
   )
 }
 
