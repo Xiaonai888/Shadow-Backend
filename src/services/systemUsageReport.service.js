@@ -5,6 +5,8 @@ import { getRuntimeMemoryGrowthSnapshot } from './runtimeMemoryGrowth.service.js
 import { getRuntimeMemoryEvidenceSnapshot } from './runtimeMemoryEvidence.service.js'
 import { infrastructureRuntime } from './infrastructureDiagnostics/runtime.service.js'
 import { createSystemUsageReportBundleBuilder } from './systemUsageReportBundle.service.js'
+import { getSystemUsageHistorySummary } from './systemUsageHistorySummaryRuntime.service.js'
+import { buildSystemUsageCompactCsvBundle } from './systemUsageCompactCsv.service.js'
 
 const REPORT_MAX_RANGE_MS = 31 * 24 * 60 * 60 * 1000
 const INCIDENT_PAGE_SIZE = 500
@@ -1354,7 +1356,14 @@ export async function generateSystemUsageReport({
     throw new Error('Unsupported report type.')
   }
 
-  const bundle = await buildReportBundle(from, to, kind)
+  const bundle = kind === 'usage-csv'
+  ? await buildSystemUsageCompactCsvBundle({
+      from,
+      to,
+      normalizeRange,
+      loadSummary: getSystemUsageHistorySummary,
+    })
+  : await buildReportBundle(from, to, kind)
 
   if (kind === 'summary-md') {
     return {
