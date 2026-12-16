@@ -19,14 +19,6 @@ function uniqueStrings(values) {
   ]
 }
 
-function buildUserMap(rows) {
-  return new Map(
-    (rows || [])
-      .filter((user) => user?.is_active !== false)
-      .map((user) => [String(user.id), user])
-  )
-}
-
 function buildEchoCounts(v2Rows, legacyRows) {
   const preferred = new Map()
 
@@ -79,21 +71,12 @@ async function loadCandidates(snapshotAt) {
   }
 
   const rows = posts || []
-  const ownerIds = uniqueStrings(
-    rows.map((post) => post?.user_id)
-  )
   const postIds = uniqueStrings(
     rows.map((post) => post?.id)
   )
 
-  const [usersResult, v2EchoResult, legacyEchoResult] =
+  const [v2EchoResult, legacyEchoResult] =
     await Promise.all([
-      ownerIds.length
-        ? supabase
-            .from('users')
-            .select('id, name, username, avatar_url, is_active')
-            .in('id', ownerIds)
-        : Promise.resolve({ data: [], error: null }),
       postIds.length
         ? supabase
             .from('social_echoes_v2')
@@ -110,10 +93,6 @@ async function loadCandidates(snapshotAt) {
         : Promise.resolve({ data: [], error: null }),
     ])
 
-  if (usersResult.error) {
-    throw usersResult.error
-  }
-
   if (v2EchoResult.error) {
     throw v2EchoResult.error
   }
@@ -122,7 +101,6 @@ async function loadCandidates(snapshotAt) {
     throw legacyEchoResult.error
   }
 
-  const userMap = buildUserMap(usersResult.data)
   const echoCounts = buildEchoCounts(
     v2EchoResult.data,
     legacyEchoResult.data
@@ -130,9 +108,6 @@ async function loadCandidates(snapshotAt) {
 
   return rows.map((post) => ({
     ...post,
-    __feed_shared_state_loaded: true,
-    __feed_user:
-      userMap.get(String(post.user_id || '')) || null,
     __feed_echo_count: Number(
       echoCounts.get(String(post.id || '')) || 0
     ),
