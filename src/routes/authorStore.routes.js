@@ -6,6 +6,9 @@ import { getMyAuthorStoreBookPending, confirmMyAuthorStoreBookReceived } from '.
 import { submitMyAuthorStoreBookEvidence, getMyAuthorStoreBuyerBookHoldStatuses, getAdminAuthorStoreBookHolds } from '../controllers/authorStoreBookWorkflow.controller.js'
 import { approveAdminAuthorStoreBookHold } from '../controllers/adminAuthorStoreBookApproval.controller.js'
 import express from 'express'
+import {
+  handleWithdrawalTelegramWebhook,
+} from '../services/withdrawalTelegramReport.service.js'
 import { rateLimit } from 'express-rate-limit'
 import { createRateLimit as createStoreReceiptRateLimit } from '../middleware/rateLimit.middleware.js'
 import { getMyAuthorStoreOfflinePdfGrant, getMyAuthorStorePurchasedPdf } from '../controllers/authorStoreOfflinePdf.controller.js'
@@ -107,6 +110,11 @@ router.get('/me/promotion', requireUser, getMyAuthorStorePromotion)
 router.get('/me/categories', requireUser, getMyAuthorStoreCategories)
 router.get('/me/delivery-settings', requireUser, getMyAuthorStoreDeliverySettings)
 router.post('/telegram/webhook', handleAuthorStoreTelegramWebhook)
+
+router.post(
+  '/telegram/withdrawal-webhook',
+  handleWithdrawalTelegramWebhook
+)
 router.get('/me/telegram-settings', requireUser, getMyAuthorStoreTelegramSettings)
 router.post('/me/telegram-settings/connect-link', requireUser, createMyAuthorStoreTelegramConnectLink)
 router.post('/me/telegram-settings/unlink', requireUser, unlinkMyAuthorStoreTelegramGroup)
