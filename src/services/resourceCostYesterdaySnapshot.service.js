@@ -1,6 +1,6 @@
 import { supabase } from '../config/supabase.js'
 import { getResourceCostReport } from './resourceCostReportData.service.js'
-import { refreshSystemUsageDailySummary } from './systemUsageDailySummaryRefresh.service.js'
+import { enqueueSystemUsageSummaryBackfill } from './systemUsageSummaryBackfillRuntime.service.js'
 
 const TABLE = 'resource_cost_daily_snapshots'
 const HOUR_MS = 60 * 60 * 1000
@@ -16,7 +16,6 @@ const MAX_ATTEMPTS = 8
 
 let cached = { date: '', until: 0, value: null }
 let pending = null
-let dailySummaryJob = Promise.resolve()
 const summaryRefreshSlots = new Set()
 const backfillSlots = new Set()
 
@@ -50,25 +49,8 @@ function captureSlot(window) {
 function queueDailySummaryRefresh(day, slot) {
   const key = `${slot}:${day}`
   if (summaryRefreshSlots.has(key)) return
+  if (!enqueueSystemUsageSummaryBackfill(day)) return
   summaryRefreshSlots.add(key)
-  dailySummaryJob = dailySummaryJob
-    .then(() => refreshSystemUsageDailySummary({ day }))
-    .then((result) => {
-      if (result?.status === 'missing') {
-        console.warn('SYSTEM_USAGE_DAILY_SUMMARY_MISSING:', {
-          day,
-          reason: 'No verified archive windows were found for this day.',
-        })
-      }
-    })
-    .catch((error) => {
-      summaryRefreshSlots.delete(key)
-      console.error('SYSTEM_USAGE_DAILY_SUMMARY_REFRESH_ERROR:', {
-        day,
-        reason: String(error?.message || error).slice(0, 240),
-        code: String(error?.cause?.code || error?.code || 'UNKNOWN').slice(0, 48),
-      })
-    })
   while (summaryRefreshSlots.size > 24) summaryRefreshSlots.delete(summaryRefreshSlots.values().next().value)
 }
 
@@ -239,7 +221,7 @@ async function backfillMissingDays(window, now) {
   }
   const { data: summaries, error: summaryError } = await supabase
     .from('system_usage_daily_summaries')
-    .select('summary_date')
+    .select('summary_date,coverage')
     .eq('source_kind', 'observed_aggregates')
     .gte('summary_date', firstDate)
     .lt('summary_date', window.date)
@@ -250,12 +232,20 @@ async function backfillMissingDays(window, now) {
     return
   }
   if (!Array.isArray(summaries)) return
-  const saved = new Set(summaries.map((item) => item.summary_date))
+  // A persisted partial batch is not proof the day is finished. Skip only
+  // verified full-day windows, regardless of raw-event completeness.
+  const saved = new Set(summaries.filter(item =>
+    item.coverage?.full_day_windows === true &&
+    item.coverage?.archive_validation === 'sha256_verified' &&
+    item.coverage?.counter_reconciliation === 'verified'
+  ).map(item => item.summary_date))
   const missing = []
   for (let date = firstDate; date < window.date; date = shiftDay(date, 1)) {
     if (!saved.has(date)) missing.push(date)
   }
-  for (const date of missing.slice(0, BACKFILL_LIMIT)) queueDailySummaryRefresh(date, slot)
+  // Enqueue the small historical range; the persistence tick processes one
+  // bounded batch, never all queued dates at once.
+  for (const date of missing) queueDailySummaryRefresh(date, slot)
 }
 
 export async function getResourceCostYesterdaySnapshot(now = new Date()) {

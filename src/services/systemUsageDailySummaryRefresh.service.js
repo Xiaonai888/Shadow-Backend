@@ -6,8 +6,11 @@ import { readSystemUsageArchiveObject } from './systemUsageArchiveStorage.servic
 import { readSystemUsageDailySummaryIdentity, readSystemUsageDailySummary, saveSystemUsageDailySummary } from './systemUsageDailySummaryStore.service.js'
 
 export async function refreshSystemUsageDailySummary({
-  day, sourceKind = 'observed_aggregates', client = supabase,
+  day, sourceKind = 'observed_aggregates', client = supabase, maxArchiveReads = 512,
 } = {}, dependencies = {}) {
+  if (!Number.isSafeInteger(maxArchiveReads) || maxArchiveReads < 1 || maxArchiveReads > 512) {
+    throw new RangeError('Invalid daily usage archive read budget.')
+  }
   const period = systemUsageCambodiaDay(day)
   if (typeof sourceKind !== 'string' || !/^[a-z0-9_:-]{1,80}$/.test(sourceKind)) {
     throw new TypeError('Invalid summary source kind.')
@@ -118,8 +121,13 @@ export async function refreshSystemUsageDailySummary({
     pendingEntries = selected.filter(entry => !previousKeys.has(entry.archive_key))
     if (!pendingEntries.length) throw new Error('Daily archive ordering changed; explicit review required.')
   }
+  // Commit a verified subset, not an incomplete claim about the full index.
+  // Its persisted keys are the durable checkpoint for the next batch.
+  const batch = pendingEntries.slice(0, maxArchiveReads)
+  const batchKeys = new Set([...(prior?.archive_keys || []), ...batch.map(entry => entry.archive_key)])
+  const verifiedEntries = selected.filter(entry => batchKeys.has(entry.archive_key))
   const archives = []
-  for (const entry of pendingEntries) {
+  for (const entry of batch) {
     const downloaded = await read({ path: entry.object_path, manifest: entry.manifest, client })
     if (!downloaded?.recovered?.summary || Date.parse(downloaded?.recovered?.from) !== Date.parse(entry.window_from) ||
         Date.parse(downloaded?.recovered?.to) !== Date.parse(entry.window_to)) {
@@ -131,14 +139,15 @@ export async function refreshSystemUsageDailySummary({
     })
   }
   const summary = previous
-    ? appendSystemUsageDailySummary({ day, sourceKind, prior: previous, entries: selected, archives })
+    ? appendSystemUsageDailySummary({ day, sourceKind, prior: previous, entries: verifiedEntries, archives })
     : buildSystemUsageDailySummary({ day, sourceKind, archives })
   const stored = await save(summary, { client })
   return {
-    status: 'saved',
+    status: batch.length < pendingEntries.length ? 'deferred' : 'saved',
     day,
     source_kind: sourceKind,
-    archived_windows: selected.length,
+    archived_windows: verifiedEntries.length,
+    remaining_archives: pendingEntries.length - batch.length,
     summary_sha256: stored.summary_sha256,
     coverage: summary.coverage,
   }
