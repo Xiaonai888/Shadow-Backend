@@ -38,7 +38,7 @@ function qrUrl(method) {
 
 // Standard Telegram HTML: no custom fonts, HTML form, or simulated keyboard.
 function webhookSecret() {
-  const value = String(process.env.TELEGRAM_WITHDRAWAL_WEBHOOK_SECRET || '').trim()
+  const value = String(process.env.TELEGRAM_WITHDRAWAL_NATIVE_QR_WEBHOOK_SECRET || '').trim()
   return /^[A-Za-z0-9_-]{32,256}$/.test(value) ? value : ''
 }
 function nativeQrEnabled() {
@@ -86,7 +86,7 @@ export function buildWithdrawalTelegramReport(withdrawal, snapshot, { nativeQr =
 
 function config() {
   const token = String(process.env.TELEGRAM_WITHDRAWAL_BOT_TOKEN || '').trim()
-  const chat = String(process.env.TELEGRAM_WITHDRAWAL_ADMIN_CHAT_ID || '').trim()
+  const chat = String(process.env.TELEGRAM_WITHDRAWAL_REPORT_CHAT_ID || '').trim()
   if (!token || !/^-\d+$/.test(chat)) throw new Error('Withdrawal Telegram configuration missing')
   return { token, chat }
 }
