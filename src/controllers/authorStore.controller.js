@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { verifyAdminPasskeyPin } from '../services/adminPasskeyPin.service.js'
 import {
   notifyNewAuthorStoreWithdrawal,
   notifyAuthorStoreWithdrawalStatus,
@@ -1789,7 +1790,32 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
         })
       }
 
-      if (!await verifyStoreOwnerPin(req, res, withdrawalId)) return
+            if (!await verifyStoreOwnerPin(req, res, withdrawalId)) return
+
+      const pin = String(req.body?.passkey_pin || '').trim()
+
+      if (!/^\d{6}$/.test(pin)) {
+        return res.status(400).json({
+          ok: false,
+          code: 'PAYMENT_PASSKEY_REQUIRED',
+          message: 'Enter your 6-digit Owner Passkey PIN',
+        })
+      }
+
+      const verification = await verifyAdminPasskeyPin({
+        admin: req.admin,
+        req,
+        pin,
+        purpose: 'author_store_confirm_paid',
+      })
+
+      if (!verification.ok) {
+        return res.status(
+          Number.isInteger(verification.status)
+            ? verification.status
+            : 403
+        ).json(verification)
+      }
     }
 
     const now = new Date().toISOString()
