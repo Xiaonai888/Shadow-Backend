@@ -47,7 +47,10 @@ const cleanupRunner=createAdminMediaCleanup({
   report:code=>console.warn(code),
 })
 export const adminMediaCleanupScheduler=createAdminMediaScheduler({
-  tick:()=>{try{getAdminMediaConfig()}catch{return false}return cleanupRunner.tick()},idleMs:60000,
+  tick:()=>{try{getAdminMediaConfig()}catch{return false}return cleanupRunner.tick()},
+  // Back off only after an empty/failed cleanup tick. Successful claims still
+  // drain immediately; payout processing retains its original idle interval.
+  idleMs:5*60*1000,
   report:code=>console.warn('ADMIN_MEDIA_CLEANUP_SCHEDULER',code),
 })
 export function startAdminMediaJobWorker(){adminMediaJobScheduler.start();adminMediaCleanupScheduler.start()}
