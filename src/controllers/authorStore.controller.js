@@ -1,4 +1,8 @@
 import crypto from 'crypto'
+import {
+  notifyNewAuthorStoreWithdrawal,
+  notifyAuthorStoreWithdrawalStatus,
+} from '../services/withdrawalTelegramReport.service.js'
 import { orderPaymentReportIdentityLines } from '../services/telegram.service.js'
 import { supabase } from '../config/supabase.js'
 import { claimSellerVerifiedAba } from '../services/sellerPdfVerifiedAba.service.js'
@@ -1487,7 +1491,11 @@ export async function createMyAuthorStoreWithdrawal(req, res) {
     if (error) throw error
 
     try {
-      await sendAuthorStoreWithdrawalAdminAlert(data, authorPage, paymentMethod)
+      await notifyNewAuthorStoreWithdrawal(
+  data,
+  authorPage,
+  financial.availableBalanceCents
+)
     } catch (notifyError) {
       console.error('AUTHOR STORE WITHDRAWAL ADMIN ALERT FAILED:', {
         withdrawal_id: data.id,
@@ -1834,7 +1842,7 @@ export async function updateAdminAuthorStoreWithdrawalStatus(req, res) {
     }
 
     try {
-      await sendAuthorStoreWithdrawalStatusAlert(updatedWithdrawal, nextStatus)
+      await notifyAuthorStoreWithdrawalStatus(updatedWithdrawal)
     } catch (notifyError) {
       console.error('AUTHOR STORE WITHDRAWAL STATUS ALERT FAILED:', {
         withdrawal_id: updatedWithdrawal.id,
