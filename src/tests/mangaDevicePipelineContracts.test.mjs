@@ -20,8 +20,8 @@ test('Device-first routes require authentication and retain the fallback routes'
   assert.match(routes, /['"]\/device-parts\/init['"]/)
   assert.match(routes, /['"]\/device-parts\/finalize['"]/)
   assert.match(routes, /requireUser,\s*handleRoute\(/)
-  assert.match(routes, /['"]\/init['"]\s*,\s*mangaDirectSessionLimit/)
-  assert.match(routes, /['"]\/finalize['"]\s*,\s*mangaDirectSessionLimit/)
+  assert.match(routes, /router\.post\(\s*\[['"]\/init['"]\s*,\s*['"]\/finalize['"]\]\s*,\s*mangaDirectSessionLimit\s*,\s*requireUser\s*,\s*retiredUpload\s*\)/)
+  assert.match(routes, /function\s+retiredUpload[\s\S]*?res\.status\(410\)/)
 })
 
 test('Backend checks both feature flags before issuing device sessions', () => {
