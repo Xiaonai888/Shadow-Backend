@@ -76,9 +76,9 @@ export async function getMyAuthorStorePurchasedPdf(req, res) {
     const { product } = access
     if (mode === 'download' && !canDownloadPdf(product)) return res.status(403).json({ ok: false, message: 'This PDF download mode is not permitted' })
     if (product.pdf_is_private !== true || !validPrivateKey(product)) return res.status(404).json({ ok: false, message: 'Private PDF is not available' })
-    // Opt-in only: old clients and read-only flows retain the existing contract.
+    // Versioned opt-in: cached direct/Worker clients and read-only flows retain the binary PDF contract.
     // Ownership, access rule and protection expiry are verified before issuing a grant.
-    if (mode === 'download' && req.query.delivery === 'direct' && privatePdfDirectDownloadEnabled()) {
+    if (mode === 'download' && req.query.delivery === 'presigned' && privatePdfDirectDownloadEnabled()) {
       const grant = await createPrivatePdfDownloadGrant(product)
       return res.status(200).json(grant)
     }
