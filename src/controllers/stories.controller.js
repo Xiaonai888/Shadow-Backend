@@ -1121,6 +1121,14 @@ export async function getMyStories(req, res) {
       })
     }
 
+    const view = req.query.view === 'summary'
+      ? 'summary'
+      : 'full'
+
+    const fields = view === 'summary'
+      ? 'id,title,status,story_type,total_views,total_likes,total_comments,total_episodes,cover_url,main_genre,story_language,created_at,updated_at'
+      : '*'
+
     const stories = await getCachedMyStories(
       userId,
       async () => {
@@ -1132,7 +1140,7 @@ export async function getMyStories(req, res) {
 
         const { data, error } = await supabase
           .from('stories')
-          .select('*')
+          .select(fields)
           .eq('author_id', authorPage.id)
           .is('deleted_at', null)
           .order('created_at', { ascending: false })
@@ -1140,7 +1148,8 @@ export async function getMyStories(req, res) {
         if (error) throw error
 
         return data || []
-      }
+      },
+      { view }
     )
 
     res.set('Cache-Control', 'private, no-store')
