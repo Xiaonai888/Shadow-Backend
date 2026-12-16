@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { supabase } from '../config/supabase.js'
 
 const TABLE = 'author_store_withdrawal_telegram_reports'
@@ -36,7 +37,15 @@ function qrUrl(method) {
 }
 
 // Standard Telegram HTML: no custom fonts, HTML form, or simulated keyboard.
-export function buildWithdrawalTelegramReport(withdrawal, snapshot) {
+function webhookSecret() {
+  const value = String(process.env.TELEGRAM_WITHDRAWAL_WEBHOOK_SECRET || '').trim()
+  return /^[A-Za-z0-9_-]{32,256}$/.test(value) ? value : ''
+}
+function nativeQrEnabled() {
+  return process.env.TELEGRAM_WITHDRAWAL_NATIVE_QR_ENABLED === 'true' && Boolean(webhookSecret())
+}
+
+export function buildWithdrawalTelegramReport(withdrawal, snapshot, { nativeQr = nativeQrEnabled() } = {}) {
   const status = String(withdrawal.status || '')
   if (!labels[status]) throw new Error('Unknown withdrawal status')
   const method = withdrawal.payment_method_snapshot || {}
@@ -64,7 +73,7 @@ export function buildWithdrawalTelegramReport(withdrawal, snapshot) {
   // All financial actions are HTTPS navigation to authenticated Admin, never Telegram mutations.
   const keyboard = []
   const action = (text, intent) => ({ text, url: adminUrl(withdrawal.id, status, intent) })
-  if (qr) keyboard.push([action('📷 View QR', 'qr')])
+  if (qr) keyboard.push([nativeQr ? { text: '📷 View QR', callback_data: `wdqr:${withdrawal.id}` } : action('📷 View QR', 'qr')])
   if (status === 'in_review') keyboard.push([action('✅ Approve', 'approve'), action('❌ Reject', 'reject')])
   if (status === 'approved') {
     keyboard.push([action('💳 Record Payment', 'payment')])
@@ -151,3 +160,100 @@ export async function notifyAuthorStoreWithdrawalStatus(withdrawal) {
   }
   return { edited: true }
 }
+
+
+// Read-only callback: never calls payout approval, transfer, or settlement APIs.
+export function buildWithdrawalQrView(withdrawal, { withImage = true } = {}) {
+  if (!['in_review', 'approved'].includes(withdrawal.status)) return null
+  const method = withdrawal.payment_method_snapshot || {}
+  const qr = qrUrl(method)
+  if (!qr) return null
+  const id = withdrawal.id
+  const keyboard = { inline_keyboard: [
+    [{ text: '💾 Save / Download QR', url: adminUrl(id, withdrawal.status, 'qr') }],
+    [{ text: '‹ Back', callback_data: `wdback:${id}` }],
+  ] }
+  const lines = [
+    '<b>📷 PAYMENT QR</b>',
+    `🏦 Bank: <b>${html(method.bank_name || 'Unavailable')}</b>`,
+    `👤 Account: <b>${html(method.account_name || 'Unavailable')}</b>`,
+    `💸 Requested: <b>${money(withdrawal.amount_usd)}</b>`,
+  ]
+  if (!withImage) return {
+    text: [...lines, 'QR preview unavailable. Use Save / Download QR to open the original in Web Admin.'].join('\n'),
+    parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: keyboard,
+  }
+  return {
+    rich_message: {
+      html: lines.map(line => `<p>${line}</p>`).join('') + '<img src="tg://photo?id=payment_qr"/>',
+      media: [{ id: 'payment_qr', media: { type: 'photo', media: qr } }],
+    },
+    reply_markup: keyboard,
+  }
+}
+
+export function validWithdrawalWebhookSecret(provided, expected = webhookSecret()) {
+  if (typeof provided !== 'string' || !expected || !/^[A-Za-z0-9_-]{32,256}$/.test(expected) || provided.length !== expected.length) return false
+  const a = Buffer.from(provided), b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+// Dependency injection supports offline checks without contacting Telegram or Supabase.
+export function createWithdrawalTelegramWebhook({ db = supabase, api = call, enabled = nativeQrEnabled, getSecret = webhookSecret, getChat = () => config().chat } = {}) {
+  return async function withdrawalTelegramWebhook(req, res) {
+    if (!enabled() || !validWithdrawalWebhookSecret(req.get('X-Telegram-Bot-Api-Secret-Token'), getSecret())) return res.sendStatus(403)
+    const q = req.body?.callback_query
+    if (!q || typeof q.id !== 'string') return res.sendStatus(200)
+    const match = /^(wdqr|wdback):([0-9a-f-]{36})$/i.exec(String(q.data || ''))
+    if (!match || !UUID.test(match[2])) return res.sendStatus(200)
+    const id = match[2].toLowerCase(), action = match[1].toLowerCase()
+    const answer = (text, show_alert = false) => api('answerCallbackQuery', { callback_query_id: q.id, text, show_alert }).catch(() => {})
+    let answered = false
+    try {
+      const chat = getChat()
+      if (String(q.message?.chat?.id) !== chat || !Number.isSafeInteger(q.message?.message_id) || !Number.isSafeInteger(q.from?.id) || q.from?.is_bot !== false) {
+        await answer('This action is not available here.', true); return res.sendStatus(200)
+      }
+      const { data: snapshot, error } = await db.from(TABLE).select('chat_id,message_id,author_name,author_username,available_balance_cents,delivery_state').eq('withdrawal_id', id).maybeSingle()
+      if (error) throw error
+      if (!snapshot || snapshot.delivery_state !== 'sent' || snapshot.chat_id !== chat || Number(snapshot.message_id) !== q.message.message_id) {
+        await answer('Original withdrawal report not found.', true); return res.sendStatus(200)
+      }
+      // A private group is not an authorization mechanism by itself.
+      const member = await api('getChatMember', { chat_id: chat, user_id: q.from.id })
+      if (!['creator', 'administrator'].includes(member?.status)) {
+        await answer('Withdrawal group administrators only.', true); return res.sendStatus(200)
+      }
+      const load = async () => {
+        const { data, error: readError } = await db.from('author_store_withdrawal_requests').select('*').eq('id', id).is('deleted_at', null).maybeSingle()
+        if (readError) throw readError
+        return data
+      }
+      const latest = await load()
+      if (!latest) { await answer('Request no longer available.', true); return res.sendStatus(200) }
+      const target = { chat_id: chat, message_id: Number(snapshot.message_id) }
+      const edit = async payload => {
+        try { await api('editMessageText', { ...target, ...payload }) }
+        catch (error) { if (!String(error.message).includes('message is not modified')) throw error }
+      }
+      await answer(action === 'wdqr' ? 'Opening QR…' : 'Returning to report…'); answered = true
+      const view = action === 'wdqr' ? buildWithdrawalQrView(latest) : null
+      if (view) {
+        try { await edit(view) }
+        catch { await edit(buildWithdrawalQrView(latest, { withImage: false })) }
+      } else {
+        await edit(buildWithdrawalTelegramReport(latest, snapshot, { nativeQr: true }))
+      }
+      // If settlement changed while the QR was opening, restore the latest report.
+      const current = await load()
+      if (current && current.status !== latest.status) await edit(buildWithdrawalTelegramReport(current, snapshot, { nativeQr: true }))
+      return res.sendStatus(200)
+    } catch (error) {
+      if (!answered) await answer('Unable to open this view. Use Web Admin.', true)
+      console.error('WITHDRAWAL TELEGRAM QR CALLBACK FAILED', { withdrawal_id: id, code: error?.code || error?.name || 'ERROR' })
+      // Do not replay a UI action automatically; no financial state has changed.
+      return res.sendStatus(200)
+    }
+  }
+}
+export const handleWithdrawalTelegramWebhook = createWithdrawalTelegramWebhook()
