@@ -220,11 +220,11 @@ async function runMangaDevicePartsCleanupBatch() {
           }
 
           await deleteMangaDeviceTemporaryParts({
-            owner: row.user_id,
-            sessionId: row.id,
-            partCount,
-          })
-
+  owner: row.user_id,
+  sessionId: row.id,
+  partCount,
+  mimeType: row.manifest?.mimeType || 'image/webp',
+})
           const { data: marked, error: markError } = await supabase
             .from('manga_device_part_sessions')
             .update({ temp_cleanup_completed_at: new Date().toISOString() })
