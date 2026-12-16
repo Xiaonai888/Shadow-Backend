@@ -1149,15 +1149,10 @@ async function getAuthorPageById(authorId) {
   if (!authorId) return null
 
   const { data, error } = await supabase
-  .from('author_pages')
-  .select(
-  searchCardView
-    ? 'id,page_name'
-    : 'id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at'
-)
-  .eq('id', authorId)
-  .maybeSingle()
-  
+    .from('author_pages')
+    .select('id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at')
+    .eq('id', authorId)
+    .maybeSingle()
 
   if (error) throw error
   return data
@@ -2192,7 +2187,11 @@ export async function getPublicStories(req, res) {
         error: authorPagesError,
       } = await supabase
         .from('author_pages')
-        
+        .select(
+          searchCardView
+            ? 'id,page_name'
+            : 'id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at'
+        )
         .in('id', authorIds)
 
       if (authorPagesError) {
