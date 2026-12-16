@@ -3,13 +3,16 @@ const MAX_CACHE_ENTRIES = 500
 const STALE_ENTRY_GRACE_MS = 10 * 60 * 1000
 
 const entries = new Map()
+const VIEWS = ['full', 'summary']
 
-function cacheKey(userId) {
-  return String(userId || '').trim()
+function cacheKey(userId, view = 'full') {
+  const id = String(userId || '').trim()
+  if (!id) return ''
+  return JSON.stringify([id, view === 'summary' ? 'summary' : 'full'])
 }
 
-function getEntry(userId) {
-  const key = cacheKey(userId)
+function getEntry(userId, view) {
+  const key = cacheKey(userId, view)
 
   if (!key) {
     throw new Error('User ID is required for My Stories cache')
@@ -71,26 +74,29 @@ function pruneCache(now = Date.now()) {
 }
 
 export function invalidateMyStoriesCache(userId) {
-  const key = cacheKey(userId)
-  if (!key) return
+  if (!String(userId || '').trim()) return
 
-  const { entry } = getEntry(key)
-
-  entry.generation += 1
-  entry.data = null
-  entry.expiresAt = 0
-  entry.request = null
+  // A mutation invalidates both representations, including in-flight loads.
+  // Do not create an entry for an unused representation.
+  for (const view of VIEWS) {
+    const entry = entries.get(cacheKey(userId, view))
+    if (!entry) continue
+    entry.generation += 1
+    entry.data = null
+    entry.expiresAt = 0
+    entry.request = null
+  }
 
   pruneCache()
 }
 
-export async function getCachedMyStories(userId, loader) {
+export async function getCachedMyStories(userId, loader, { view = 'full' } = {}) {
   if (typeof loader !== 'function') {
     throw new Error('My Stories cache loader is required')
   }
 
   const now = Date.now()
-  const { entry } = getEntry(userId)
+  const { entry } = getEntry(userId, view)
 
   if (
     Array.isArray(entry.data) &&
