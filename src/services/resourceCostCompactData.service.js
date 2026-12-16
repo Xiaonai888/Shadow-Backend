@@ -117,6 +117,15 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
   const dayStart = Math.floor((start+ICT)/DAY)*DAY-ICT
   const nDays = Math.ceil((end-dayStart)/DAY)
   const boundaryDays = []
+  // Progress measures completed collection work, not elapsed time or coverage.
+  // Preserve the existing 5–60 collection range used by the report job.
+  let lastCollectionProgress = -1
+  const reportDayProgress = (index, fraction) => {
+    const progress = Math.floor(5 + 55 * (index + Math.max(0, Math.min(1, fraction))) / nDays)
+    if (progress <= lastCollectionProgress) return
+    lastCollectionProgress = progress
+    onProgress('collecting_data', progress)
+  }
   const sourceFailure = (source, day, error) => {
     if (error?.code === 'RESOURCE_COST_BUSY') throw error
     issues.push({source,day,status:'partial_or_unavailable'})
@@ -126,6 +135,7 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
     checkpoint()
     const lo=Math.max(start,d), hi=Math.min(end,d+DAY), day=date(d)
     const full=lo===d&&hi===d+DAY
+    reportDayProgress(index,0)
     if (!full) boundaryDays.push(day)
     const byHour = new Map()
     for (let h=Math.floor(lo/HOUR)*HOUR;h<hi;h+=HOUR) byHour.set(h,{hour_utc:iso(h),hour_ict:iso(h+ICT).slice(0,16).replace('T',' '),...renderBucket(),application_count:null,application_bytes:null,application_errors:null,application_windows:0,application_attribution_windows:0})
@@ -149,6 +159,8 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
         checkpoint()
       }},db)
     } catch(e) {renderFailed=true;sourceFailure('render_hourly',day,e)}
+    reportDayProgress(index,0.15)
+    const expectedApp=Math.max(0,Math.floor(Math.min(hi,cutoff)/HOUR)-Math.ceil(lo/HOUR))+Math.max(0,Math.floor(hi/QUARTER)-Math.ceil(Math.max(lo,cutoff)/QUARTER))
     const observedApp=counters()
     let appWindows=0, attributionWindows=0, appFailed=false
     const seenApp=new Set()
@@ -167,12 +179,15 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
           bucket.application_windows++; bucket.application_attribution_windows+=Number(attributed)
         }
         checkpoint()
+        // Report only after consuming the page; do not count missing windows as observed.
+        if (expectedApp>0) reportDayProgress(index,0.15+0.70*Math.min(0.99,appWindows/expectedApp))
       }},db)
     }
     try {
       if (lo<cutoff) await readApplication('system_usage_rollups','bucket_start','bucket_end',lo,Math.min(hi,cutoff),HOUR,{granularity:'hour'})
       if (hi>cutoff) await readApplication('system_usage_snapshots','window_start','window_end',Math.max(lo,cutoff),hi,QUARTER)
     } catch(e) {appFailed=true;sourceFailure('application',day,e)}
+    reportDayProgress(index,0.85)
     let saved=null, invoice=null, snapshot=null
     if (full) {
       try {
@@ -180,6 +195,7 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
         if (result.error) throw result.error
         saved=result.data
       } catch(e) {sourceFailure('daily_summary',day,e)}
+      reportDayProgress(index,0.925)
       try {
         const result=await db.from('resource_cost_daily_snapshots').select('status,payload').eq('snapshot_date',day).maybeSingle()
         if (result.error) throw result.error
@@ -188,10 +204,9 @@ export async function getResourceCostCompactData({from,to,asOf=new Date(),checkp
         invoice=typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null
       } catch(e) {sourceFailure('daily_snapshot',day,e)}
     }
-    const expectedApp=Math.max(0,Math.floor(Math.min(hi,cutoff)/HOUR)-Math.ceil(lo/HOUR))+Math.max(0,Math.floor(hi/QUARTER)-Math.ceil(Math.max(lo,cutoff)/QUARTER))
     days.push({date:day,period_start:iso(lo),period_end:iso(hi),full_day:full,...render,archived_render_bytes:number(snapshot?.render_total_bytes),archived_render_observed_hours:number(snapshot?.render_observed_service_hours),archived_render_coverage:snapshot?.render_coverage??'missing',render_failed:renderFailed,expected_hour_slots:Math.max(0,(rTo-rFrom)/HOUR),application_count:appWindows?observedApp.count:null,application_bytes:appWindows?observedApp.bytes:null,application_errors:appWindows?observedApp.errors:null,application_windows:appWindows,expected_application_windows:expectedApp,application_attribution_windows:attributionWindows,application_status:appFailed?'partial_or_unavailable':appWindows===0?'missing':appWindows===expectedApp&&attributionWindows===appWindows?'observed_windows':'partial',saved_daily_count:number(saved?.totals?.count),saved_daily_bytes:number(saved?.totals?.bytes),saved_daily_errors:number(saved?.totals?.errors),saved_daily_coverage:saved?.coverage?.status??'missing',verified_invoice_usd:invoice})
     for (const h of byHour.values()) hours.push(h)
-    onProgress('collecting_data',Math.floor(5+55*(index+1)/nDays))
+    reportDayProgress(index,1)
     checkpoint()
   }
   for (const day of days) {
