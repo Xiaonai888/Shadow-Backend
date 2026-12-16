@@ -1,0 +1,57 @@
+name: Withdrawal Final Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Final verification
+        env:
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: offline-test-only
+          TELEGRAM_WITHDRAWAL_NATIVE_QR_ENABLED: 'false'
+        run: |
+          set -euo pipefail
+
+          if [ -f src/services/withdrawalTelegramReport.service.js ]; then
+
+            echo "Checking Shadow-Backend"
+
+            node --check src/services/withdrawalTelegramReport.service.js
+            node --check src/controllers/authorStore.controller.js
+            node --check src/routes/authorStore.routes.js
+            node --check scripts/register-withdrawal-telegram-webhook.mjs
+
+            node --test tests/withdrawalTelegramReport.test.mjs
+
+          elif [ -f src/pages/AdminWithdrawalPage.jsx ]; then
+
+            echo "Checking AdminDashboard"
+
+            node --test tests/withdrawal*.test.mjs
+            npm run build
+
+          else
+            echo "ERROR: Repository not recognized"
+            exit 1
+          fi
+
+          echo "FINAL CHECK PASSED"
