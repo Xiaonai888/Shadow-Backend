@@ -1,6 +1,7 @@
 import { supabase } from '../config/supabase.js'
 import { currentSmartPdfCampaignWindow } from './smartPdfCampaign.service.js'
 import { SMART_PDF_POLICY } from './smartPdfPolicy.service.js'
+import { createCoalescedReadCache } from './coalescedReadCache.service.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const HASH = /^[0-9a-f]{64}$/
@@ -8,8 +9,8 @@ const PLACEMENTS = new Set(['stories', 'manga', 'discover'])
 const EVENT_TYPES = new Set(['impression', 'click'])
 const RECENT_TTL_MS = 120000
 const TOTAL_TTL_MS = 60000
-const recentCache = new Map()
-const totalCache = new Map()
+const recentCache = createCoalescedReadCache({ ttlMs: RECENT_TTL_MS, maxEntries: 64, maxPending: 64 })
+const totalCache = createCoalescedReadCache({ ttlMs: TOTAL_TTL_MS, maxEntries: 4000, maxPending: 512, batchSize: 100 })
 
 function validatedHash(readerHash) {
   const value = String(readerHash || '')
@@ -34,59 +35,58 @@ export function invalidateSmartPdfExposure(readerHash = '') {
     totalCache.clear()
     return
   }
-  recentCache.delete(String(readerHash))
+  recentCache.invalidate(String(readerHash))
 }
 
 export async function readSmartPdfRecentExposure(readerHash, { db = supabase, now = Date.now() } = {}) {
   const hash = validatedHash(readerHash)
-  const cached = db === supabase ? recentCache.get(hash) : null
-  if (cached?.expiresAt > now) return new Map(cached.value)
-  const since = new Date(now - SMART_PDF_POLICY.exposureLookbackMs).toISOString()
-  const { data, error } = await db.from('smart_pdf_reader_exposure')
-    .select('product_id,last_seen_at')
-    .eq('reader_hash', hash)
-    .gte('last_seen_at', since)
-    .order('last_seen_at', { ascending: false })
-    .limit(3000)
-  if (error) throw error
-  const records = new Map()
-  for (const item of data || []) {
-    const id = String(item.product_id || '')
-    const seen = Date.parse(item.last_seen_at || '')
-    if (UUID.test(id) && Number.isFinite(seen) && !records.has(id)) records.set(id, seen)
+  const load = async () => {
+    const since = new Date(now - SMART_PDF_POLICY.exposureLookbackMs).toISOString()
+    const { data, error } = await db.from('smart_pdf_reader_exposure')
+      .select('product_id,last_seen_at')
+      .eq('reader_hash', hash)
+      .gte('last_seen_at', since)
+      .order('last_seen_at', { ascending: false })
+      .limit(3000)
+    if (error) throw error
+    const records = new Map()
+    for (const item of data || []) {
+      const id = String(item.product_id || '')
+      const seen = Date.parse(item.last_seen_at || '')
+      if (UUID.test(id) && Number.isFinite(seen) && !records.has(id)) records.set(id, seen)
+    }
+    return new Map([[hash, records]])
   }
-  if (db === supabase) {
-    if (recentCache.size >= 64) recentCache.delete(recentCache.keys().next().value)
-    recentCache.set(hash, { value: records, expiresAt: now + RECENT_TTL_MS })
-  }
-  return new Map(records)
+  const result = db === supabase
+    ? await recentCache.readMany([hash], load, now)
+    : await load()
+  return new Map(result.get(hash))
 }
 
 export async function readSmartPdfExposureTotals(productIds, { db = supabase, now = Date.now() } = {}) {
   const ids = [...new Set((Array.isArray(productIds) ? productIds : []).map(String))]
   if (ids.length > 400 || ids.some((id) => !UUID.test(id))) throw new RangeError('Invalid PDF exposure product list')
-  const results = {}
-  const missing = []
-  for (const id of ids) {
-    const value = db === supabase ? totalCache.get(id) : null
-    if (value?.expiresAt > now) results[id] = value.value
-    else missing.push(id)
-  }
-  for (let offset = 0; offset < missing.length; offset += 100) {
-    const chunk = missing.slice(offset, offset + 100)
+  const load = async (chunk) => {
     const { data, error } = await db.from('smart_pdf_product_exposure_totals')
       .select('product_id,impressions,clicks')
       .in('product_id', chunk)
     if (error) throw error
     const byId = new Map((data || []).map((item) => [String(item.product_id), item]))
-    for (const id of chunk) {
+    return new Map(chunk.map((id) => {
       const row = byId.get(id)
-      const value = { impressions: Math.max(0, Number(row?.impressions) || 0), clicks: Math.max(0, Number(row?.clicks) || 0) }
-      results[id] = value
-      if (db === supabase) {
-        if (totalCache.size >= 4000) totalCache.delete(totalCache.keys().next().value)
-        totalCache.set(id, { value, expiresAt: now + TOTAL_TTL_MS })
-      }
+      return [id, { impressions: Math.max(0, Number(row?.impressions) || 0), clicks: Math.max(0, Number(row?.clicks) || 0) }]
+    }))
+  }
+  const results = {}
+  // Only the production client uses the shared cache, as before. Retain
+  // sequential groups of up to 100 IDs to avoid a new concurrent DB burst.
+  if (db === supabase) {
+    const values = await totalCache.readMany(ids, load, now)
+    for (const [id, value] of values) results[id] = { ...value }
+  } else {
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const values = await load(ids.slice(offset, offset + 100))
+      for (const [id, value] of values) results[id] = value
     }
   }
   return results
@@ -117,7 +117,7 @@ export async function recordSmartPdfEvents({
   if (error) throw error
   const output = Array.isArray(data) ? data[0] : data
   invalidateSmartPdfExposure(hash)
-  for (const id of ids) totalCache.delete(id)
+  for (const id of ids) totalCache.invalidate(id)
   return {
     accepted_count: Number(output?.accepted_count || 0),
     new_impressions: Number(output?.new_impressions || 0),
