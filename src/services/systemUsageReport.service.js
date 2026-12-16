@@ -4,6 +4,7 @@ import { getRecentRequestEvidence, getHistoricalErrorEvidence } from './trafficD
 import { getRuntimeMemoryGrowthSnapshot } from './runtimeMemoryGrowth.service.js'
 import { getRuntimeMemoryEvidenceSnapshot } from './runtimeMemoryEvidence.service.js'
 import { infrastructureRuntime } from './infrastructureDiagnostics/runtime.service.js'
+import { createSystemUsageReportBundleBuilder } from './systemUsageReportBundle.service.js'
 
 const REPORT_MAX_RANGE_MS = 31 * 24 * 60 * 60 * 1000
 const INCIDENT_PAGE_SIZE = 500
@@ -1234,67 +1235,61 @@ function createZip(entries) {
   ])
 }
 
-async function buildReportBundle(from, to) {
-  const range = normalizeRange(from, to)
 
-  const [history, incidents] = await Promise.all([
-    getSystemUsageHistory({
-      from: range.from,
-      to: range.to,
-    }),
-    loadIncidentsForRange(
-      range.from,
-      range.to
-    ),
-  ])
+const buildReportBundle = createSystemUsageReportBundleBuilder({
+  normalizeRange,
+  loadHistory: getSystemUsageHistory,
+  loadIncidents: loadIncidentsForRange,
 
-  const requestEvidence = filterRecentEvidence(range)
+  buildStats(range, history, incidents) {
+    const requestEvidence = filterRecentEvidence(range)
 
-  const historicalErrorEntries =
-    Array.isArray(history?.error_diagnostics)
-      ? history.error_diagnostics
-      : getHistoricalErrorEvidence({
-          from: range.from,
-          to: range.to,
-        })
+    const historicalErrorEntries =
+      Array.isArray(history?.error_diagnostics)
+        ? history.error_diagnostics
+        : getHistoricalErrorEvidence({
+            from: range.from,
+            to: range.to,
+          })
 
-  const errorDiagnostics = buildActionableErrorDiagnostics(historicalErrorEntries, 60)
-  const baseStats = buildSummaryStats(history, incidents, requestEvidence)
-  const errorCoverage = history?.error_diagnostics_coverage || null
+    const errorDiagnostics =
+      buildActionableErrorDiagnostics(historicalErrorEntries, 60)
 
-  const stats = {
-    ...baseStats,
-    error_diagnostics: errorDiagnostics,
-    error_diagnostics_coverage: errorCoverage,
-    error_diagnostics_summary: summarizeActionableErrorDiagnostics(
-      errorDiagnostics, historicalErrorEntries, errorCoverage
-    ),
-    fanout_candidates: buildFanoutCandidates(baseStats.routes),
-  }
-  const summaryMd = summaryMarkdown(
-    range,
-    history,
-    incidents,
-    stats
-  )
-  const problemsMd = problemsMarkdown(range, incidents, stats)
-  const csv = usageCsv(history)
-  const json = evidenceJson(
-    range,
-    history,
-    incidents,
-    stats
-  )
+    const baseStats =
+      buildSummaryStats(history, incidents, requestEvidence)
 
-  return {
-    range,
-    summaryMd,
-    problemsMd,
-    csv,
-    breakdownCsv: breakdownCsv(history),
-    json,
-  }
-}
+    const errorCoverage =
+      history?.error_diagnostics_coverage || null
+
+    return {
+      ...baseStats,
+      error_diagnostics: errorDiagnostics,
+      error_diagnostics_coverage: errorCoverage,
+      error_diagnostics_summary:
+        summarizeActionableErrorDiagnostics(
+          errorDiagnostics,
+          historicalErrorEntries,
+          errorCoverage
+        ),
+      fanout_candidates: buildFanoutCandidates(baseStats.routes),
+    }
+  },
+
+  renderers: {
+    summaryMd: ({ range, history, incidents, stats }) =>
+      summaryMarkdown(range, history, incidents, stats),
+
+    problemsMd: ({ range, incidents, stats }) =>
+      problemsMarkdown(range, incidents, stats),
+
+    csv: ({ history }) => usageCsv(history),
+
+    breakdownCsv: ({ history }) => breakdownCsv(history),
+
+    json: ({ range, history, incidents, stats }) =>
+      evidenceJson(range, history, incidents, stats),
+  },
+})
 
 function reportName(prefix, range, extension) {
   return `${prefix}_${rangeSlug(
@@ -1359,7 +1354,7 @@ export async function generateSystemUsageReport({
     throw new Error('Unsupported report type.')
   }
 
-  const bundle = await buildReportBundle(from, to)
+  const bundle = await buildReportBundle(from, to, kind)
 
   if (kind === 'summary-md') {
     return {
