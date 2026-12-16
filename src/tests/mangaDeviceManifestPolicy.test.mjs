@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   MANGA_DEVICE_PARTS_LIMITS as limits,
   validateMangaDevicePartsManifest as validate,
+  mangaDeviceExtension,
+  mangaNonWebpDimensions,
 } from '../services/mangaDevicePartsPolicy.service.js'
 
 function segment(index, top, height, width = 400, size = 1024) {
@@ -104,4 +106,56 @@ test('per-part byte ceiling and total 24MB budget are enforced', () => {
 test('last part must end at the page bottom', () => {
   const incomplete = manifest(3000, [segment(0, 0, 2998)])
   assert.throws(() => validate(incomplete), (error) => error.code === 'MANGA_DEVICE_PARTS_INCOMPLETE')
+})
+
+test('legacy manifests still normalize to WebP and preserve existing geometry', () => {
+  const result = validate(manifest(1000, [segment(0, 0, 1000)]))
+  assert.equal(result.mimeType, 'image/webp')
+  assert.equal(result.parts[0].mimeType, 'image/webp')
+  assert.equal(mangaDeviceExtension(result.mimeType), 'webp')
+})
+
+test('JPEG and PNG manifests use correct MIME and extension', () => {
+  for (const [mimeType, ext] of [['image/jpeg', 'jpg'], ['image/png', 'png']]) {
+    const data = { ...manifest(1000, [segment(0, 0, 1000)]), mimeType }
+    const result = validate(data)
+    assert.equal(result.mimeType, mimeType)
+    assert.equal(result.parts[0].mimeType, mimeType)
+    assert.equal(mangaDeviceExtension(mimeType), ext)
+    assert.deepEqual(validate(result), result)
+  }
+})
+
+test('unknown or mixed MIME fails closed before issuing signed URLs', () => {
+  const data = manifest(1000, [segment(0, 0, 1000)])
+  for (const mimeType of ['image/gif', 'image/svg+xml', '', null, '../jpg']) {
+    assert.throws(() => validate({ ...data, mimeType }), { code: 'MANGA_DEVICE_MIME_UNSUPPORTED' })
+  }
+  assert.throws(() => validate({ ...data, mimeType: 'image/png', parts: [{ ...data.parts[0], mimeType: 'image/jpeg' }] }), { code: 'MANGA_DEVICE_PART_MIME_MISMATCH' })
+})
+
+test('PNG IHDR identifies correct dimensions and rejects wrong MIME or malformed header', () => {
+  const png = Buffer.alloc(33)
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(png)
+  png.writeUInt32BE(13, 8)
+  png.write('IHDR', 12)
+  png.writeUInt32BE(400, 16)
+  png.writeUInt32BE(1000, 20)
+  png[24] = 8; png[25] = 6
+  assert.deepEqual(mangaNonWebpDimensions(png, 'image/png'), { width: 400, height: 1000 })
+  assert.equal(mangaNonWebpDimensions(png, 'image/jpeg'), null)
+  assert.equal(mangaNonWebpDimensions(png.subarray(0, 20), 'image/png'), null)
+  png[24] = 3
+  assert.equal(mangaNonWebpDimensions(png, 'image/png'), null)
+})
+
+test('JPEG SOF can follow metadata beyond the old 64-byte range', () => {
+  const app = Buffer.alloc(100)
+  app.writeUInt16BE(100)
+  const sof = Buffer.from([0xff, 0xc0, 0, 17, 8, 3, 232, 1, 144, 3, 1, 17, 0, 2, 17, 1, 3, 17, 1])
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), app, sof])
+  assert.deepEqual(mangaNonWebpDimensions(jpeg, 'image/jpeg'), { width: 400, height: 1000 })
+  assert.equal(mangaNonWebpDimensions(jpeg.subarray(0, 64), 'image/jpeg'), null)
+  assert.equal(mangaNonWebpDimensions(jpeg, 'image/png'), null)
+  assert.equal(mangaNonWebpDimensions(jpeg.subarray(0, -1), 'image/jpeg'), null)
 })
