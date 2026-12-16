@@ -33,6 +33,7 @@ import {
   packStoredResourceCostAttribution,
   unpackStoredResourceCostAttribution,
 } from './resourceCostAttributionStorage.service.js'
+import { processSystemUsageSummaryBackfill } from './systemUsageSummaryBackfillRuntime.service.js'
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -2240,6 +2241,8 @@ async function runRetentionIfDue(
 let resourceCostYesterdayCaptureSlot = ''
 
 function maybeCaptureResourceCostYesterday(now) {
+  void processSystemUsageSummaryBackfill(now)
+
   const cambodia = new Date(now + 7 * 60 * 60 * 1000)
   const hour = cambodia.getUTCHours()
   if (hour < 7) return
