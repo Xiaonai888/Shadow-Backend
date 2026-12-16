@@ -1150,7 +1150,11 @@ async function getAuthorPageById(authorId) {
 
   const { data, error } = await supabase
   .from('author_pages')
-  .select('id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at')
+  .select(
+  searchCardView
+    ? 'id,page_name'
+    : 'id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at'
+)
   .eq('id', authorId)
   .maybeSingle()
   
@@ -2153,6 +2157,22 @@ export async function getPublicStories(req, res) {
   })
 }
 
+    const searchCardView =
+  req.query.view === 'search_card' &&
+  !newArrivalsPagination &&
+  !genrePagination &&
+  ['weekly_top', 'popular', 'new'].includes(normalizedSort) &&
+  Object.keys(req.query).every(key =>
+    [
+      'view', 'sort', 'limit', 'language',
+      'story_type', 'search', 'search_submit',
+      'search_learn_from',
+    ].includes(key)
+  ) &&
+  Object.values(req.query).every(
+    value => typeof value === 'string'
+  )
+
     const authorIds = [
       ...new Set(
         stories
@@ -2172,7 +2192,7 @@ export async function getPublicStories(req, res) {
         error: authorPagesError,
       } = await supabase
         .from('author_pages')
-        .select('id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at')
+        
         .in('id', authorIds)
 
       if (authorPagesError) {
@@ -2193,33 +2213,42 @@ export async function getPublicStories(req, res) {
         )
       )
 
-    const accessSummaries =
+const accessSummaries = searchCardView
+  ? null
+  : (
       episodeUpdateSummaries ||
       await getStoryAccessSummaries(
-        stories.map(
-          (story) => story.id
-        )
+        stories.map(story => story.id)
       )
+    )
 
-    return res.status(200).json({
-      ok: true,
-      stories: stories.map(
-        (story) =>
-          publicStoryListItem(
-            {
-              ...story,
-              author_page:
-                authorPageMap.get(
-                  String(
-                    story.author_id
-                  )
-                ) || null,
-            },
-            accessSummaries.get(
-              story.id
-            )
-          )
-      ),
+return res.status(200).json({
+  ok: true,
+  stories: stories.map(story =>
+    searchCardView
+      ? {
+          id: story.id,
+          title: story.title,
+          cover_url: story.cover_url,
+          total_likes: story.total_likes,
+          total_views: story.total_views,
+          is_adult: story.is_adult,
+          author_page:
+            authorPageMap.get(
+              String(story.author_id)
+            ) || null,
+        }
+      : publicStoryListItem(
+          {
+            ...story,
+            author_page:
+              authorPageMap.get(
+                String(story.author_id)
+              ) || null,
+          },
+          accessSummaries.get(story.id)
+        )
+  ),
       ...searchConfidenceFields(search, stories, {
         scope: genrePagination ? 'genre' : 'story',
       }),
