@@ -1076,48 +1076,20 @@ async function attachVisibleUsers(
     .map((post) => post?.id)
     .filter(Boolean)
 
-  const sharedStateReady =
-    rows.length > 0 &&
-    rows.every(
-      (post) =>
-        post?.__feed_shared_state_loaded === true
-    )
+  const hasCachedEchoCounts = rows.length > 0 &&
+    rows.every((post) => Number.isFinite(post?.__feed_echo_count))
 
-  const sharedUserMap = new Map(
-    rows
-      .filter((post) => post?.__feed_user)
-      .map((post) => [
-        String(post.user_id),
-        post.__feed_user,
-      ])
-  )
-
-  const sharedEchoCounts = new Map(
-    rows.map((post) => [
-      String(post.id),
-      Number(post.__feed_echo_count || 0),
-    ])
-  )
-
-    const [
-    userMap,
-    relationships,
-    echoCounts,
-    privateOwnerIds,
-  ] = await Promise.all([
-    sharedStateReady
-      ? sharedUserMap
-      : readUsersByIds(ownerIds),
-    getRelationshipMaps(
-      viewerId,
-      ownerIds
-    ),
-        sharedStateReady
-      ? sharedEchoCounts
+  // Profiles and privacy use the same request-scoped user snapshots.
+  // Only the ranking counts come from the shared feed candidates.
+  const [userMap, relationships, echoCounts, privateOwnerIds] = await Promise.all([
+    readUsersByIds(ownerIds),
+    getRelationshipMaps(viewerId, ownerIds),
+    hasCachedEchoCounts
+      ? new Map(rows.map((post) => [String(post.id), post.__feed_echo_count]))
       : readReaderPostEchoCounts(postIds),
     readPrivateReaderOwnerIds(
-  ownerIds.filter((id) => String(id) !== String(viewerId || ''))
-),
+      ownerIds.filter((id) => String(id) !== String(viewerId || ''))
+    ),
   ])
 
   return rows
