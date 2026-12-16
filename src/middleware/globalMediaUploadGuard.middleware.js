@@ -121,8 +121,45 @@ function isLegacyCompatibleMutation(req, path) {
   return false
 }
 
+// Public link hosts used by the author profile editor, including legacy links.
+const AUTHOR_SOCIAL_DOMAINS = [
+  'facebook.com', 'fb.com', 'instagram.com', 'tiktok.com', 'youtube.com',
+  'youtu.be', 'threads.net', 'threads.com', 'x.com', 'twitter.com',
+  'snapchat.com', 'twitch.tv', 'line.me', 'wechat.com', 'weixin.qq.com',
+  'kik.me', 'pinterest.com', 'pin.it', 'tumblr.com', 'soundcloud.com',
+  't.me', 'telegram.me', 'telegram.org',
+]
+
+function isAuthorSocialUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value.trim())) return false
+  try {
+    const url = new URL(value.trim())
+    if (url.username || url.password || url.port) return false
+    return AUTHOR_SOCIAL_DOMAINS.some(domain =>
+      url.hostname === domain || url.hostname.endsWith(`.${domain}`)
+    )
+  } catch {
+    return false
+  }
+}
+
 function mediaPolicyBody(req, path) {
   const method = String(req.method || '').toUpperCase()
+
+  // The generic media scanner sees "file" in "profile_details". Exclude only
+  // recognized social URLs from the R2 check. Keep the original request intact.
+  if (method === 'PUT' && /^\/api\/authors\/me\/?$/i.test(path)) {
+    const details = req.body?.profile_details
+    if (Array.isArray(details?.social_links)) {
+      const links = details.social_links.map(link => {
+        if (!isAuthorSocialUrl(link?.url)) return link
+        const checkedLink = { ...link }
+        delete checkedLink.url
+        return checkedLink
+      })
+      return { ...req.body, profile_details: { ...details, social_links: links } }
+    }
+  }
 
   // Character images use verified private R2 references.
   // Ownership remains enforced by the Character service.
