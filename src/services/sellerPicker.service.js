@@ -55,16 +55,16 @@ export function createSellerPicker(db,{env=process.env,now=Date.now}={}){
   async read(user,store,{mode,kind='all',page='1',keyword='',storyId}){
    const p_user=sellerUuid(user),p_store=sellerUuid(store),p_page=sellerPage(page)
    const p_keyword=sellerKeyword(keyword),p_story=storyId===undefined?null:sellerUuid(storyId)
-   if(!modes.includes(mode)||!kinds.includes(kind)||p_page>1000||
+   if(!modes.includes(mode)||!kinds.includes(kind)||p_page>12||
       (mode==='discover'&&(kind!=='all'||p_page!==1))||
       (mode==='search'?(!!p_keyword===!!p_story):!!(p_keyword||p_story)))reject()
    const p_pdf=sellerPdfStorefrontReady(env)
    const p_pool=mode==='discover'||mode==='weekly'?await weekly():[]
    const data=await call('shadow_seller_picker_v1',{p_user,p_store,p_mode:mode,p_kind:kind,p_page,p_keyword,p_story,p_pdf,p_pool})
-   if(!Array.isArray(data?.items)||data.items.length>(mode==='discover'?6:18)||typeof data.hasNext!=='boolean')throw invalid()
+   if(!Array.isArray(data?.items)||data.items.length>(mode==='discover'?6:p_page===12?1:9)||typeof data.hasNext!=='boolean')throw invalid()
    const items=data.items.map(row=>item(row,p_pdf))
    if(new Set(items.map(b=>b.storyId)).size!==items.length)throw invalid()
-   return {items,count:checkCount(data.count),hasNext:data.hasNext}
+   return {items,count:checkCount(data.count),hasNext:mode!=='discover'&&p_page<12&&data.hasNext}
   },
   async add(user,store,ids){
    if(!Array.isArray(ids)||!ids.length||ids.length>100)reject()
