@@ -60,22 +60,50 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
     if(!response.ok||!data||data.error)throw rejected(response,data)
     return data
   }
-  function tokenResult(stage,data){
-    const token=data?.access_token,expiry=data?.expires_in
-    const invalid=!tokenValid(token)||!Number.isSafeInteger(expiry)||expiry<=0
-    // Mirror the downstream admin limit for diagnostics only. Never log provider values.
-    if(invalid||expiry>31536000){
-      const accessToken=token===undefined?'missing':token===null?'null':
-        typeof token!=='string'?'wrong_type':!token?'empty':token.length>16384?'too_long':
-        /\s/.test(token)?'whitespace':'ok'
-      const expiresIn=expiry===undefined?'missing':expiry===null?'null':
-        typeof expiry==='string'?(/^[0-9]+$/.test(expiry)?'numeric_string':'other_string'):
-        typeof expiry!=='number'?'wrong_type':!Number.isSafeInteger(expiry)?'not_safe_integer':
-        expiry===0?'zero':expiry<0?'negative':expiry>31536000?'over_365_days':'ok'
-      try{console.warn('SOCIAL_FACEBOOK_TOKEN_CHECK',JSON.stringify({stage,accessToken,expiresIn}))}catch{}
+  function seconds(value){
+    if(typeof value==='string'&&/^[0-9]{1,15}$/.test(value))value=Number(value)
+    return Number.isSafeInteger(value)&&value>=0?value:null
+  }
+  async function tokenResult(stage,data){
+    const token=data?.access_token
+    // Only fixed codes reach the Admin report and logs, never the response or a credential.
+    function fail(code,cause){
+      const error=new SocialOAuthError(code,502)
+      if(cause)diagnosticMetadata.set(error,Object.freeze({...facebookOAuthDiagnostic(cause)}))
+      try{console.warn('SOCIAL_FACEBOOK_TOKEN_CHECK',JSON.stringify({stage,code}))}catch{}
+      throw error
     }
-    if(invalid)throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
-    return {token:data.access_token,expiresIn:data.expires_in}
+    if(token==null||token==='')fail('SOCIAL_FB_ACCESS_TOKEN_MISSING')
+    if(!tokenValid(token))fail('SOCIAL_FB_ACCESS_TOKEN_MALFORMED')
+    let expiresIn=seconds(data.expires_in)
+    if(data.expires_in==null||expiresIn===0){
+      // Check this exact token with the same app. Never retry the single-use login code.
+      const c=facebookOAuthConfig(env)
+      let info
+      try{
+        const result=await get('debug_token',{input_token:token},c.appId+'|'+c.secret)
+        info=result?.data
+      }catch(error){
+        if(error?.code==='SOCIAL_OAUTH_META_REJECTED')fail('SOCIAL_FB_DEBUG_REJECTED',error)
+        fail('SOCIAL_FB_DEBUG_UNAVAILABLE',error)
+      }
+      if(!info||info.error||info.is_valid!==true)fail('SOCIAL_FB_DEBUG_INVALID')
+      if(info.app_id!==c.appId)fail('SOCIAL_FB_APP_MISMATCH')
+      if(info.type!=='USER'||!idValid(info.user_id))fail('SOCIAL_FB_USER_TOKEN_REQUIRED')
+      const expiry=seconds(info.expires_at)
+      if(!expiry)fail('SOCIAL_FB_EXPIRY_UNCONFIRMED')
+      let deadline=expiry
+      if(info.data_access_expires_at!=null){
+        const limit=seconds(info.data_access_expires_at)
+        if(limit===null)fail('SOCIAL_FB_EXPIRY_INVALID')
+        if(limit>0)deadline=Math.min(expiry,limit)
+      }
+      expiresIn=deadline-Math.ceil(Date.now()/1000)
+      if(expiresIn<=0)fail('SOCIAL_FB_TOKEN_EXPIRED')
+    }
+    if(expiresIn===null||expiresIn<1)fail('SOCIAL_FB_EXPIRY_INVALID')
+    if(expiresIn>31536000)fail('SOCIAL_FB_EXPIRY_OUT_OF_RANGE')
+    return {token,expiresIn}
   }
   return {
     authorizationUrl(state){
