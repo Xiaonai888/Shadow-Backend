@@ -31,6 +31,9 @@ import { privateCharacterMediaEnabled, characterMediaGrant } from '../services/a
 import { objectRef } from '../../cloudflare/character-media/policy.mjs'
 import { assertCharacterStagingAvailable, finalizeCharacterMedia } from '../services/authorCharacterMedia.service.js'
 
+import { createSellerAvatarRuntime } from '../services/sellerAvatarRuntime.service.js'
+
+const sellerAvatars = createSellerAvatarRuntime({ db: supabase })
 const router = express.Router()
 const mediaDirectIpRateLimit = rateLimit({
   windowMs: 60 * 1000,
@@ -70,6 +73,7 @@ const CATEGORIES = Object.freeze({
   reader_story_image: { scope: 'user', folder: 'reader-stories/images', maxBytes: 5 * MB },
   author_story_image: { scope: 'author', folder: 'author-stories/images', maxBytes: 5 * MB },
   reader_post_image: { scope: 'user', folder: 'reader-posts/images', maxBytes: 5 * MB },
+  seller_store_avatar: { scope: 'user', folder: 'seller-stores/avatars', maxBytes: 2 * MB, sellerAvatar: true },
   reader_avatar: { scope: 'user', folder: 'reader-profiles/avatars', maxBytes: 2 * MB },
   fast_thumbnail: { scope: 'user', folder: 'fast/thumbnails', maxBytes: 300 * 1024 },
   story_cover: { scope: 'author', folder: 'story-covers', maxBytes: 5 * MB },
@@ -402,6 +406,7 @@ async function initiate(req, res, role) {
   }
   if (policy.audio) await assertOwnedAudioStory(input.storyId, owner)
   enforceRate(owner, role, category)
+  const sellerStoreId = policy.sellerAvatar ? await sellerAvatars.check(owner) : null
   const key = `media-direct-temp/${role}/${owner}/${Date.now()}-${randomUUID()}.${extension}`
   if (policy.characterMedia) req.characterUploadStage = 'INIT_SIGN'
   const uploadUrl = createPresignedPutUrl(
@@ -417,6 +422,7 @@ async function initiate(req, res, role) {
     size: fileSize,
     key,
     author_page_id: authorPage?.id || null,
+    ...(policy.sellerAvatar ? { seller_store_id: sellerStoreId } : {}),
     ...(policy.folderScoped ? { feature_target: featureTarget } : {}),
     ...(policy.audio ? { story_id: input.storyId, duration: input.duration } : {}),
   }, process.env.JWT_SECRET, {
@@ -456,6 +462,9 @@ async function finalize(req, res, role, publishStory = false) {
   let copied = false
   try {
     const c = config(claims.policy)
+    if (claims.policy.sellerAvatar && await sellerAvatars.check(owner) !== claims.seller_store_id) {
+      throw fail(403, 'SELLER_FORBIDDEN', 'Store ownership changed')
+    }
     if (claims.policy.audio) await assertOwnedAudioStory(claims.story_id, owner)
     const head = await r2(claims.policy).send(new HeadObjectCommand({ Bucket: c.bucket, Key: claims.key }))
     if (Number(head.ContentLength || 0) !== claims.size || String(head.ContentType || '').toLowerCase() !== claims.mime) {
@@ -468,14 +477,14 @@ async function finalize(req, res, role, publishStory = false) {
         if (!head.ETag) throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Upload could not be verified; retry the upload')
         await verifyAudioHeader(claims.key, claims.mime, claims.size, head.ETag)
       } else {
-        if ((publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) && !head.ETag) {
+        if ((publishStory || claims.policy.sellerAvatar || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) && !head.ETag) {
           throw fail(409, 'DIRECT_UPLOAD_FILE_CHANGED', 'Image could not be verified')
         }
         await verifyImageHeader(
           claims.key,
           claims.mime,
           claims.size,
-          (publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? head.ETag : null,
+          (publishStory || claims.policy.sellerAvatar || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? head.ETag : null,
           Boolean(claims.policy.studioBrush),
           claims.policy
         )
@@ -512,7 +521,7 @@ async function finalize(req, res, role, publishStory = false) {
       Bucket: c.bucket,
       Key: finalKey,
       CopySource: source,
-      ...((claims.policy.audio || publishStory || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? { CopySourceIfMatch: head.ETag } : {}),
+      ...((claims.policy.audio || publishStory || claims.policy.sellerAvatar || claims.policy.characterMedia || claims.policy.folderScoped || claims.category.startsWith('admin_app_profile_')) ? { CopySourceIfMatch: head.ETag } : {}),
       MetadataDirective: 'REPLACE',
       ContentType: claims.mime,
       CacheControl: claims.policy.characterMedia
@@ -526,6 +535,14 @@ async function finalize(req, res, role, publishStory = false) {
     const publicUrl = claims.policy.characterMedia
       ? objectRef(finalKey)
       : `${c.publicUrl}/${finalKey}`
+    if (claims.policy.sellerAvatar) {
+      if (!copyResult.CopyObjectResult?.ETag) {
+        throw fail(503, 'DIRECT_UPLOAD_COPY_UNCONFIRMED', 'Store photo could not be verified')
+      }
+      const storeId = await sellerAvatars.register(owner, finalKey, publicUrl)
+      if (storeId !== claims.seller_store_id) throw fail(403, 'SELLER_FORBIDDEN', 'Store ownership changed')
+      copied = false
+    }
     if (preparedStory) {
       const story = await publishDirectStoryImage({
         prepared: preparedStory,
