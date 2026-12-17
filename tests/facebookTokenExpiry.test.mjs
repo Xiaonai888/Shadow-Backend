@@ -70,7 +70,7 @@ for(const value of [undefined,null,0,'0']){
 }
 const missing={access_token:token}
 const debug=(fields)=>({data:{...verified().data,...fields}})
-for(const [label,responses,code,stage='exchange_token'] of [
+for(const [label,responses,code,stage='exchange_token',reportCode=code] of [
   ['missing token',[{expires_in:20}],'SOCIAL_FB_ACCESS_TOKEN_MISSING'],
   ['bad token',[{access_token:'bad token'}],'SOCIAL_FB_ACCESS_TOKEN_MALFORMED'],
   ['bad expiry',[{...ordinary,expires_in:'3600s'}],'SOCIAL_FB_EXPIRY_INVALID'],
@@ -83,7 +83,7 @@ for(const [label,responses,code,stage='exchange_token'] of [
   ['wrong token type',[missing,debug({type:'PAGE'})],'SOCIAL_FB_USER_TOKEN_REQUIRED'],
   ['expired token',[missing,debug({expires_at:time()-1})],'SOCIAL_FB_TOKEN_EXPIRED'],
   ['expired data access',[missing,debug({data_access_expires_at:time()-1})],'SOCIAL_FB_TOKEN_EXPIRED'],
-  ['unknown expiry',[missing,debug({expires_at:0})],'SOCIAL_FB_EXPIRY_UNCONFIRMED'],
+  ['unknown expiry',[missing,debug({expires_at:0})],'SOCIAL_FB_EXPIRY_UNCONFIRMED','exchange_token','SOCIAL_FB_EX_IN_MISSING_AT_ZERO_DATA_MISSING'],
   ['no debug response',[missing],'SOCIAL_FB_DEBUG_UNAVAILABLE'],
   ['debug rejected',[missing,{error:{code:190,message:'private-message'}}],'SOCIAL_FB_DEBUG_REJECTED'],
   ['extended expiry not confirmed',[ordinary,missing,debug({expires_at:null})],'SOCIAL_FB_EXPIRY_UNCONFIRMED','extend_token'],
@@ -97,8 +97,44 @@ for(const [label,responses,code,stage='exchange_token'] of [
     const failed=report.events.filter(e=>e.status==='failed')
     assert.equal(failed.length,1)
     assert.equal(failed[0].stage,stage)
-    assert.equal(failed[0].errorCode,code)
+    assert.equal(failed[0].errorCode,reportCode)
     if(code==='SOCIAL_FB_DEBUG_REJECTED')assert.equal(failed[0].providerErrorCode,'190')
     assert.doesNotMatch(JSON.stringify(report),/private-|test-only-secret|input_token|graph\.facebook/)
   })
 }
+
+for(const [input,expiry,limit,expected] of [
+  [undefined,undefined,undefined,'MISSING_AT_MISSING_DATA_MISSING'],
+  [undefined,0,time()+7200,'MISSING_AT_ZERO_DATA_FUTURE'],
+  [0,'0',time()-120,'ZERO_AT_TEXTZERO_DATA_PAST'],
+  ['0',null,0,'TEXTZERO_AT_NULL_DATA_ZERO'],
+  [null,'',null,'NULL_AT_EMPTY_DATA_NULL'],
+  [0,-1,'0','ZERO_AT_NEGATIVE_DATA_TEXTZERO'],
+  [null,1.2,'private-date','NULL_AT_BADNUMBER_DATA_BADTEXT'],
+  [undefined,'private-token',false,'MISSING_AT_BADTEXT_DATA_TYPE'],
+  [0,{message:'private'},0,'ZERO_AT_TYPE_DATA_ZERO']
+]){
+  test('exchange diagnostics only · '+expected,async()=>{
+    const f=fixture([{...missing,expires_in:input},debug({expires_at:expiry,data_access_expires_at:limit})])
+    await assert.rejects(f.run(),{code:'SOCIAL_FB_EXPIRY_UNCONFIRMED',status:502})
+    const report=await f.report()
+    const failures=report.events.filter(e=>e.status==='failed')
+    assert.equal(failures.length,1)
+    assert.equal(failures[0].errorCode,'SOCIAL_FB_EX_IN_'+expected)
+    assert.equal(failures[0].stage,'exchange_token')
+    assert.equal(report.events.some(e=>e.stage==='extend_token'),false)
+    assert.deepEqual(f.requests.map(r=>r.url.pathname),['/v27.0/oauth/access_token','/v27.0/debug_token'])
+    assert.deepEqual(f.staged,[])
+    assert.doesNotMatch(JSON.stringify(report),/private|test-only-secret|graph\.facebook|input_token/)
+  })
+}
+test('reject diagnostic strings outside the exact failed exchange branch',async()=>{
+  const rows=[]
+  const db={rpc:async()=>{},from:()=>({upsert(row){rows.push(row);return {abortSignal:async()=>({})}}})}
+  const service=createSocialConnectionDiagnostics({db})
+  const event={stage:'exchange_token',status:'failed',source:'provider',errorCode:'SOCIAL_FB_EX_IN_MISSING_AT_ZERO_DATA_FUTURE'}
+  for(const patch of [{stage:'extend_token'},{source:'admin'},{errorCode:event.errorCode+'_SECRET'},{errorCode:'SOCIAL_FB_EX_IN_ZERO_AT_PRIVATE_DATA_ZERO'}]){
+    await service.record(uid,{...event,...patch})
+    assert.equal(rows.at(-1).error_code,'DIAGNOSTIC_STAGE_FAILED')
+  }
+})
