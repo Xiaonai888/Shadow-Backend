@@ -1,3 +1,4 @@
+import {createSellerPicker} from '../services/sellerPicker.service.js'
 import {sellerHandler,sellerQuery,sellerBody,sellerDisabled} from './sellerHttp.js'
 import {SellerError,sellerUuid} from '../services/sellerPolicy.service.js'
 import {createSellerStoryCatalogRpc} from '../services/sellerStoryCatalogRpc.service.js'
@@ -21,8 +22,22 @@ export function registerSellerRuntimeExtensions(router,{db,requireUser,readerLim
  if(storyReady===true){
   functions(readerWriteLimit,writeGuard)
   const catalog=createSellerStoryCatalogRpc(db),base='/me/store/:storeId'
-  router.get(base+'/search',getOnly,requireUser,readerLimit,sellerHandler(req=>catalog.searchBooks(actor(req),req.params.storeId,sellerQuery(req,['keyword','language']))))
-  router.put(base+'/books',writeGuard,requireUser,readerWriteLimit,sellerHandler(req=>{sellerQuery(req);return catalog.saveBook(actor(req),req.params.storeId,sellerBody(req,['storyId','description','storyLength','displayOrder','categoryIds'],['storyId','description','storyLength','categoryIds']))}))
+  const picker=createSellerPicker(db)
+  router.get(base+'/search',getOnly,requireUser,readerLimit,sellerHandler(req=>{
+   const user=actor(req),id=req.params.storeId
+   if(Object.hasOwn(req.query??{},'mode')){
+    return picker.read(user,id,sellerQuery(req,['mode','kind','page','keyword','storyId']))
+   }
+   return catalog.searchBooks(user,id,sellerQuery(req,['keyword','language']))
+  }))
+  router.put(base+'/books',writeGuard,requireUser,readerWriteLimit,sellerHandler(req=>{
+   sellerQuery(req)
+   const user=actor(req),id=req.params.storeId
+   if(Object.hasOwn(req.body??{},'storyIds')){
+    return picker.add(user,id,sellerBody(req,['storyIds'],['storyIds']).storyIds)
+   }
+   return catalog.saveBook(user,id,sellerBody(req,['storyId','description','storyLength','displayOrder','categoryIds'],['storyId','description','storyLength','categoryIds']))
+  }))
  }
  if(publicReady===true){
   const pub=createSellerPublicRpc(db)
