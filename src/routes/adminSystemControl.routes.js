@@ -516,6 +516,59 @@ router.get('/diagnostics/error-history', systemControlGuard, viewSystemControl, 
   }
 })
 
+// Overview only. The existing incident list and its pagination stay unchanged.
+// Use the report's overlap window and the current workflow state, not a preview.
+router.get('/incident-overview', systemControlGuard, viewSystemControl, async (req, res) => {
+  const { from, to } = req.query || {}
+  const validTime = value => typeof value === 'string' && value.length === 24 &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
+  const now = Date.now()
+  const dayMs = 86_400_000
+  if (!validTime(from) || !validTime(to) || from >= to ||
+      Date.parse(to) - Date.parse(from) > 31 * dayMs || Date.parse(to) > now) {
+    return res.status(400).json({ ok: false, message: 'Choose a valid range of up to 31 days.' })
+  }
+
+  // Cambodia stays UTC+07 throughout the year. Never use the host's local midnight.
+  const offset = 7 * 3_600_000
+  const start = Math.floor((now + offset) / dayMs) * dayMs - offset
+  try {
+    const { supabase } = await import('../config/supabase.js')
+    const signal = AbortSignal.timeout(12_000)
+    const countOnly = () => supabase.from('system_usage_incidents')
+      .select('id', { count: 'exact', head: true })
+    const active = () => countOnly()
+      .in('status', ['OPEN', 'INVESTIGATING', 'FIX_APPLIED'])
+      .gte('last_seen_at', from).lt('first_seen_at', to)
+    const count = async query => {
+      const result = await query.abortSignal(signal)
+      if (result.error || !Number.isSafeInteger(result.count) || result.count < 0) {
+        throw new Error('Incident count unavailable')
+      }
+      return result.count
+    }
+    // Fixed-size count-only requests. No incident data or evidence is downloaded.
+    const [total, critical, high, medium, resolved] = await Promise.all([
+      count(active()),
+      count(active().eq('severity', 'critical')),
+      count(active().eq('severity', 'high')),
+      count(active().eq('severity', 'medium')),
+      count(countOnly().in('status', ['RESOLVED', 'ARCHIVED'])
+        .gte('resolved_at', new Date(start).toISOString())
+        .lte('resolved_at', new Date(now).toISOString())),
+    ])
+    if (critical + high + medium > total) throw new Error('Incident state changed')
+    return res.status(200).json({
+      ok: true, total, critical, high, medium, resolved_today: resolved,
+      today: new Date(start + offset).toISOString().slice(0, 10),
+      measured_at: new Date(now).toISOString(),
+      from, to,
+    })
+  } catch {
+    return res.status(503).json({ ok: false, message: 'Problem counts unavailable. Refresh to retry.' })
+  }
+})
+
 router.get('/incidents', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
     const incidents =
