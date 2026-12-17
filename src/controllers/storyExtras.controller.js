@@ -106,7 +106,7 @@ const validBackground = background === 'transparent' || /^#[0-9a-f]{6}$/i.test(b
   }
 }
 
-async function validateMentionTarget(extras) {
+export async function validateMentionTarget(extras) {
   if (!extras.mentionTargetType || !extras.mentionTargetId) return
 
   const isAuthor = extras.mentionTargetType === 'author'
@@ -130,7 +130,7 @@ async function validateMentionTarget(extras) {
   }
 }
 
-function readExtras(body = {}) {
+export function readExtras(body = {}) {
   const firstLayerText = Array.isArray(body.text_overlay_style?.layers)
   ? body.text_overlay_style.layers.find((layer) => typeof layer?.text === 'string' && layer.text.trim())?.text
   : ''
