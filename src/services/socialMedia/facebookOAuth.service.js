@@ -60,8 +60,21 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
     if(!response.ok||!data||data.error)throw rejected(response,data)
     return data
   }
-  function tokenResult(data){
-    if(!tokenValid(data?.access_token)||!Number.isSafeInteger(data?.expires_in)||data.expires_in<=0)throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
+  function tokenResult(stage,data){
+    const token=data?.access_token,expiry=data?.expires_in
+    const invalid=!tokenValid(token)||!Number.isSafeInteger(expiry)||expiry<=0
+    // Mirror the downstream admin limit for diagnostics only. Never log provider values.
+    if(invalid||expiry>31536000){
+      const accessToken=token===undefined?'missing':token===null?'null':
+        typeof token!=='string'?'wrong_type':!token?'empty':token.length>16384?'too_long':
+        /\s/.test(token)?'whitespace':'ok'
+      const expiresIn=expiry===undefined?'missing':expiry===null?'null':
+        typeof expiry==='string'?(/^[0-9]+$/.test(expiry)?'numeric_string':'other_string'):
+        typeof expiry!=='number'?'wrong_type':!Number.isSafeInteger(expiry)?'not_safe_integer':
+        expiry===0?'zero':expiry<0?'negative':expiry>31536000?'over_365_days':'ok'
+      try{console.warn('SOCIAL_FACEBOOK_TOKEN_CHECK',JSON.stringify({stage,accessToken,expiresIn}))}catch{}
+    }
+    if(invalid)throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
     return {token:data.access_token,expiresIn:data.expires_in}
   }
   return {
@@ -75,12 +88,12 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
     async exchangeCode(code){
       if(typeof code!=='string'||!code||code.length>8192||/\s/.test(code))throw new SocialOAuthError('SOCIAL_OAUTH_CODE_INVALID')
       const c=facebookOAuthConfig(env)
-      return tokenResult(await get('oauth/access_token',{client_id:c.appId,client_secret:c.secret,redirect_uri:c.redirectUri,code}))
+      return tokenResult('exchange_token',await get('oauth/access_token',{client_id:c.appId,client_secret:c.secret,redirect_uri:c.redirectUri,code}))
     },
     async extendUserToken(token){
       if(!tokenValid(token))throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_INVALID')
       const c=facebookOAuthConfig(env)
-      return tokenResult(await get('oauth/access_token',{grant_type:'fb_exchange_token',client_id:c.appId,client_secret:c.secret,fb_exchange_token:token}))
+      return tokenResult('extend_token',await get('oauth/access_token',{grant_type:'fb_exchange_token',client_id:c.appId,client_secret:c.secret,fb_exchange_token:token}))
     },
     async accountPage(token,after=null){
       if(!tokenValid(token)||after!==null&&(typeof after!=='string'||!after||after.length>4096||/\s/.test(after)))throw new SocialOAuthError('SOCIAL_OAUTH_ACCOUNT_QUERY_INVALID')
