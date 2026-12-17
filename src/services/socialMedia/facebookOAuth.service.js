@@ -64,11 +64,35 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
     if(typeof value==='string'&&/^[0-9]{1,15}$/.test(value))value=Number(value)
     return Number.isSafeInteger(value)&&value>=0?value:null
   }
+  // Report only fixed categories. Never copy raw fields, timestamps or identity data.
+  function expiryKind(obj,key){
+    if(!Object.hasOwn(obj,key))return 'MISSING'
+    const value=obj[key]
+    if(value===null)return 'NULL'
+    if(value==='')return 'EMPTY'
+    if(typeof value!=='string'&&typeof value!=='number')return 'TYPE'
+    if(typeof value==='number'&&value<0)return 'NEGATIVE'
+    const n=seconds(value)
+    if(n===null)return typeof value==='string'?'BADTEXT':'BADNUMBER'
+    if(n===0)return typeof value==='string'?'TEXTZERO':'ZERO'
+    return n<=Math.floor(Date.now()/1000)?'PAST':'FUTURE'
+  }
   async function tokenResult(stage,data){
     const token=data?.access_token
     // Only fixed codes reach the Admin report and logs, never the response or a credential.
-    function fail(code,cause){
+    function fail(code,cause,exchangeInfo){
       const error=new SocialOAuthError(code,502)
+      // The existing recorder merges this metadata when writing a failed provider event.
+      // Preserve the original exception code for OAuth handlers and every other stage.
+      if(stage==='exchange_token'&&code==='SOCIAL_FB_EXPIRY_UNCONFIRMED'&&exchangeInfo){
+        try{
+          const input=expiryKind(data,'expires_in')
+          const expiry=expiryKind(exchangeInfo,'expires_at')
+          const access=expiryKind(exchangeInfo,'data_access_expires_at')
+          const errorCode=`SOCIAL_FB_EX_IN_${input}_AT_${expiry}_DATA_${access}`
+          diagnosticMetadata.set(error,Object.freeze({errorCode}))
+        }catch{/* Diagnostic failure must not influence authorization. */}
+      }
       if(cause)diagnosticMetadata.set(error,Object.freeze({...facebookOAuthDiagnostic(cause)}))
       try{console.warn('SOCIAL_FACEBOOK_TOKEN_CHECK',JSON.stringify({stage,code}))}catch{}
       throw error
@@ -91,7 +115,7 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
       if(info.app_id!==c.appId)fail('SOCIAL_FB_APP_MISMATCH')
       if(info.type!=='USER'||!idValid(info.user_id))fail('SOCIAL_FB_USER_TOKEN_REQUIRED')
       const expiry=seconds(info.expires_at)
-      if(!expiry)fail('SOCIAL_FB_EXPIRY_UNCONFIRMED')
+      if(!expiry)fail('SOCIAL_FB_EXPIRY_UNCONFIRMED',null,info)
       let deadline=expiry
       if(info.data_access_expires_at!=null){
         const limit=seconds(info.data_access_expires_at)

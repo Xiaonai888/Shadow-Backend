@@ -61,6 +61,8 @@ const ERROR_CODES = new Set([
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
 const actorValid = v => typeof v === 'string' && v.length >= 1 && v.length <= 128 && v.trim() === v && !/[\x00-\x1f\x7f]/.test(v)
 const integerIn = (v, min, max) => Number.isInteger(v) && v >= min && v <= max
+// Strictly limited to the failed Facebook exchange, never accept provider text.
+const exchangeExpiry = /^SOCIAL_FB_EX_IN_(MISSING|NULL|ZERO|TEXTZERO)_AT_(MISSING|NULL|EMPTY|ZERO|TEXTZERO|TYPE|NEGATIVE|BADTEXT|BADNUMBER)_DATA_(MISSING|NULL|EMPTY|ZERO|TEXTZERO|TYPE|NEGATIVE|BADTEXT|BADNUMBER|PAST|FUTURE)$/
 const fallback = (status, code) => ERROR_CODES.has(code) ? code : status === 'timeout' ? 'DIAGNOSTIC_STAGE_TIMEOUT' : 'DIAGNOSTIC_STAGE_FAILED'
 
 export function createSocialConnectionDiagnostics({ db, clock = Date.now, makeId = randomUUID, onError = () => {} } = {}) {
@@ -117,7 +119,10 @@ export function createSocialConnectionDiagnostics({ db, clock = Date.now, makeId
       return safe('SOCIAL_DIAGNOSTICS_EVENT_FAILED', false, async () => {
         const row = { attempt_id: attemptId, stage, status, source }
         if (integerIn(durationMs, 0, 86400000)) row.duration_ms = durationMs
-        if (status === 'failed' || status === 'timeout') row.error_code = fallback(status, errorCode)
+        if (stage === 'exchange_token' && source === 'provider' && status === 'failed' &&
+            typeof errorCode === 'string' && errorCode.length <= 80 && exchangeExpiry.test(errorCode)) {
+          row.error_code = errorCode
+        } else if (status === 'failed' || status === 'timeout') row.error_code = fallback(status, errorCode)
         else if (ERROR_CODES.has(errorCode)) row.error_code = errorCode
         if (integerIn(httpStatus, 100, 599)) row.http_status = httpStatus
         // These three values must come from specific, verified provider response fields,
