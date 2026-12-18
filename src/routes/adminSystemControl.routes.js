@@ -569,6 +569,94 @@ router.get('/incident-overview', systemControlGuard, viewSystemControl, async (r
   }
 })
 
+// Problem Center: bounded, filtered pages and independent database-side totals.
+// The legacy /incidents API is preserved for existing callers.
+router.get('/problem-center', systemControlGuard, viewSystemControl, async (req, res) => {
+  const q = req.query || {}
+  const groups = {
+    ACTIVE: ['OPEN', 'INVESTIGATING', 'FIX_APPLIED'],
+    MONITORING: ['FIX_APPLIED'],
+    HISTORY: ['VERIFIED', 'RESOLVED', 'ARCHIVED'],
+  }
+  const group = q.group || 'ACTIVE'
+  const statuses = typeof group === 'string' && Object.hasOwn(groups, group) ? groups[group] : null
+  const summary = q.view === 'summary'
+  const status = q.status || 'ALL'
+  const severity = q.severity || 'all'
+  const search = q.search || ''
+  const page = Number(q.page || '1')
+  const order = q.order || 'recent'
+  const validTime = v => typeof v === 'string' && v.length === 24 &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v
+  const hasRange = q.from !== undefined || q.to !== undefined
+  const now = Date.now()
+  if (!statuses || (status !== 'ALL' && !statuses.includes(status)) ||
+      !['all', 'critical', 'high', 'medium', 'info'].includes(severity) ||
+      typeof search !== 'string' || search.length > 100 || /[\u0000-\u001f]/.test(search) ||
+      !['recent', 'oldest', 'recurrence'].includes(order) ||
+      !Number.isSafeInteger(page) || page < 1 || page > 10000 ||
+      (hasRange && (!validTime(q.from) || !validTime(q.to) || q.from >= q.to ||
+        Date.parse(q.to) - Date.parse(q.from) > 31 * 86400000 || Date.parse(q.to) > now + 60000))) {
+    return res.status(400).json({ ok: false, message: 'Invalid problem center filter.' })
+  }
+  const from = hasRange ? q.from : null
+  const to = hasRange ? new Date(Math.min(Date.parse(q.to), now)).toISOString() : null
+  if (from && from >= to) return res.status(400).json({ ok: false, message: 'Date range is not available yet.' })
+
+  try {
+    const { supabase } = await import('../config/supabase.js')
+    const signal = AbortSignal.timeout(12000)
+    const countOnly = () => supabase.from('system_usage_incidents').select('id', { count: 'exact', head: true })
+    const overlap = query => from ? query.gte('last_seen_at', from).lt('first_seen_at', to) : query
+    const onDate = (query, column) => from ? query.gte(column, from).lt(column, to) : query.not(column, 'is', null)
+    const count = async query => {
+      const result = await query.abortSignal(signal)
+      if (result.error || !Number.isSafeInteger(result.count) || result.count < 0) throw new Error('Count unavailable')
+      return result.count
+    }
+
+    if (summary) {
+      const [newCount, active, monitoring, resolved, recovered, resolvedNew] = await Promise.all([
+        count(onDate(countOnly(), 'first_seen_at')),
+        count(overlap(countOnly().in('status', groups.ACTIVE))),
+        count(overlap(countOnly().eq('status', 'FIX_APPLIED'))),
+        count(onDate(countOnly().in('status', ['RESOLVED', 'ARCHIVED']), 'resolved_at')),
+        count(onDate(countOnly().eq('status', 'VERIFIED').is('fix_applied_at', null), 'verified_at')),
+        count(onDate(onDate(countOnly().in('status', ['RESOLVED', 'ARCHIVED']), 'first_seen_at'), 'resolved_at')),
+      ])
+      return res.json({ ok: true, from, to, new: newCount, active, monitoring, resolved, recovered, resolved_new: resolvedNew,
+        measured_at: new Date(now).toISOString() })
+    }
+
+    const size = 40
+    let query = overlap(supabase.from('system_usage_incidents').select(
+      'id,status,severity,feature,source_route,dependency,first_seen_at,last_seen_at,fix_applied_at,verified_at,resolved_at,archived_at,recurrence_count,fix_summary,fix_commit,fix_version',
+      { count: 'exact' }
+    ))
+    query = status === 'ALL' ? query.in('status', statuses) : query.eq('status', status)
+    if (severity !== 'all') query = query.eq('severity', severity)
+    if (search.trim()) {
+      // Escape literal LIKE wildcards and PostgREST quoted filter delimiters.
+      const value = '%' + search.trim().replace(/[\\%_]/g, c => '\\' + c).replace(/\*/g, '\\*') + '%'
+      const literal = '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
+      const filters = ['feature', 'source_route', 'dependency', 'status', 'severity', 'fix_summary', 'fix_commit', 'fix_version']
+        .map(column => column + '.ilike.' + literal)
+      if (/^\d{1,15}$/.test(search)) filters.push('id.eq.' + search)
+      query = query.or(filters.join(','))
+    }
+    query = order === 'recurrence' ? query.order('recurrence_count', { ascending: false })
+      : order === 'oldest' ? query.order('first_seen_at', { ascending: true })
+      : query.order('last_seen_at', { ascending: false })
+    const { data, error, count: total } = await query.order('id', { ascending: false })
+      .range((page - 1) * size, page * size - 1).abortSignal(signal)
+    if (error || !Array.isArray(data) || !Number.isSafeInteger(total) || total < 0) throw new Error('List unavailable')
+    return res.json({ ok: true, from, to, items: data, total, page, page_size: size,
+      measured_at: new Date(now).toISOString() })
+  } catch {
+    return res.status(503).json({ ok: false, message: 'Problem Center data unavailable. Refresh to retry.' })
+  }
+})
+
 router.get('/incidents', systemControlGuard, viewSystemControl, async (req, res) => {
   try {
     const incidents =
@@ -749,3 +837,4 @@ router.get('/optimization-advisor', systemControlGuard, viewSystemControl, (req,
 })
 
 export default router
+
