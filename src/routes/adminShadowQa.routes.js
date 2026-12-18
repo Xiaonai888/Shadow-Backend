@@ -3,5 +3,12 @@ import { rateLimit,ipKeyGenerator } from 'express-rate-limit'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { shadowQaInstance } from '../services/shadowAi/knowledge/shadowQaInstance.service.js'
 import { registerShadowQaRoutes } from '../services/shadowAi/knowledge/shadowQaRouteConfig.js'
+import { supabase } from '../config/supabase.js'
+import { createShadowKnowledgeFolders } from '../services/shadowAi/knowledge/shadowKnowledgeFolders.service.js'
+import { registerShadowKnowledgeFolderRoutes } from '../services/shadowAi/knowledge/shadowKnowledgeFolderRoutes.js'
 
-export default registerShadowQaRoutes({router:express.Router(),rateLimit,ipKeyGenerator,requireAdminPermission,handlers:shadowQaInstance.handlers})
+const router = registerShadowQaRoutes({router:express.Router(),rateLimit,ipKeyGenerator,requireAdminPermission,handlers:shadowQaInstance.handlers})
+
+registerShadowKnowledgeFolderRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,folders:createShadowKnowledgeFolders({db:supabase})})
+
+export default router
