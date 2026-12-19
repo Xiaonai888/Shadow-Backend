@@ -125,6 +125,43 @@ export function unavailableManualPdfReport() {
     retry_allowed: false, report_warning: true, review_required: true }
 }
 
+// Read-only status for Order Recovery, including older manual orders. Never
+// adopt an untracked historical order for automatic sending.
+export async function inspectAdminManualPdfReport({ db, publicId }) {
+  const { data: order, error } = await db.from('author_store_orders')
+    .select('*,items:author_store_order_items(*)').eq('order_id', publicId).maybeSingle()
+  if (error) throw error
+  if (!order || order.payment_status !== 'paid' || order.pdf_unlock_status !== 'unlocked') return null
+  const settlement = await db.from('author_store_pdf_manual_settlements')
+    .select('buyer_id,verified_amount_usd').eq('order_id', order.id).maybeSingle()
+  if (settlement.error) throw settlement.error
+  if (!settlement.data || settlement.data.buyer_id !== order.buyer_id ||
+    moneyCents(settlement.data.verified_amount_usd) === null ||
+    moneyCents(settlement.data.verified_amount_usd) !== moneyCents(order.total_usd)) return null
+
+  let page = null
+  let notifications = { order: 'unverified', income: 'unverified' }
+  try {
+    const result = await db.from('author_pages').select('id,user_id,status,telegram_chat_id')
+      .eq('id', order.author_page_id).maybeSingle()
+    if (result.error) throw result.error
+    page = result.data
+    notifications = await readNotifications(db, order, page)
+  } catch {
+    // Read failure is not proof that the notification was never delivered.
+  }
+  const attempt = object(object(order.request_payload).manual_pdf_report_attempt)
+  const tracked = Boolean(attempt.id)
+  const summary = publicSummary(order, notifications, page, {
+    processing: attempt.state === 'processing',
+    uncertain: attempt.state === 'review_required',
+    accountingOk: verifyManualPdfAccounting(order) && Boolean(order.updated_at),
+  })
+  // A historical order might already have been sent manually. Do not display
+  // a retry button for orders that the automatic coordinator never tracked.
+  return { ...summary, tracked, retry_allowed: tracked && summary.retry_allowed }
+}
+
 // Invoked only after a committed, authorized manual settlement. No payment RPC,
 // entitlement creation, or balance change can be executed by this coordinator.
 export async function completeAdminManualPdfReport({ db, orderRowId, notify, send, automatic = false, confirmation = null }) {
