@@ -9,7 +9,7 @@ import {
   recoverAdminAuthorStorePdfOrder,
 } from '../controllers/adminAuthorStorePdfRecovery.controller.js'
 import { listAdminAuthorStorePdfManualReleaseHistory } from '../controllers/adminAuthorStorePdfManualHistory.controller.js'
-import { searchAdminManualPdfProducts, confirmAdminManualPdfRelease } from '../controllers/adminPdfManualRelease.controller.js'
+import { searchAdminManualPdfProducts, confirmAdminManualPdfRelease, retryAdminManualPdfReport } from '../controllers/adminPdfManualRelease.controller.js'
 
 const router = express.Router()
 const readIpLimit = rateLimit({ windowMs: 60000, limit: 120, standardHeaders: 'draft-8', legacyHeaders: false })
@@ -23,6 +23,7 @@ router.get('/manual-history', readIpLimit, requireAdmin, readLimit, listAdminAut
 router.get('/manual-products', readIpLimit, requireAdmin, readLimit, searchAdminManualPdfProducts)
 router.post('/manual-release', writeIpLimit, requireAdmin, writeLimit, confirmAdminManualPdfRelease)
 router.get('/:orderId', readIpLimit, requireAdmin, readLimit, getAdminAuthorStorePdfRecoveryDetail)
+router.post('/:orderId/retry-report', writeIpLimit, requireAdmin, writeLimit, retryAdminManualPdfReport)
 router.post('/:orderId/recover', writeIpLimit, requireAdmin, writeLimit, recoverAdminAuthorStorePdfOrder)
 router.post('/:orderId/manual-confirm', writeIpLimit, requireAdmin, writeLimit, manuallyConfirmAdminAuthorStorePdfPayment)
 export default router
