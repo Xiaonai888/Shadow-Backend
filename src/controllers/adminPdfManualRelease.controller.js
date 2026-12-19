@@ -2,7 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { verifyAdminPasskeyPin } from '../services/adminPasskeyPin.service.js'
 import { createAuthorStorePaidNotificationsSafely } from '../services/authorStorePageNotifications.service.js'
 import { sendAuthorStorePdfCompletedReports } from './authorStore.controller.js'
-import { completeAdminManualPdfReport, unavailableManualPdfReport } from '../services/adminManualPdfReport.service.js'
+import { completeAdminManualPdfReport, inspectAdminManualPdfReport, unavailableManualPdfReport } from '../services/adminManualPdfReport.service.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const allowed = req => ['owner','admin'].includes(String(req.admin?.role || '').toLowerCase())
@@ -121,5 +121,19 @@ export async function retryAdminManualPdfReport(req,res) {
     return res.json({ok:true,order_id:publicId,no_new_payment:true,report_status:reportStatus,report_warning:reportStatus.report_warning})
   } catch {
     return fail(res,503,'Unable to verify report retry. No new payment was created. Check Order Recovery before retrying.')
+  }
+}
+
+// Status inspection is read-only; never release access or send a message here.
+export async function getAdminManualPdfReportStatus(req,res) {
+  if (!allowed(req)) return fail(res,403,'Owner or Admin account required')
+  const publicId = clean(req.params.orderId)
+  if (!/^A[A-Z0-9]{8,19}$/.test(publicId)) return fail(res,400,'Invalid PDF order ID')
+  try {
+    const reportStatus = await inspectAdminManualPdfReport({db:supabase,publicId})
+    noStore(res)
+    return res.json({ok:true,order_id:publicId,report_status:reportStatus})
+  } catch {
+    return fail(res,503,'Unable to verify report status')
   }
 }
