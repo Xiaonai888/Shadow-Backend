@@ -3400,7 +3400,10 @@ async function sendAuthorStoreAdminOrderReviewAlert(order) {
   
 
 
-export async function sendAuthorStorePdfCompletedReports(order) {
+export async function sendAuthorStorePdfCompletedReports(order, options = {}) {
+  // Only the manual-report coordinator uses selective delivery. Normal checkout keeps its established behavior.
+  const selective = Array.isArray(options.onlyRecipients)
+  const selected = selective ? new Set(options.onlyRecipients) : null
   const items = Array.isArray(order?.items) ? order.items : []
   const pdfItems = items.filter((item) => String(item.product_type || item.type || '').toLowerCase() === 'pdf')
   if (!pdfItems.length || String(order?.payment_status || '').toLowerCase() !== 'paid' || String(order?.pdf_unlock_status || '').toLowerCase() !== 'unlocked') return
@@ -3419,6 +3422,7 @@ export async function sendAuthorStorePdfCompletedReports(order) {
     authorPage = data
   } catch (error) {
     console.error('AUTHOR PDF REPORT PAGE LOOKUP ERROR:', error)
+    if (selective) throw error
   }
 
   const buyer = order.buyer_profile || {}
@@ -3457,13 +3461,20 @@ export async function sendAuthorStorePdfCompletedReports(order) {
       send: sendAuthorStoreTelegramMessage,
     },
   ]
-  const results = {}
+  const results = selective ? { ...(order.request_payload?.pdf_telegram_reports || {}) } : {}
   const reportPreparedMs = Date.now()
 
   for (const recipient of recipients) {
+    if (selective && !selected.has(recipient.name)) continue
+    if (selective && (results[recipient.name]?.status === 'sent' ||
+      (recipient.name === 'author' && order.telegram_status === 'sent'))) {
+      if (recipient.name === 'author' && results.author?.status !== 'sent') results.author = { status: 'sent', sent_at: order.telegram_sent_at || null }
+      continue
+    }
     if (!recipient.chatId) {
       results[recipient.name] = {
         status: 'not_linked',
+        ...(selective ? { retry_safe: true } : {}),
       }
       continue
     }
@@ -3477,6 +3488,10 @@ export async function sendAuthorStorePdfCompletedReports(order) {
       })
 
       if (response?.ok !== true) {
+        if (selective && response?.skipped === true) {
+          results[recipient.name] = { status: 'not_configured', retry_safe: true, attempted_at: startedAt }
+          continue
+        }
         throw new Error('Telegram did not confirm delivery')
       }
 
@@ -3491,8 +3506,12 @@ export async function sendAuthorStorePdfCompletedReports(order) {
     } catch (error) {
       const finishedMs = Date.now()
 
+      // A timeout/network/invalid response can mean Telegram accepted the message.
+      // Never advertise an ambiguous result as safe to resend.
+      const definitelyRejected = /^TELEGRAM_HTTP_(400|401|403|404|429)$/.test(String(error?.code || ''))
       results[recipient.name] = {
-        status: 'failed',
+        status: selective && !definitelyRejected ? 'review_required' : 'failed',
+        ...(selective ? { retry_safe: definitelyRejected } : {}),
         attempted_at: startedAt,
         failed_at: new Date(finishedMs).toISOString(),
         duration_ms: Math.max(0, finishedMs - startedMs),
@@ -3509,7 +3528,7 @@ export async function sendAuthorStorePdfCompletedReports(order) {
   const reportFinishedMs = Date.now()
   const now = new Date(reportFinishedMs).toISOString()
   const authorReport = results.author || { status: 'not_linked' }
-  const { error: saveError } = await supabase
+  let saveQuery = supabase
     .from('author_store_orders')
     .update({
       request_payload: {
@@ -3531,13 +3550,22 @@ export async function sendAuthorStorePdfCompletedReports(order) {
           ),
         },
       },
-      telegram_status: authorReport.status,
-      telegram_sent_at: authorReport.status === 'sent' ? now : null,
-      telegram_error: authorReport.error || (authorReport.status === 'not_linked' ? 'Author Telegram group is not linked.' : ''),
+      ...(!selective || selected.has('author') ? {
+        telegram_status: selective && ['review_required', 'not_configured'].includes(authorReport.status) ? 'failed' : authorReport.status,
+        telegram_sent_at: authorReport.status === 'sent' ? (selective ? (authorReport.sent_at || now) : now) : null,
+        telegram_error: authorReport.error || (authorReport.status === 'not_linked' ? 'Author Telegram group is not linked.' : ''),
+      } : {}),
       updated_at: now,
     })
     .eq('id', order.id)
+  if (selective) {
+    // The coordinator owns the row at this revision; do not overwrite newer data.
+    saveQuery = saveQuery.eq('updated_at', order.updated_at).select('id').maybeSingle()
+  }
+  const { data: saved, error: saveError } = await saveQuery
   if (saveError) console.error('AUTHOR PDF REPORT STATUS SAVE ERROR:', saveError)
+  if (selective && (saveError || !saved)) throw new Error('MANUAL_PDF_REPORT_STATUS_UNCERTAIN')
+  if (selective) return { admin: results.admin, author: results.author }
 }
 
 function publicOrder(order) {
