@@ -40,7 +40,8 @@ async function readBuyer(buyerId) {
   return data || null
 }
 
-export async function createAuthorStorePaidNotificationsSafely(order = {}) {
+export async function createAuthorStorePaidNotificationsSafely(order = {}, options = {}) {
+  const types = Array.isArray(options.types) ? new Set(options.types) : new Set(['order', 'income'])
   try {
     const authorPageId = cleanText(order.author_page_id)
     const orderId = cleanText(
@@ -114,7 +115,8 @@ export async function createAuthorStorePaidNotificationsSafely(order = {}) {
       order_status: cleanText(order.order_status || order.status),
     }
 
-    const jobs = [
+    const jobs = []
+    if (types.has('order')) jobs.push(
       createAuthorPageNotificationSafely({
         authorPageId,
         authorUserId: authorPage.user_id,
@@ -124,10 +126,10 @@ export async function createAuthorStorePaidNotificationsSafely(order = {}) {
         targetUrl: '/author/orders',
         sourceKey: `author-store-order-paid:${orderId}`,
         metadata,
-      }),
-    ]
+      })
+    )
 
-    if (authorIncomeUsd > 0) {
+    if (authorIncomeUsd > 0 && types.has('income')) {
       jobs.push(
         createAuthorPageNotificationSafely({
           authorPageId,
