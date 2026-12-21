@@ -636,9 +636,9 @@ router.get('/problem-center', systemControlGuard, viewSystemControl, async (req,
     query = status === 'ALL' ? query.in('status', statuses) : query.eq('status', status)
     if (severity !== 'all') query = query.eq('severity', severity)
     if (search.trim()) {
-      // Escape literal LIKE wildcards and PostgREST quoted filter delimiters.
-      const value = '%' + search.trim().replace(/[\\%_]/g, c => '\\' + c).replace(/\*/g, '\\*') + '%'
-      const literal = '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'
+      // Escape the LIKE pattern first, then quote it for PostgREST's OR-filter grammar.
+      const value = '%' + search.trim().replace(/[\\%_*]/g, c => '\\' + c) + '%'
+      const literal = '"' + value.replace(/[\\"]/g, c => '\\' + c) + '"'
       const filters = ['feature', 'source_route', 'dependency', 'status', 'severity', 'fix_summary', 'fix_commit', 'fix_version']
         .map(column => column + '.ilike.' + literal)
       if (/^\d{1,15}$/.test(search)) filters.push('id.eq.' + search)
