@@ -46,6 +46,12 @@ import { queryQuickGenreSearch } from '../services/genreQuickSearch.service.js'
 import { searchConfidenceFields } from '../services/searchConfidenceReport.service.js'
 import { searchSubmitCandidateFields } from '../services/searchSubmitCandidate.service.js'
 import { getTrendingStoryPool } from '../services/trendingStoryPool.service.js'
+import {
+  isPublicMangaFeedRequest,
+  MANGA_FEED_STORY_SELECT,
+  MANGA_FEED_AUTHOR_SELECT,
+  publicMangaFeedItem,
+} from '../services/publicMangaFeedShape.service.js'
 
 function resolveRelationshipGroup(value) {
   if (!isRelationshipGroup(value)) return ''
@@ -1331,6 +1337,8 @@ export async function getPublicStories(req, res) {
         ['view', 'sort', 'limit', 'genre'].includes(key)
       )
 
+    const mangaFeedView = isPublicMangaFeedRequest(req.query)
+
     if (genrePagination && ['wait_free', 'fully_free', 'completed'].includes(genreFilter)) {
       const parsedCursor = genreCursor ? decodeGenreCursor(genreCursor) : null
 
@@ -1463,7 +1471,9 @@ export async function getPublicStories(req, res) {
         ? COMPACT_TRENDING_STORY_SELECT
         : compactCardView
           ? 'id,title,cover_url,main_genre,total_episodes,created_at'
-          : PUBLIC_STORY_LIST_SELECT
+          : mangaFeedView
+            ? MANGA_FEED_STORY_SELECT
+            : PUBLIC_STORY_LIST_SELECT
   )
   .eq('status', 'published')
   .is('deleted_at', null)
@@ -2188,9 +2198,11 @@ export async function getPublicStories(req, res) {
       } = await supabase
         .from('author_pages')
         .select(
-          searchCardView
-            ? 'id,page_name'
-            : 'id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at'
+          mangaFeedView
+            ? MANGA_FEED_AUTHOR_SELECT
+            : searchCardView
+              ? 'id,page_name'
+              : 'id, user_id, page_name, page_username, page_slug, bio, avatar_url, cover_url, status, total_stories, total_followers, created_at, updated_at'
         )
         .in('id', authorIds)
 
@@ -2211,6 +2223,16 @@ export async function getPublicStories(req, res) {
           ]
         )
       )
+
+    if (mangaFeedView) {
+      return res.status(200).json({
+        ok: true,
+        stories: stories.map(story => publicMangaFeedItem(
+          story,
+          authorPageMap.get(String(story.author_id))
+        )),
+      })
+    }
 
 const accessSummaries = searchCardView
   ? null
