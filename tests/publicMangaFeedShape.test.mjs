@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { isPublicMangaFeedRequest, MANGA_FEED_STORY_SELECT, MANGA_FEED_AUTHOR_SELECT, publicMangaFeedItem } from '../src/services/publicMangaFeedShape.service.js'
 
+import { isPublicChatStoryHomeRequest } from '../src/services/publicChatStoryHomeShape.service.js'
+
 const feedQuery = { view: 'manga_feed', sort: 'latest', story_type: 'manga', limit: '100', language: 'Khmer' }
 const story = {
   id: 's1', author_id: 'a1', title: 'Manga title', cover_url: 'https://example.test/cover.webp',
@@ -81,6 +83,7 @@ async function invoke(query, { adult = false, authorError = false } = {}) {
   let ageCalls = 0
   const dependencies = {
     supabase, isPublicMangaFeedRequest, MANGA_FEED_STORY_SELECT, MANGA_FEED_AUTHOR_SELECT, publicMangaFeedItem,
+    isPublicChatStoryHomeRequest,
     PUBLIC_STORY_LIST_SELECT: legacySelect,
     NEW_ARRIVALS_STORY_LIST_SELECT: "id,title",
     resolveRelationshipGroup: () => '', normalizeSearch: () => '', isDiscoverMoreSort: () => false,
