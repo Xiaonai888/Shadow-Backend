@@ -1,4 +1,5 @@
 import { recordReaderDailyActivity } from '../services/readerDailyActivity.service.js'
+import { parseEpisodeViewEventId, recordEpisodeViewIntegrity } from '../services/episodeViewIntegrity.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import jwt from 'jsonwebtoken'
 import { supabase } from '../config/supabase.js'
@@ -52,11 +53,6 @@ import {
   MANGA_FEED_AUTHOR_SELECT,
   publicMangaFeedItem,
 } from '../services/publicMangaFeedShape.service.js'
-import {
-  isPublicChatStoryHomeRequest,
-  CHAT_STORY_HOME_SELECT,
-  publicChatStoryHomeItem,
-} from '../services/publicChatStoryHomeShape.service.js'
 
 function resolveRelationshipGroup(value) {
   if (!isRelationshipGroup(value)) return ''
@@ -1033,7 +1029,7 @@ let readerEpisodeDailyLastErrorAt = 0
 
 console.info('READER STORY EPISODE DAILY HANDLER V3 READY')
 
-async function recordReaderStoryEpisodeDaily({ userId, storyId, episodeId, counted }) {
+async function recordReaderStoryEpisodeDaily({ userId, storyId, episodeId, counted, alreadyRecorded = false, recordedDay = null }) {
   const day = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10)
   if (readerEpisodeDailyCacheDay !== day) {
     readerEpisodeDailyCacheDay = day
@@ -1042,6 +1038,22 @@ async function recordReaderStoryEpisodeDaily({ userId, storyId, episodeId, count
   }
 
   const key = JSON.stringify([userId, storyId, episodeId])
+  // Positive daily rows now commit atomically with the total counter.
+  // Remember the success in the existing bounded cache with no second RPC.
+  if (alreadyRecorded) {
+    // A transaction that started before midnight belongs to the preceding day.
+    if (recordedDay !== day) return
+    readerEpisodeDailyRecorded.delete(key)
+    readerEpisodeDailyRecorded.set(key, true)
+    if (readerEpisodeDailyRecorded.size > READER_EPISODE_DAILY_CACHE_LIMIT) {
+      readerEpisodeDailyRecorded.delete(readerEpisodeDailyRecorded.keys().next().value)
+    }
+    if (readerEpisodeDailySuccessDay !== day) {
+      readerEpisodeDailySuccessDay = day
+      console.info('READER STORY EPISODE DAILY RPC V3 SUCCESS')
+    }
+    return
+  }
   if (!counted && readerEpisodeDailyRecorded.has(key)) return
   if (!counted && readerEpisodeDailyPending.has(key)) {
     await readerEpisodeDailyPending.get(key)
@@ -1098,6 +1110,7 @@ async function recordEpisodeView({
   storyId,
   episodeId,
   mode = 'fast',
+  eventId = null,
 }) {
   if (!userId || !storyId || !episodeId) {
     return {
@@ -1109,22 +1122,16 @@ async function recordEpisodeView({
   const cooldownHours = await getViewCooldownHours()
   const normalizedMode = mode === 'qualified' ? 'qualified' : 'fast'
 
-  const { data, error } = await supabase.rpc('record_episode_view_v2', {
-    p_user_id: userId,
-    p_story_id: storyId,
-    p_episode_id: episodeId,
-    p_mode: normalizedMode,
-    p_fast_cooldown_minutes: FAST_VIEW_COOLDOWN_MINUTES,
-    p_fast_daily_limit: FAST_VIEW_DAILY_LIMIT,
-    p_normal_cooldown_hours: cooldownHours,
+  return recordEpisodeViewIntegrity(supabase, {
+    userId,
+    storyId,
+    episodeId,
+    mode: normalizedMode,
+    fastCooldownMinutes: FAST_VIEW_COOLDOWN_MINUTES,
+    fastDailyLimit: FAST_VIEW_DAILY_LIMIT,
+    normalCooldownHours: cooldownHours,
+    eventId,
   })
-
-  if (error) throw error
-
-  return data || {
-    counted: false,
-    reason: 'view_result_missing',
-  }
 }
 
 
@@ -1343,7 +1350,6 @@ export async function getPublicStories(req, res) {
       )
 
     const mangaFeedView = isPublicMangaFeedRequest(req.query)
-    const chatStoryHomeView = isPublicChatStoryHomeRequest(req.query)
 
     if (genrePagination && ['wait_free', 'fully_free', 'completed'].includes(genreFilter)) {
       const parsedCursor = genreCursor ? decodeGenreCursor(genreCursor) : null
@@ -1479,9 +1485,7 @@ export async function getPublicStories(req, res) {
           ? 'id,title,cover_url,main_genre,total_episodes,created_at'
           : mangaFeedView
             ? MANGA_FEED_STORY_SELECT
-            : chatStoryHomeView
-              ? CHAT_STORY_HOME_SELECT
-              : PUBLIC_STORY_LIST_SELECT
+            : PUBLIC_STORY_LIST_SELECT
   )
   .eq('status', 'published')
   .is('deleted_at', null)
@@ -2169,15 +2173,6 @@ export async function getPublicStories(req, res) {
     })),
   })
 }
-
-    // This Home pool never displays author profiles or access-summary flags.
-    // Keep the shared age, language, visibility, sorting and limit path above.
-    if (chatStoryHomeView) {
-      return res.status(200).json({
-        ok: true,
-        stories: stories.map(publicChatStoryHomeItem),
-      })
-    }
 
     const searchCardView =
   req.query.view === 'search_card' &&
@@ -3663,6 +3658,14 @@ export async function countQualifiedEpisodeView(
         message: 'Please login to count view.',
       })
     }
+    const viewEvent = parseEpisodeViewEventId(req.body)
+    if (!viewEvent.ok) {
+      return res.status(400).json({
+        ok: false,
+        code: 'EPISODE_VIEW_EVENT_ID_INVALID',
+        message: 'Invalid view event ID.',
+      })
+    }
     const { data: context, error: accessError } =
   await supabase.rpc('get_public_episode_access_context_v1', {
     p_user_id: user.user_id,
@@ -3778,13 +3781,23 @@ const [viewResult] = await Promise.all([
         storyId,
         episodeId,
         mode: req.body?.mode,
+        eventId: viewEvent.eventId,
       }),
       recordReaderDailyActivity(user.user_id).catch((error) => {
         console.error('READER DAILY ACTIVITY ERROR:', error)
       }),
        ])
 
-    if (sellerViewStartedAt && viewResult.counted === true) {
+    if (viewResult.event_conflict === true) {
+      return res.status(409).json({
+        ok: false,
+        code: 'EPISODE_VIEW_EVENT_CONFLICT',
+        message: 'View event ID belongs to a different reading action.',
+      })
+    }
+
+    const replayed = viewResult.replayed === true
+    if (sellerViewStartedAt && viewResult.counted === true && !replayed) {
       try {
         const sellerRuntime = createSellerRuntimeOptions()
 
@@ -3815,18 +3828,22 @@ const [viewResult] = await Promise.all([
       }
     }
 
-    try {
-  await recordReaderStoryEpisodeDaily({
-    userId: user.user_id,
-    storyId,
-    episodeId,
-    counted: viewResult.counted === true,
-  })
-} catch (sideEffectError) {
-  console.error('READER_EPISODE_DAILY_AFTER_VIEW_FAILED', {
-    code: sideEffectError?.code || sideEffectError?.name || 'unknown',
-  })
-}
+    if (!replayed) {
+      try {
+        await recordReaderStoryEpisodeDaily({
+          userId: user.user_id,
+          storyId,
+          episodeId,
+          counted: viewResult.counted === true,
+          alreadyRecorded: viewResult.counted === true,
+          recordedDay: viewResult.integrity_activity_date || null,
+        })
+      } catch (sideEffectError) {
+        console.error('READER_EPISODE_DAILY_AFTER_VIEW_FAILED', {
+          code: sideEffectError?.code || sideEffectError?.name || 'unknown',
+        })
+      }
+    }
 
 
     if (viewResult.counted === true) {
@@ -3834,12 +3851,14 @@ const [viewResult] = await Promise.all([
     invalidatePublicStoryDataCache(storyId)
     if (story.user_id) {
       invalidateMyStoriesCache(story.user_id)
-      publishAuthorStoryStatsChanged({
-        userId: story.user_id,
-        storyId,
-        stat: 'views',
-        delta: 1,
-      })
+      if (!replayed) {
+        publishAuthorStoryStatsChanged({
+          userId: story.user_id,
+          storyId,
+          stat: 'views',
+          delta: 1,
+        })
+      }
     }
   } catch (sideEffectError) {
     console.error('VIEW_CACHE_NOTIFICATION_FAILED', {
@@ -3848,7 +3867,7 @@ const [viewResult] = await Promise.all([
   }
 }
 
-    if (viewResult.counted && story.author_id) {
+    if (viewResult.counted && story.author_id && !replayed) {
   try {
     await incrementAuthorPageAnalytics(story.author_id, 'story_reads')
   } catch (sideEffectError) {
