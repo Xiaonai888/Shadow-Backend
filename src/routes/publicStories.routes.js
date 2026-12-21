@@ -2,6 +2,7 @@ import express from 'express'
 import jwt from 'jsonwebtoken'
 import { gzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
+import { parseEpisodeViewEventId, episodeViewRequestIdentity } from '../services/episodeViewIntegrity.service.js'
 import { getLatestPublicEpisodes } from '../controllers/latestEpisodes.controller.js'
 import { getActiveDiscoverSpecialPromotion } from '../controllers/discoverSpecialPromotion.controller.js'
 import { getActiveDiscoverAuthorStorePromotions } from '../controllers/discoverAuthorStorePromotion.controller.js'
@@ -313,8 +314,16 @@ function coalesceEpisodeView(req, res, next) {
   }
 
   const mode = req.body?.mode === 'qualified' ? 'qualified' : 'fast'
+  const viewEvent = parseEpisodeViewEventId(req.body)
+  if (!viewEvent.ok) return next() // Controller returns a validated 400.
   const key = createHash('sha256')
-    .update(`${token}\u001f${req.params.storyId}\u001f${req.params.episodeId}\u001f${mode}`)
+    .update(episodeViewRequestIdentity({
+      token,
+      storyId: req.params.storyId,
+      episodeId: req.params.episodeId,
+      mode,
+      eventId: viewEvent.eventId,
+    }))
     .digest('hex')
   const now = Date.now()
   const existing = episodeViewRequests.get(key)
