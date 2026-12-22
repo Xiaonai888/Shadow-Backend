@@ -7,6 +7,7 @@ const SLOT_RETRY = 15 * 60000
 const RECOVERY_CONTINUE = 5000
 const PREPARE_RETRY = 60000
 const EMPTY_EDIT_TTL = 60000
+const SETTINGS_CACHE_MS = 60000
 const DAY = 86400000
 const safe = value => String(value?.message || value || 'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
 const dateMs = value => { const n = Date.parse(value || ''); return Number.isFinite(n) ? n : Infinity }
@@ -35,6 +36,17 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   const prepareRetries=new Map()
   // Cache only successful empty edit lookups, scoped to language and settings.
   const emptyEditChecks=new Map()
+  // Settings rarely change; avoid a Supabase read for every short recovery tick.
+  let settingsCache=null,settingsCacheUntil=0
+  const invalidateSettingsCache=()=>{settingsCache=null;settingsCacheUntil=0}
+  const loadSettings=async()=>{
+    if(settingsCache!==null&&clock()<settingsCacheUntil)return settingsCache
+    const fresh=await queue.settings()
+    if(!Array.isArray(fresh))throw new TypeError('Invalid promotion settings response')
+    settingsCache=fresh
+    settingsCacheUntil=clock()+SETTINGS_CACHE_MS
+    return fresh
+  }
   const report = (error,language=null) => { try { onError({code:'TELEGRAM_PROMOTION_SCHEDULER_FAILED',language,message:safe(error)}) } catch {} }
   const canSend = settings => settings?.enabled && settings.channel_id && /^\d+:[A-Za-z0-9_-]+$/.test(String(token(settings.language)||'').trim())
   function nextAlertCheckpoint(now){
@@ -167,7 +179,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     let next=now+IDLE
     let errorCount=0
     for (const [key,entry] of attemptedSlots) if (entry.expiresAt<=now) attemptedSlots.delete(key)
-    const settingsList=(await queue.settings()).filter(settings=>settings?.enabled)
+    const settingsList=(await loadSettings()).filter(settings=>settings?.enabled)
     const heartbeat=async(language,ok,error=null)=>{
       try { await monitor?.heartbeat(language,ok,error) } catch(error) { report(error,language) }
     }
@@ -278,7 +290,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   return {
     tick,
     start(){if(started || !enabled()) return false; started=true;schedule(MIN);return true},
-    wake(){if(!started || !enabled()) return false;emptyEditChecks.clear();if(running) wakePending=true;else schedule(failures?60000:MIN);return true},
-    stop(){started=false;wakePending=false;emptyEditChecks.clear();if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
+    wake(){if(!started || !enabled()) return false;invalidateSettingsCache();emptyEditChecks.clear();if(running) wakePending=true;else schedule(failures?60000:MIN);return true},
+    stop(){started=false;wakePending=false;invalidateSettingsCache();emptyEditChecks.clear();if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
   }
 }
