@@ -7,8 +7,12 @@ import { supabase } from '../config/supabase.js'
 import { createShadowKnowledgeFolders } from '../services/shadowAi/knowledge/shadowKnowledgeFolders.service.js'
 import { registerShadowKnowledgeFolderRoutes } from '../services/shadowAi/knowledge/shadowKnowledgeFolderRoutes.js'
 
+import { createShadowKnowledgeWordFiles, registerShadowKnowledgeWordRoutes } from '../services/shadowAi/knowledge/shadowKnowledgeWordFiles.service.js'
+
 const router = registerShadowQaRoutes({router:express.Router(),rateLimit,ipKeyGenerator,requireAdminPermission,handlers:shadowQaInstance.handlers})
 
 registerShadowKnowledgeFolderRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,folders:createShadowKnowledgeFolders({db:supabase})})
+
+registerShadowKnowledgeWordRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,files:createShadowKnowledgeWordFiles({db:supabase})})
 
 export default router
