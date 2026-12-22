@@ -15,5 +15,7 @@ export function reviewKnowledgeQueue(previews,{keyOf,sameAnswer,maxRows=250}={})
     if(group.some(r=>!sameAnswer(group[0].entry,r.entry))){for(const r of group)r.action='import_conflict'}
     else {let seen=false;for(const r of group){if(r.action==='new'){if(seen)r.action='import_duplicate';seen=true}}}
   }
-  return {version,rows,proposed:rows.filter(r=>r.action==='new').map(r=>r.entry),published:false,review_required:true}
+  const counts=Object.create(null)
+  for(const row of rows)counts[row.action]=(counts[row.action]??0)+1
+  return {version,rows,counts,proposed:rows.filter(r=>r.action==='new').map(r=>r.entry),published:false,review_required:true}
 }
