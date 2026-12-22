@@ -90,7 +90,8 @@ async function persistRankEvent(key, event) {
         .upsert(event, {
           onConflict: 'event_date,actor_key,section_key,story_id,action',
           ignoreDuplicates: true,
-        })
+})
+.select('story_id')
     )
     pendingEvents.set(key, pending)
   }
@@ -143,8 +144,10 @@ export async function trackStorySectionRankEvent(req, res) {
     const eventDate = cambodiaDate()
     const key = JSON.stringify([eventDate, actorKey, sectionKey, storyId, action])
 
-    if (!wasConfirmedEvent(eventDate, key)) {
-      const { error } = await persistRankEvent(key, {
+    let newlyAccepted = false
+
+if (!wasConfirmedEvent(eventDate, key)) {
+  const { data, error } = await persistRankEvent(key, {
         event_date: eventDate,
         actor_key: actorKey,
         section_key: sectionKey,
@@ -163,16 +166,22 @@ export async function trackStorySectionRankEvent(req, res) {
         throw error
       }
 
-      rememberConfirmedEvent(eventDate, key)
+      newlyAccepted =
+  Array.isArray(data) &&
+  data.length > 0 &&
+  !wasConfirmedEvent(eventDate, key)
+
+rememberConfirmedEvent(eventDate, key)
     }
 
     return res.status(200).json({
-      ok: true,
-      event_date: eventDate,
-      section_key: sectionKey,
-      story_id: storyId,
-      action,
-    })
+  ok: true,
+  event_date: eventDate,
+  section_key: sectionKey,
+  story_id: storyId,
+  action,
+  newlyAccepted,
+})
   } catch (error) {
     console.error('STORY SECTION RANK TRACKING ERROR:', error)
 
