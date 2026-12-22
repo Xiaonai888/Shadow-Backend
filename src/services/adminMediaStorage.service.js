@@ -9,6 +9,7 @@ export const ADMIN_MEDIA_PREFIXES = Object.freeze({
   storyPayoutTemp: 'payout-receipt-direct-temp/',
   storeWithdrawal: 'store-withdrawals/',
   storeWithdrawalTemp: 'store-withdrawal-receipt-direct-temp/',
+  knowledgeWord: 'shadow-knowledge/word/',
 })
 
 export function getAdminMediaConfig(env = process.env) {
