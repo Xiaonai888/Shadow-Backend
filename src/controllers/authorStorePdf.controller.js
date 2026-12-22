@@ -8,7 +8,7 @@ import {
 import {
   deletePrivatePdfFromR2,
   uploadPrivatePdfToR2,
-  getPrivatePdfFromR2,
+  headPrivatePdfFromR2,
 } from '../services/privatePdfStorage.service.js'
 
 async function getMyActiveAuthorPage(userId) {
@@ -265,9 +265,8 @@ export async function attachMyAuthorStorePrivatePdf(req, res) {
     }
 
     const oldStorageKey = cleanText(product.pdf_storage_key)
-    const uploadedFile = await getPrivatePdfFromR2(storageKey)
+    const uploadedFile = await headPrivatePdfFromR2(storageKey)
     const verifiedSize = Number(uploadedFile.ContentLength)
-    uploadedFile.Body?.destroy?.()
     if (verifiedSize !== fileSizeBytes || uploadedFile.ContentType !== 'application/pdf') {
       return res.status(409).json({ ok: false, message: 'PDF verification failed' })
     }
