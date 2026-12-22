@@ -8,6 +8,7 @@ import {
   splitAdminSearchGroupAlias,
 } from '../controllers/adminSearchInsights.controller.js'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
+import { getEpisodeViewReport } from '../services/episodeViewReport.service.js'
 
 const router = express.Router()
 
@@ -42,6 +43,7 @@ const adminSearchWriteLimit = rateLimit({
 })
 
 router.get('/', viewSearchInsights, adminSearchReadLimit, getAdminSearchInsights)
+router.get('/view-integrity', viewSearchInsights, adminSearchReadLimit, getEpisodeViewReport)
 router.patch(
   '/groups/:groupId/rename',
   viewSearchInsights,
