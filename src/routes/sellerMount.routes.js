@@ -4,6 +4,7 @@ import {registerSellerAdminModeration} from './sellerAdminModeration.routes.js'
 import {sellerPrivate,sellerDisabled,sellerHandler,sellerQuery,sellerBody} from './sellerHttp.js'
 import {createSellerReadRpc} from '../services/sellerReadRpc.service.js'
 import {createSellerBrowserCapabilities} from '../services/sellerBrowserCapabilities.service.js'
+import {sellerAvatarReady} from '../services/sellerAvatarRuntime.service.js'
 import {createSellerCatalogRpc} from '../services/sellerCatalogRpc.service.js'
 import {SellerError,sellerUuid,sellerPage} from '../services/sellerPolicy.service.js'
 // Single mount: existing read/catalog and explicitly gated runtime extensions.
@@ -364,6 +365,23 @@ readerRouter.post(
   })
 )
   readerRouter.put(store,...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.updateStore(actor(req),req.params.storeId,sellerBody(req,['name','bio','avatarUrl'],['name','bio','avatarUrl']))}))
+  readerRouter.get(store+'/avatar-library',...readMiddleware,sellerHandler(async req=>{
+   if(!sellerAvatarReady())throw new SellerError('SELLER_AVATAR_NOT_READY',503)
+   const q=sellerQuery(req,['page']),page=sellerPage(q.page??1)
+   if(page>12)throw new SellerError('SELLER_INVALID_PAGE')
+   const {data,error}=await db.rpc('shadow_seller_avatar_library_server_v1',{
+    p_user:actor(req),p_store:sellerUuid(req.params.storeId),p_page:page
+   })
+   if(error){
+    const statuses={SELLER_DISABLED:503,SELLER_FORBIDDEN:403,SELLER_STORE_NOT_AVAILABLE:404,SELLER_INVALID_INPUT:400}
+    const code=Object.hasOwn(statuses,error.message)?error.message:'SELLER_AVATAR_NOT_READY'
+    throw new SellerError(code,statuses[code]??503)
+   }
+   if(data?.page!==page||!Array.isArray(data.items)||data.items.length>(page===12?1:9)||
+    !Number.isInteger(data.total)||data.total<0||data.total>100||typeof data.hasNext!=='boolean')
+    throw new SellerError('SELLER_OPERATION_FAILED',503)
+   return data
+  }))
   readerRouter.get(store+'/books',...readMiddleware,sellerHandler(req=>{const q=sellerQuery(req,['page','categoryId']);return catalog.listBooks(actor(req),req.params.storeId,q)}))
   readerRouter.get(store+'/categories',...readMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.listCategories(actor(req),req.params.storeId)}))
   readerRouter.put(store+'/categories',...writeMiddleware,sellerHandler(req=>{sellerQuery(req);return catalog.saveCategory(actor(req),req.params.storeId,sellerBody(req,['categoryId','name','displayOrder'],['name']))}))
@@ -383,3 +401,4 @@ readerRouter.post(
  return {readerRouter,adminRouter}
 }
 export function mountSellerRoutes(app,options){const {readerRouter,adminRouter}=createSellerReadRouters(options);app.use('/api/seller',readerRouter);app.use('/api/admin/seller',adminRouter)}
+
