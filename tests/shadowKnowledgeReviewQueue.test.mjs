@@ -1,3 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {reviewKnowledgeQueue} from '../src/services/shadowAi/knowledge/shadowKnowledgeReviewQueue.js';import {measureKnowledgeCapacity} from '../src/services/shadowAi/knowledge/shadowKnowledgeCapacity.js';
 const opts={keyOf:e=>e.question,sameAnswer:(a,b)=>a.answer===b.answer};const p=(answer,version=1)=>({version,rows:[{action:'new',entry:{question:'q',answer}}]});
 test('cross-file duplicate',()=>assert.equal(reviewKnowledgeQueue([p('a'),p('a')],opts).proposed.length,1));test('cross-file conflict',()=>assert.equal(reviewKnowledgeQueue([p('a'),p('b')],opts).proposed.length,0));test('stale preview',()=>assert.throws(()=>reviewKnowledgeQueue([p('a'),p('a',2)],opts)));test('capacity counts UTF8',()=>assert.equal(measureKnowledgeCapacity(['ខ'],{entries:1,bytes:5}).capacity_ok,false));
+
+test('batch counts match final review actions',()=>{const r=reviewKnowledgeQueue([p('a'),p('a')],opts);assert.deepEqual({...r.counts},{new:1,import_duplicate:1});const c=reviewKnowledgeQueue([p('a'),p('b')],opts);assert.deepEqual({...c.counts},{import_conflict:2})});
