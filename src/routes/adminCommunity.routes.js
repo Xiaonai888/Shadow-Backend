@@ -24,6 +24,7 @@ import { getAdminReaderRanking } from '../controllers/adminReaderRanking.control
 import { getAdminReaderPeriod } from '../controllers/adminReaderPeriod.controller.js'
 import { getAdminReaderPeriodDetail } from '../controllers/adminReaderPeriodDetail.controller.js'
 import adminStoryAnalyticsRoutes from './adminStoryAnalytics.routes.js'
+import { getAdminStoryViewsGrowth } from '../controllers/adminStoryViewsGrowth.controller.js'
 
 const router = express.Router()
 router.use(rateLimit({
@@ -57,6 +58,11 @@ router.get('/readers/ranking', requireAdminPermission('readers.view'), adminComm
 router.get('/readers/period', requireAdminPermission('readers.view'), adminCommunityReadLimit, getAdminReaderPeriod)
 router.get('/readers/period/detail', requireAdminPermission('readers.view'), adminCommunityReadLimit, getAdminReaderPeriodDetail)
 router.use('/readers/story-analytics', adminCommunityReadLimit, adminStoryAnalyticsRoutes)
+const storyGrowthLimit = rateLimit({
+  windowMs: 60 * 1000, limit: 8, standardHeaders: 'draft-8', legacyHeaders: false,
+  message: { ok: false, code: 'STORY_GROWTH_RATE_LIMIT', message: 'Too many Story Growth requests' },
+})
+router.get('/readers/story-growth-views', requireAdminPermission('readers.view'), storyGrowthLimit, getAdminStoryViewsGrowth)
 router.get('/readers/:readerId', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminCommunityReaderDetail)
 router.get('/reader-presence', requireAdmin, adminCommunityReadLimit, getAdminReaderPresence)
 router.get('/reader-countries', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminReaderCountryAnalytics)
@@ -64,9 +70,9 @@ router.get('/reader-growth/daily', requireAdminPermission('community.view'), adm
 router.get('/visitor-growth/daily', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminVisitorGrowthDaily)
 router.get('/reader-countries/:countryCode/readers', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminReaderCountryReaders)
 router.get('/authors', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminCommunityAuthors)
-router.get('/visitors/overview', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminCommunityVisitorOverview)
-router.get('/visitors', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminCommunityVisitors)
-router.get('/visitors/:visitorId', requireAdminPermission('community.view'), adminCommunityReadLimit, getAdminCommunityVisitorDetail)
+router.get('/visitors/overview', requireAdmin, adminCommunityReadLimit, getAdminCommunityVisitorOverview)
+router.get('/visitors', requireAdmin, adminCommunityReadLimit, getAdminCommunityVisitors)
+router.get('/visitors/:visitorId', requireAdmin, adminCommunityReadLimit, getAdminCommunityVisitorDetail)
 router.get('/dashboard/growth', requireAdmin, adminCommunityReadLimit, getAdminDashboardGrowth)
 router.get('/dashboard/orders', requireAdmin, adminCommunityReadLimit, getAdminDashboardPaidOrders)
 
