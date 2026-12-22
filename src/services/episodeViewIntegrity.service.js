@@ -1,3 +1,5 @@
+import { enqueueFailedEpisodeView } from './episodeViewRecovery.service.js'
+
 // Pure validation and database RPC adapter. No direct Supabase client import:
 // the existing Backend service-role client is supplied by the controller.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -24,6 +26,7 @@ export async function recordEpisodeViewIntegrity(db, {
   userId, storyId, episodeId, mode, fastCooldownMinutes,
   fastDailyLimit, normalCooldownHours, eventId = null,
 }) {
+  try {
   const { data, error } = await db.rpc('record_episode_view_integrity_v1', {
     p_user_id: userId,
     p_story_id: storyId,
@@ -42,4 +45,8 @@ export async function recordEpisodeViewIntegrity(db, {
     })
   }
   return data
+  } catch (error) {
+    await enqueueFailedEpisodeView(db, { userId, storyId, episodeId, mode, eventId })
+    throw error
+  }
 }
