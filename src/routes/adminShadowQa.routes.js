@@ -11,12 +11,21 @@ import { createShadowKnowledgeWordFiles, registerShadowKnowledgeWordRoutes } fro
 
 import { createStoredWordPreview, registerStoredWordPreview } from '../services/shadowAi/knowledge/shadowKnowledgeStoredPreview.js'
 
+import { createKnowledgeFileRuntime } from '../services/shadowAi/knowledge/shadowKnowledgeFileRuntime.js'
+import { createKnowledgeWorkGuard } from '../services/shadowAi/knowledge/shadowKnowledgeWorkGuard.js'
+
+const guard = createKnowledgeWorkGuard()
+const files = createKnowledgeFileRuntime({files:createShadowKnowledgeWordFiles({db:supabase}),guard})
+const folders = createShadowKnowledgeFolders({db:supabase})
+const folderRuntime = {...folders, async remove(...args){files.invalidate();try{return await folders.remove(...args)}finally{files.invalidate()}}}
+const preview = createStoredWordPreview({db:supabase,management:shadowQaInstance.management})
+
 const router = registerShadowQaRoutes({router:express.Router(),rateLimit,ipKeyGenerator,requireAdminPermission,handlers:shadowQaInstance.handlers})
 
-registerShadowKnowledgeFolderRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,folders:createShadowKnowledgeFolders({db:supabase})})
+registerShadowKnowledgeFolderRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,folders:folderRuntime})
 
-registerShadowKnowledgeWordRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,files:createShadowKnowledgeWordFiles({db:supabase})})
+registerShadowKnowledgeWordRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,files})
 
-registerStoredWordPreview({router,rateLimit,ipKeyGenerator,requireAdminPermission,preview:createStoredWordPreview({db:supabase,management:shadowQaInstance.management})})
+registerStoredWordPreview({router,rateLimit,ipKeyGenerator,requireAdminPermission,preview:(...args)=>guard.run(()=>preview(...args))})
 
 export default router
