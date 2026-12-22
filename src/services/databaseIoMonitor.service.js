@@ -3,7 +3,7 @@ import { buildDatabaseIoInterval, buildDatabaseIoReport } from './databaseIoEvid
 import { archiveDatabaseIoInterval, getDatabaseIoArchiveState } from './databaseIoHistory.service.js'
 import { attachDatabaseIoEvidence } from './databaseIoCorrelatedReport.service.js'
 
-const PERIOD_MS = 25 * 60 * 1000
+const PERIOD_MS = 30 * 60 * 1000
 const TIMEOUT_MS = 12000
 const MAX_INTERVALS = Math.ceil(
   (24 * 60 * 60 * 1000) / PERIOD_MS
