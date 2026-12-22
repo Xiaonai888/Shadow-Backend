@@ -13,6 +13,16 @@ const SECTIONS = [
 
 const PAGE_SIZE = 1000
 
+const SECTION_RANK_CACHE_MS = 15 * 60 * 1000
+
+let sectionRankCache = {
+  date: '',
+  expiresAt: 0,
+  payload: null,
+}
+
+let sectionRankPending = null
+
 function cambodiaDate() {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Phnom_Penh',
@@ -51,6 +61,49 @@ async function loadTodayEvents(eventDate) {
   return rows
 }
 
+async function getCachedSectionRanking(eventDate, buildReport) {
+  const now = Date.now()
+
+  if (
+    sectionRankCache.date === eventDate &&
+    sectionRankCache.payload &&
+    sectionRankCache.expiresAt > now
+  ) {
+    return sectionRankCache.payload
+  }
+
+  if (sectionRankPending?.date === eventDate) {
+    return sectionRankPending.promise
+  }
+
+  const promise = Promise.resolve()
+    .then(buildReport)
+    .then((payload) => {
+      if (cambodiaDate() === eventDate) {
+        sectionRankCache = {
+          date: eventDate,
+          expiresAt: Date.now() + SECTION_RANK_CACHE_MS,
+          payload,
+        }
+      }
+
+      return payload
+    })
+
+  sectionRankPending = {
+    date: eventDate,
+    promise,
+  }
+
+  try {
+    return await promise
+  } finally {
+    if (sectionRankPending?.promise === promise) {
+      sectionRankPending = null
+    }
+  }
+}
+
 export async function getAdminSectionRanking(req, res) {
   try {
     const range = String(req.query?.range || 'today')
@@ -65,8 +118,13 @@ export async function getAdminSectionRanking(req, res) {
     }
 
     const eventDate = cambodiaDate()
-    const events = await loadTodayEvents(eventDate)
-    const allUniqueActors = new Set()
+
+const payload = await getCachedSectionRanking(
+  eventDate,
+  async () => {
+
+const events = await loadTodayEvents(eventDate)
+const allUniqueActors = new Set()
 
     const totals = new Map(
       SECTIONS.map((section) => [
@@ -117,7 +175,7 @@ export async function getAdminSectionRanking(req, res) {
           second.qualifiedReads - first.qualifiedReads
       )
 
-    return res.status(200).json({
+        return {
       ok: true,
       data,
       meta: {
@@ -127,7 +185,13 @@ export async function getAdminSectionRanking(req, res) {
         totalTrafficViews,
         updatedAt: new Date().toISOString(),
       },
-    })
+    }
+  }
+)
+
+res.set('Cache-Control', 'private, no-store')
+
+return res.status(200).json(payload)
   } catch (error) {
     console.error('ADMIN SECTION RANKING ERROR:', error)
 
