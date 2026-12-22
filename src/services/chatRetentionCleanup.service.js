@@ -2,7 +2,7 @@ import { supabase } from '../config/supabase.js'
 
 const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000
 const CLEANUP_START_DELAY_MS = 2 * 60 * 1000
-const AUTO_DELETE_INTERVAL_MS = 60 * 1000
+const AUTO_DELETE_INTERVAL_MS = 2 * 60 * 1000
 const AUTO_DELETE_START_DELAY_MS = 10 * 1000
 
 let cleanupStarted = false
