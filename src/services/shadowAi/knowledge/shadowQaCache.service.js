@@ -2,8 +2,10 @@ import { createShadowQaIndex } from './shadowQaIndex.js'
 import { shadowAiError } from '../shadowAiPolicy.js'
 
 const unavailable=()=>shadowAiError('SHADOW_AI_QA_UNAVAILABLE','Published Q&A knowledge is unavailable',503)
-export function createShadowQaCache({readSnapshot,now=Date.now,ttlMs=30000,retryMs=15000}={}){
-  if(typeof readSnapshot!=='function'||typeof now!=='function'||!Number.isInteger(ttlMs)||ttlMs<1000||ttlMs>60000||!Number.isInteger(retryMs)||retryMs<1000||retryMs>60000)throw new TypeError('Invalid Q&A cache configuration')
+// Per-process, demand-driven cache. Publishing and rollback invalidate locally.
+// Other instances refresh on expiry; no background polling or Word reads.
+export function createShadowQaCache({readSnapshot,now=Date.now,ttlMs=900000,retryMs=15000}={}){
+  if(typeof readSnapshot!=='function'||typeof now!=='function'||!Number.isInteger(ttlMs)||ttlMs<1000||ttlMs>900000||!Number.isInteger(retryMs)||retryMs<1000||retryMs>60000)throw new TypeError('Invalid Q&A cache configuration')
   let index=null,expiresAt=0,retryAt=0,generation=0,pending=null
   return Object.freeze({
     invalidate(){generation++;index=null;expiresAt=0;retryAt=0;pending=null},
