@@ -1,3 +1,4 @@
+import { invalidateStoryDistributionPool } from './storyDistributionPool.service.js'
 import { getReaderAgeAccess } from './storyAgeAccess.service.js'
 import { registerRuntimeInspectable } from './runtimeMemoryInspector.service.js'
 
@@ -214,6 +215,7 @@ export function invalidatePublicStoriesCache({
   viewSensitiveOnly = false,
 } = {}) {
   if (!viewSensitiveOnly) {
+    invalidateStoryDistributionPool()
     clearViewSensitiveInvalidationTimer()
     publicStoriesCache.clear()
     schedulePublicStoriesExpiry()
