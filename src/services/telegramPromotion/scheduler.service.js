@@ -86,7 +86,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
     if(restored?.more||restored?.added>0)emptyEditChecks.delete(language)
     if(restored?.more)later(clock()+RECOVERY_CONTINUE)
-    if(!due||restored?.added>0||restored?.more)await refresh()
+    if(restored?.added>0||restored?.more)await refresh()
     const eventDueAt=dateMs(due?.event_due_at)
     const matchesRetry=(retry,eventAt)=>retry&&retry.enabledAt===settings.enabled_at&&retry.channelId===settings.channel_id&&retry.eventAt===eventAt
     let retry=prepareRetries.get(language)
