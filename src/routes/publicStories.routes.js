@@ -1,4 +1,5 @@
 import express from 'express'
+import { getStoryDistributionPool } from '../controllers/storyDistributionPool.controller.js'
 import jwt from 'jsonwebtoken'
 import { gzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
@@ -448,6 +449,18 @@ router.get(
   limitGenreReadBudget,
   publicStoriesListReadSpamGuard,
   getPublicStories
+)
+router.get(
+  '/stories/distribution-pool',
+  tracePublicStoryListFailures,
+  compressEpisodeJsonResponse,
+  createRateLimit({
+    key: 'story-distribution-pool',
+    windowMs: 60 * 1000,
+    max: 60,
+    message: 'Too many distribution requests. Please try again shortly.',
+  }),
+  getStoryDistributionPool
 )
 router.get('/weekly-updates', compressEpisodeJsonResponse, getPublicWeeklyUpdates)
 router.get('/story-updates', compressEpisodeJsonResponse, getPublicStoryUpdates)
