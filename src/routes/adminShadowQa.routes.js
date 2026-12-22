@@ -9,10 +9,14 @@ import { registerShadowKnowledgeFolderRoutes } from '../services/shadowAi/knowle
 
 import { createShadowKnowledgeWordFiles, registerShadowKnowledgeWordRoutes } from '../services/shadowAi/knowledge/shadowKnowledgeWordFiles.service.js'
 
+import { createStoredWordPreview, registerStoredWordPreview } from '../services/shadowAi/knowledge/shadowKnowledgeStoredPreview.js'
+
 const router = registerShadowQaRoutes({router:express.Router(),rateLimit,ipKeyGenerator,requireAdminPermission,handlers:shadowQaInstance.handlers})
 
 registerShadowKnowledgeFolderRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,folders:createShadowKnowledgeFolders({db:supabase})})
 
 registerShadowKnowledgeWordRoutes({router,rateLimit,ipKeyGenerator,requireAdminPermission,files:createShadowKnowledgeWordFiles({db:supabase})})
+
+registerStoredWordPreview({router,rateLimit,ipKeyGenerator,requireAdminPermission,preview:createStoredWordPreview({db:supabase,management:shadowQaInstance.management})})
 
 export default router
