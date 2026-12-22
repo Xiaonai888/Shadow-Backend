@@ -1,0 +1,2 @@
+SELECT jobname,schedule,active,command FROM cron.job WHERE jobname='episode_view_integrity_receipts_daily_v1';
+SELECT has_function_privilege('anon','public.enqueue_episode_view_recovery_v1(uuid,uuid,uuid,uuid,text)','EXECUTE') AS anon_enqueue,has_function_privilege('authenticated','public.enqueue_episode_view_recovery_v1(uuid,uuid,uuid,uuid,text)','EXECUTE') AS authenticated_enqueue,has_function_privilege('service_role','public.enqueue_episode_view_recovery_v1(uuid,uuid,uuid,uuid,text)','EXECUTE') AS service_enqueue;
