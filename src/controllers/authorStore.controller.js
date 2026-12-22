@@ -2004,6 +2004,66 @@ export async function getMyAuthorStoreProducts(req, res) {
   }
 }
 
+const publicPdfSoldCache = new Map()
+const PDF_SOLD_CACHE_TTL = 60 * 60 * 1000
+
+async function attachPublicPdfSold(products, authorId) {
+  const ids = products
+    .filter(p => p.product_type === 'pdf')
+    .map(p => p.id)
+    .sort()
+
+  if (!ids.length) return products
+
+  const key = `${authorId}:${ids.join(',')}`
+  const now = Date.now()
+
+  try {
+    let cached = publicPdfSoldCache.get(key)
+
+    if (!cached || cached.expiresAt <= now) {
+      const { data, error } = await supabase.rpc(
+        'author_store_public_pdf_sold',
+        { p_product_ids: ids }
+      )
+
+      if (error) throw error
+
+      const counts = new Map()
+
+      for (const row of data || []) {
+        const count = Number(row.sold_count)
+
+        const level = [
+          1000, 500, 200, 100, 50, 10
+        ].find(n => count >= n)
+
+        if (level) counts.set(row.product_id, level)
+      }
+
+      cached = {
+        counts,
+        expiresAt: now + PDF_SOLD_CACHE_TTL,
+      }
+
+      if (publicPdfSoldCache.size >= 200) {
+        publicPdfSoldCache.delete(
+          publicPdfSoldCache.keys().next().value
+        )
+      }
+
+      publicPdfSoldCache.set(key, cached)
+    }
+
+    return products.map(product => ({
+      ...product,
+      sold_count: cached.counts.get(product.id) || 0,
+    }))
+  } catch (error) {
+    console.warn('PUBLIC PDF SOLD COUNT:', error.message)
+    return products
+  }
+}
 
 export async function getPublicAuthorStoreProducts(req, res) {
   try {
@@ -2118,10 +2178,19 @@ return res.status(200).json({
     const { data, error } = await query
     if (error) throw error
 
-    return res.status(200).json({
-      ok: true,
-      products: (data || []).map(publicProduct),
-    })
+    let products = (data || []).map(publicProduct)
+
+if (req.query.include_sold === '1') {
+  products = await attachPublicPdfSold(
+    products,
+    authorPage.id
+  )
+}
+
+return res.status(200).json({
+  ok: true,
+  products,
+})
   } catch (error) {
     console.error('GET PUBLIC AUTHOR STORE PRODUCTS ERROR:', error)
     return res.status(500).json({ ok: false, message: 'Failed to load store products', error: error.message })
