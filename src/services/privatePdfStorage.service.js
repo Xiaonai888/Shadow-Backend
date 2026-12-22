@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3'
@@ -194,5 +195,20 @@ export async function signPrivatePdfDownloadUrl(
       Key: storageKey,
     }),
     { expiresIn, signingDate }
+  )
+}
+
+export async function headPrivatePdfFromR2(storageKey) {
+  const key = String(storageKey || '').trim()
+
+  if (!key) {
+    throw new Error('Private PDF storage key is required')
+  }
+
+  return getPrivateR2Client().send(
+    new HeadObjectCommand({
+      Bucket: getPrivatePdfBucketName(),
+      Key: key,
+    })
   )
 }
