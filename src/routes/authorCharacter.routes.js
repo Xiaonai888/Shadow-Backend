@@ -1,7 +1,7 @@
 import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireUser } from '../middleware/user.middleware.js'
-import { listCharacters, createCharacter, updateCharacter, deleteCharacter } from '../services/authorCharacter.service.js'
+import { listCharacters, createCharacter, updateCharacter, deleteCharacter, readCharacterProfileRelationships } from '../services/authorCharacter.service.js'
 import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/authorCharacterPurchase.service.js'
 import { getCharacterStoryChoices } from '../services/authorCharacterRelatedStory.service.js'
 import { decorateAuthorizedCharacterMedia } from '../services/authorCharacterPrivateMedia.service.js'
@@ -39,6 +39,7 @@ async function listWithWallet(req) {
 }
 router.use(noStore)
 router.get('/me', preAuthIpLimiter, requireUser, userLimiter, handle(listWithWallet))
+router.get('/me/:id/profile-relationships', preAuthIpLimiter, requireUser, userLimiter, handle(req => readCharacterProfileRelationships(req.user?.user_id, req.params.id)))
 router.get('/me/story-choices', preAuthIpLimiter, requireUser, userLimiter, handle(req => getCharacterStoryChoices(req.user?.user_id, req.query)))
 router.post('/me/slots/purchase', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
 router.post('/me', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
