@@ -53,6 +53,8 @@ import {
   MANGA_FEED_AUTHOR_SELECT,
   publicMangaFeedItem,
 } from '../services/publicMangaFeedShape.service.js'
+import { acceptEpisodeViewDeliveryEvidence } from '../services/episodeViewRecovery.service.js'
+
 
 function resolveRelationshipGroup(value) {
   if (!isRelationshipGroup(value)) return ''
@@ -3769,6 +3771,15 @@ if (accessError) throw accessError
       })
     }
 
+    const recoveryEvidenceAck =
+  await acceptEpisodeViewDeliveryEvidence(supabase, {
+    userId: user.user_id,
+    storyId,
+    episodeId,
+    evidence: req.body?.recovery_evidence,
+    currentEventId: viewEvent.eventId,
+  })
+
       const sellerViewStartedAt =
   req.body?.sellerTracking === true &&
   req.body?.mode === 'qualified'
@@ -3878,9 +3889,10 @@ const [viewResult] = await Promise.all([
 }
 
     return res.status(200).json({
-      ok: true,
-      view: viewResult,
-    })
+  ok: true,
+  view: viewResult,
+  recovery_evidence_ack: recoveryEvidenceAck,
+})
    } catch (error) {
     const rootCode = String(
       error?.code || error?.name || 'UNKNOWN'
