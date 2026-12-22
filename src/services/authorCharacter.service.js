@@ -3,6 +3,7 @@ import { characterError, characterInput, characterUuid } from './authorCharacter
 import { characterRelatedStoryArgs } from './authorCharacterRelatedStory.service.js'
 import { invalidateCharacterTop10 } from './authorCharacterDiscovery.service.js'
 import { characterSeoConsentArgs } from './authorCharacterSeoConsentPolicy.service.js'
+import { characterProfileRelationshipArgs, assertProfileRelationshipRead } from './authorCharacterProfileRelationships.service.js'
 
 const errors = Object.freeze({
   CHARACTER_AUTHOR_REQUIRED: [403, 'An active author page is required.'],
@@ -16,6 +17,11 @@ const errors = Object.freeze({
   CHARACTER_SEO_CONSENT_INVALID: [400, 'Only the selected public profile image can be published.'],
   CHARACTER_SEO_CONSENT_STALE: [409, 'Character changed. Reload before enabling image discovery.'],
   CHARACTER_SEO_PROFILE_NOT_READY: [409, 'This profile is not ready for public discovery. Keep it private or replace the photo.'],
+  PROFILE_RELATIONSHIP_INVALID_PAYLOAD: [400, 'Invalid character relationship data.'],
+  PROFILE_RELATIONSHIP_INVALID_TARGET: [400, 'Choose another active character from your own author page.'],
+  PROFILE_RELATIONSHIP_LIMIT: [400, 'Maximum 1,000 outgoing relationships per character.'],
+  PROFILE_RELATIONSHIP_DUPLICATE: [409, 'A relationship appears more than once.'],
+  PROFILE_RELATIONSHIP_STALE: [409, 'Character changed. Reload it before changing relationships.'],
 })
 
 function characterStoryTitleArgs(body) {
@@ -44,13 +50,8 @@ function characterStoryTitleArgs(body) {
   }
 }
 
-async function action(userId, operation, args = {}) {
-  if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
-  // Install migration 15 before deploying this service. Never fall back on an
-  // uncertain save: one existing HTTP operation maps to exactly one RPC.
-  const { data, error } = await supabase.rpc('author_character_action_v4', {
-    p_user_id: String(userId), p_action: operation, ...args,
-  })
+async function invokeCharacterRpc(rpc, args) {
+  const { data, error } = await supabase.rpc(rpc,args)
   if (error) {
     const known = Object.hasOwn(errors, error.message) ? errors[error.message] : null
     if (known) throw characterError(error.message, known[1], known[0])
@@ -58,9 +59,26 @@ async function action(userId, operation, args = {}) {
     throw characterError('CHARACTER_SERVICE_ERROR', 'Character Registration is unavailable. Please retry.', 503)
   }
   if (data?.ok !== true) throw characterError('CHARACTER_SERVICE_ERROR', 'Invalid server response.', 503)
-  // Cross-instance reads also recheck eligibility in public_cards_v1.
-  if (operation !== 'list') invalidateCharacterTop10()
   return data
+}
+async function action(userId, operation, args = {}) {
+  if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
+  // Apply the additive profile relationships SQL first. One HTTP mutation maps
+  // to one transactional RPC (v5 wraps v4); never retry on an uncertain outcome.
+  const data=await invokeCharacterRpc('author_character_action_v5',{
+    p_user_id:String(userId),p_action:operation,...args,
+  })
+  // Cross-instance reads also recheck eligibility in public_cards_v1.
+  if(operation!=='list')invalidateCharacterTop10()
+  return data
+}
+export async function readCharacterProfileRelationships(userId,id) {
+  if(!userId)throw characterError('LOGIN_REQUIRED','Please sign in.',401)
+  const characterId=characterUuid(id)
+  const result=await invokeCharacterRpc('author_character_profile_relationships_read_v1',{
+    p_user_id:String(userId),p_id:characterId,
+  })
+  return assertProfileRelationshipRead(result,characterId)
 }
 function bounded(value, fallback, max) {
   const n = Number(value)
@@ -76,6 +94,7 @@ export const createCharacter = (userId, body) => action(userId, 'create', {
   ...characterRelatedStoryArgs(body),
   ...characterStoryTitleArgs(body),
   ...characterSeoConsentArgs(body,'create'),
+  ...characterProfileRelationshipArgs(body,'create'),
 })
 
 export const updateCharacter = (userId, id, body) => action(userId, 'update', {
@@ -84,6 +103,7 @@ export const updateCharacter = (userId, id, body) => action(userId, 'update', {
   ...characterRelatedStoryArgs(body),
   ...characterStoryTitleArgs(body),
   ...characterSeoConsentArgs(body,'update'),
+  ...characterProfileRelationshipArgs(body,'update',id),
 })
 export const deleteCharacter = (userId, id) => action(userId, 'delete', { p_id: characterUuid(id) })
 // Existing compatibility export; media-direct finalize uses the separate v2 media service.
