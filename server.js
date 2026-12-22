@@ -183,6 +183,7 @@ import { startTelegramPromotionScheduler } from './src/services/telegramPromotio
 import adminTelegramPromotionRoutes from './src/routes/adminTelegramPromotion.routes.js'
 import adminSocialPromotionRoutes from './src/routes/adminSocialPromotion.routes.js'
 import adminSocialOAuthRoutes from './src/routes/adminSocialOAuth.routes.js'
+import adminSunoConnectionRoutes from './src/routes/adminSunoConnection.routes.js'
 import adminSocialConnectionLanguageRoutes from './src/routes/adminSocialConnectionLanguage.routes.js'
 import adminSocialOAuthLinkRoutes from './src/routes/adminSocialOAuthLink.routes.js'
 import publicSocialOAuthLinkRoutes from './src/routes/publicSocialOAuthLink.routes.js'
@@ -1361,6 +1362,7 @@ const adminAutoPostBootstrap = createAdminAutoPostBootstrap({
 
 app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)
 app.use('/api/admin/social-oauth', adminSocialOAuthRoutes)
+app.use('/api/admin/suno-connection', adminSunoConnectionRoutes)
 app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRoutes)
 app.use('/api/admin/social-oauth-link', adminSocialOAuthLinkRoutes)
 app.use('/api/social-oauth/link', publicSocialOAuthLinkRoutes)
