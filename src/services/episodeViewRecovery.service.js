@@ -12,3 +12,10 @@ export async function enqueueFailedEpisodeView(db, { userId, storyId, episodeId,
     return false
   }
 }
+
+// Untrusted client evidence is diagnostic only, never authorizes a count.
+export async function acceptEpisodeViewDeliveryEvidence(db, { userId, storyId, episodeId, evidence, currentEventId }) {
+  const id = evidence?.event_id
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) || id.toLowerCase() === currentEventId || !['fast','qualified'].includes(evidence?.mode)) return null
+  return await enqueueFailedEpisodeView(db, {userId,storyId,episodeId,mode:evidence.mode,eventId:id.toLowerCase()}) ? id : null
+}
