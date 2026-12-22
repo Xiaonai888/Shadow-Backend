@@ -12,7 +12,7 @@ const pools = new Map()
 const pending = new Map()
 const metadata = new Map()
 const metadataPending = new Map()
-const METADATA_TTL = 60 * 1000
+const METADATA_TTL = 2 * 60 * 1000
 
 function getDayNumber(now = Date.now()) {
   return Math.floor((now + KH_OFFSET_MS) / DAY_MS)
