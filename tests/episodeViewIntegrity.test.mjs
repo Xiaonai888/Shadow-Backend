@@ -66,7 +66,7 @@ test('ambiguous failure never falls back to the old RPC or issues a duplicate co
     const calls=[]
     const db={rpc:async (name)=>{calls.push(name);return outcome}}
     await assert.rejects(recordEpisodeViewIntegrity(db,{...payload,eventId}))
-    assert.deepEqual(calls,['record_episode_view_integrity_v1'])
+    assert.deepEqual(calls,['record_episode_view_integrity_v1','enqueue_episode_view_recovery_v1'])
   }
 })
 
