@@ -102,6 +102,7 @@ import adminDeviceAccessRoutes from './src/routes/adminDeviceAccess.routes.js'
 import adminTwoFactorRoutes from './src/routes/adminTwoFactor.routes.js'
 import adminPasskeyPinRoutes from './src/routes/adminPasskeyPin.routes.js'
 import adminBinanceRoutes from './src/routes/adminBinance.routes.js'
+import binanceRuntimeWorkerRoutes from './src/routes/binanceRuntimeWorker.routes.js'
 import adminDiscoverControlRoutes from './src/routes/adminDiscoverControl.routes.js'
 import contentVersionsRoutes from './src/routes/contentVersions.routes.js'
 import giftsRoutes from './src/routes/gifts.routes.js'
@@ -1282,6 +1283,8 @@ app.use('/api/admin/passkey-pin', adminPasskeyPinRoutes)
 if (process.env.SHADOW_BINANCE_DEMO_ENABLED === 'true') {
   app.use('/api/binance', adminBinanceRoutes)
 }
+
+app.use('/api/binance-runtime', binanceRuntimeWorkerRoutes)
 app.use('/api/admin/discover-control', adminDiscoverControlRoutes)
 app.use('/api/public', contentVersionsRoutes)
 app.use('/api/gifts', giftSpamGuard, giftsRoutes)
