@@ -1,0 +1,26 @@
+import { readDistributionEvents } from './distributionEventBuffer.js';
+import { deliveryIdentity } from './distributionDeliveryIdentity.js';
+import { readDeliveryState, saveDeliveryState } from './distributionDeliveryStore.js';
+import { DELIVERY_INTERVAL, selectDeliveryEvents, deliveryDay } from './distributionDeliveryPolicy.js';
+import { sendDistributionBatch } from './distributionDeliveryApi.js';
+let pending = false;
+export async function flushDistributionEvents() {
+ if (import.meta.env.VITE_SHADOW_DISTRIBUTION_TRACKING_ENABLED !== 'true' || pending || navigator.onLine === false) return false;
+ const identity = deliveryIdentity();
+ if (!identity) return false;
+ const now = Date.now();
+ const state = readDeliveryState(identity.scope,now);
+ if (now-state.lastAttempt < DELIVERY_INTERVAL) return false;
+ const batch = selectDeliveryEvents(readDistributionEvents(identity.scope,now),state.sent,now);
+ if (!batch.length) return false;
+ pending = true;
+ try {
+  state.lastAttempt = now;
+  if (!saveDeliveryState(identity.scope,state,now)) return false;
+  if (!await sendDistributionBatch(batch.map(([,event])=>event),identity.headers)) return false;
+  if (deliveryDay(Date.now()) !== deliveryDay(now)) return false;
+  for (const [key] of batch) state.sent.add(key);
+  saveDeliveryState(identity.scope,state,now);
+  return true;
+ } catch {return false;} finally {pending=false;}
+}
