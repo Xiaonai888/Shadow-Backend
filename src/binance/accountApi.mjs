@@ -1,10 +1,12 @@
-export function createAccountApi({authorize,manager}) {
+export function createAccountApi({authorize,manager,activeAccount}) {
  let active=0;
  return async req=>{
   if(active>=4)return {status:429,body:{error:'BUSY'}};
   active++;
   try {
    if(!await authorize(req))return {status:403,body:{error:'ACCESS_DENIED'}};
+   if(req.path==='/accounts/active'&&req.method==='GET')return {status:200,body:await activeAccount().current()};
+   if(req.path==='/accounts/active'&&req.method==='POST')return {status:200,body:await activeAccount().select(req.body?.id)};
    if(req.method==='GET')return {status:200,body:{accounts:await manager().list()}};
    if(req.method==='POST'&&req.path==='/accounts')return {status:201,body:{account:await manager().add(req.body)}};
    if(req.method==='POST'&&req.path==='/accounts/disconnect')return {status:200,body:{account:await manager().disconnect(req.body?.id)}};
