@@ -9,7 +9,49 @@ test('single flight, limit and expiry',async()=>{
  await read('2026-12-23');assert.equal(calls,1);
  t=900001;await read('2026-12-23');assert.equal(calls,2);
 });
-test('failed load is not cached',async()=>{
- let calls=0;const read=createDailyReportCache(async()=>{if(++calls===1)throw Error('failed');return []});
- await assert.rejects(read('2026-12-23'));assert.deepEqual(await read('2026-12-23'),[]);
+test('failed load respects cooldown and retries after expiry', async () => {
+  let calls = 0;
+  let t = 0;
+
+  const read = createDailyReportCache(
+    async () => {
+      if (++calls === 1) throw Error('failed');
+      return [];
+    },
+    { now: () => t }
+  );
+
+  await assert.rejects(
+    read('2026-12-23'),
+    /failed/
+  );
+
+  await assert.rejects(
+    read('2026-12-23'),
+    /REPORT_COOLDOWN/
+  );
+
+  assert.equal(calls, 1);
+
+  t = 59999;
+
+  await assert.rejects(
+    read('2026-12-23'),
+    /REPORT_COOLDOWN/
+  );
+
+  assert.equal(calls, 1);
+
+  t = 60000;
+
+  assert.deepEqual(
+    await read('2026-12-23'),
+    []
+  );
+
+  assert.equal(calls, 2);
+
+  await read('2026-12-23');
+
+  assert.equal(calls, 2);
 });
