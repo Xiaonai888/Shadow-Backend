@@ -42,18 +42,19 @@ export async function saveLifecycleUpdates(updates) {
 
   const rows = [...unique.values()]
 
-  const { error } = await supabase
-    .from('story_distribution_lifecycle_state')
-    .upsert(rows, {
-      onConflict: 'story_id',
-    })
+  const { data, error } = await supabase.rpc(
+    'shadow_distribution_save_states',
+    {
+      p_rows: rows,
+    }
+  )
 
   if (error) {
     throw error
   }
 
   return {
-    saved: rows.length,
+    saved: Number(data) || 0,
     disabled: false,
   }
 }
