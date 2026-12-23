@@ -101,6 +101,7 @@ import adminDeviceAccessRoutes from './src/routes/adminDeviceAccess.routes.js'
 import adminTwoFactorRoutes from './src/routes/adminTwoFactor.routes.js'
 import adminPasskeyPinRoutes from './src/routes/adminPasskeyPin.routes.js'
 import adminBinanceRoutes from './src/routes/adminBinance.routes.js'
+import adminBinanceRoutes from './src/routes/adminBinance.routes.js'
 import adminDiscoverControlRoutes from './src/routes/adminDiscoverControl.routes.js'
 import contentVersionsRoutes from './src/routes/contentVersions.routes.js'
 import giftsRoutes from './src/routes/gifts.routes.js'
@@ -476,6 +477,7 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'X-Binance-Grant',
     'X-Story-Payout-Access',
     'X-Staff-Accounts-Unlock',
     'X-Admin-Name',
