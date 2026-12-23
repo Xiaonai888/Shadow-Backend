@@ -1,0 +1,3 @@
+import {applyFill} from './positionAccounting.mjs';
+// Offline bounded replay only. Caller must supply complete chronological history.
+export function replayPosition(rows,market){if(!Array.isArray(rows)||rows.length>1000)throw Error('REPLAY_LIMIT');const seen=new Set();let previous=-1;let position={quantity:'0',cost:'0'};const results=[];for(const row of rows){if(typeof row.id!=='string'||!row.id||seen.has(row.id)||!Number.isSafeInteger(row.sequence)||row.sequence<=previous||row.accountId!==market.accountId||row.symbol!==market.symbol)throw Error('INVALID_HISTORY');seen.add(row.id);previous=row.sequence;position=applyFill(position,row.summary,{...market,side:row.side});results.push({id:row.id,...position});}return {position,results};}

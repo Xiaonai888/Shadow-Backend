@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {applyFill} from './positionAccounting.mjs';import {replayPosition} from './positionReplay.mjs';
+const market={base:'BTC',quote:'USDT',symbol:'BTCUSDT',accountId:'a'};const empty={quantity:'0',cost:'0'};const buy={status:'FILLED',quantity:'2',quoteQuantity:'100',fees:{USDT:'2'}};const sell={status:'FILLED',quantity:'1',quoteQuantity:'70',fees:{USDT:'1'}};const b=()=>applyFill(empty,buy,{...market,side:'BUY'});
+test('buy cost includes quote fee',()=>assert.equal(b().cost,'102.000000000000000000'));
+test('sell weighted cost and profit',()=>{const r=applyFill(b(),sell,{...market,side:'SELL'});assert.equal(r.realizedPnl,'18.000000000000000000');assert.equal(r.cost,'51.000000000000000000');});
+test('loss is signed',()=>assert.equal(applyFill(b(),{...sell,quoteQuantity:'40'},{...market,side:'SELL'}).realizedPnl,'-12.000000000000000000'));
+test('base fee reduces acquired quantity',()=>assert.equal(applyFill(empty,{...buy,fees:{BTC:'0.1'}},{...market,side:'BUY'}).quantity,'1.900000000000000000'));
+test('third asset fee blocks accounting',()=>assert.throws(()=>applyFill(empty,{...buy,fees:{BNB:'1'}},{...market,side:'BUY'}),/FEE_VALUATION/));
+test('oversell blocked',()=>assert.throws(()=>applyFill(empty,sell,{...market,side:'SELL'}),/INSUFFICIENT/));
+test('duplicate history blocked',()=>{const row={id:'1',sequence:1,accountId:'a',symbol:'BTCUSDT',side:'BUY',summary:buy};assert.throws(()=>replayPosition([row,row],market),/INVALID_HISTORY/);});
+test('wrong account blocked',()=>assert.throws(()=>replayPosition([{id:'1',sequence:1,accountId:'b',symbol:'BTCUSDT',side:'BUY',summary:buy}],market),/INVALID_HISTORY/));
