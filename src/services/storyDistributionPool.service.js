@@ -1,4 +1,5 @@
 import { supabase } from '../config/supabase.js'
+import { readLifecycleStates } from './storyDistributionLifecycleRead.service.js'
 import { registerRuntimeInspectable } from './runtimeMemoryInspector.service.js'
 import {
   createDistributionPoolCache, mergeDistinct, DISTRIBUTION_TYPES, DISTRIBUTION_POLICY,
@@ -63,10 +64,47 @@ async function loadMetadata({ language, type, ids, recentCapacity, capacity }) {
   const byId = new Map(base.map(row => [String(row.id), row]))
   const ordered = ids.map(id => byId.get(String(id))).filter(Boolean)
   // Cap tags in the compact response; do not return full story descriptions or episodes.
-  return mergeDistinct([recent, ordered], capacity).map(row => ({
-    ...row,
-    tags: Array.isArray(row.tags) ? row.tags.slice(0, 12) : [],
-  }))
+  const candidates = mergeDistinct(
+    [recent, ordered],
+    capacity
+  )
+
+  let states = {}
+
+  if (
+    candidates.length &&
+    process.env.SHADOW_DISTRIBUTION_LIFECYCLE_ENABLED === 'true'
+  ) {
+    try {
+      states = await readLifecycleStates(
+        candidates.map(row => String(row.id))
+      )
+    } catch {
+      // Preserve normal recommendations if lifecycle is unavailable.
+      states = {}
+    }
+  }
+
+  return candidates.map(row => {
+    const state = states[String(row.id)]
+
+    return {
+      ...row,
+      tags: Array.isArray(row.tags)
+        ? row.tags.slice(0, 12)
+        : [],
+      distribution_state: state
+        ? {
+            status: state.status,
+            performance: Math.max(
+              0,
+              Math.min(10, Number(state.performance) || 0)
+            ),
+            nextTestAt: Number(state.nextTestAt) || null,
+          }
+        : null,
+    }
+  })
 }
 
 const cache = createDistributionPoolCache({ loadBase, loadMetadata })
