@@ -1,0 +1,62 @@
+name: Fix Domutils Security Alerts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-security:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check current domutils
+        run: npm ls domutils
+
+      - name: Fix security vulnerabilities
+        run: npm audit fix
+
+      - name: Update domutils
+        run: npm update domutils
+
+      - name: Verify dependencies
+        run: npm ci
+
+      - name: Check domutils version
+        run: npm ls domutils
+
+      - name: Run security audit
+        run: npm audit
+
+      - name: Run tests
+        run: npm run test --if-present
+
+      - name: Build project
+        run: npm run build --if-present
+
+      - name: Commit and push changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add package.json package-lock.json
+
+          if git diff --cached --quiet; then
+            echo "No changes required"
+          else
+            git commit -m "fix: update vulnerable dependencies"
+            git push
+          fi
