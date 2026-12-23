@@ -1,6 +1,6 @@
 import { supabase } from '../config/supabase.js'
 
-const CLEANUP_INTERVAL_MS = 60 * 60 * 1000
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000
 const CLEANUP_START_DELAY_MS = 3 * 60 * 1000
 const BATCH_SIZE = 200
 const MAX_BATCHES_PER_RUN = 5
