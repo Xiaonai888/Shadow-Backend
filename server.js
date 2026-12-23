@@ -101,7 +101,6 @@ import adminDeviceAccessRoutes from './src/routes/adminDeviceAccess.routes.js'
 import adminTwoFactorRoutes from './src/routes/adminTwoFactor.routes.js'
 import adminPasskeyPinRoutes from './src/routes/adminPasskeyPin.routes.js'
 import adminBinanceRoutes from './src/routes/adminBinance.routes.js'
-import adminBinanceRoutes from './src/routes/adminBinance.routes.js'
 import adminDiscoverControlRoutes from './src/routes/adminDiscoverControl.routes.js'
 import contentVersionsRoutes from './src/routes/contentVersions.routes.js'
 import giftsRoutes from './src/routes/gifts.routes.js'
@@ -1278,10 +1277,6 @@ app.use('/api/admin/reader-classification', adminReaderClassificationRoutes)
 app.use('/api/reader/offline-control', readerOfflineControlRoutes)
 app.use('/api/admin/two-factor', adminTwoFactorRoutes)
 app.use('/api/admin/passkey-pin', adminPasskeyPinRoutes)
-
-if (process.env.SHADOW_BINANCE_DEMO_ENABLED === 'true') {
-  app.use('/api/binance', adminBinanceRoutes)
-}
 
 if (process.env.SHADOW_BINANCE_DEMO_ENABLED === 'true') {
   app.use('/api/binance', adminBinanceRoutes)
