@@ -68,7 +68,7 @@ export function startCharacterSeoPublisher(){
   started=true
   // React to committed queue changes, not to every Story/Character request.
   // RLS denies anon/authenticated direct access to this table.
-  try{
+  if(process.env.AUTHOR_CHARACTER_SEO_REALTIME_ENABLED==='true') try{
     channel=supabase.channel('character-seo-dirty-v1').on('postgres_changes',{event:'*',schema:'public',table:'author_character_seo_dirty_shards'},event=>{
       const row=event.new
       // Ignore claim/ack churn. Bigint may arrive as a string or number; due RPC remains authoritative.
