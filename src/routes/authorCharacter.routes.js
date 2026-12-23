@@ -5,6 +5,7 @@ import { listCharacters, createCharacter, updateCharacter, deleteCharacter, read
 import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/authorCharacterPurchase.service.js'
 import { getCharacterStoryChoices } from '../services/authorCharacterRelatedStory.service.js'
 import { decorateAuthorizedCharacterMedia } from '../services/authorCharacterPrivateMedia.service.js'
+import { wakeCharacterSeoPublisher } from '../services/authorCharacterSeoPublisher.service.js'
 
 const router = express.Router()
 const rateLimitMessage = { ok: false, code: 'CHARACTER_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' }
@@ -38,6 +39,24 @@ async function listWithWallet(req) {
   return { ...result, quota, items }
 }
 router.use(noStore)
+router.use((req, res, next) => {
+  const isCharacterMutation =
+    (req.method === 'POST' && req.path === '/me') ||
+    (
+      ['PUT', 'DELETE'].includes(req.method) &&
+      /^\/me\/[^/]+\/?$/.test(req.path)
+    )
+
+  if (isCharacterMutation) {
+    res.once('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        wakeCharacterSeoPublisher()
+      }
+    })
+  }
+
+  next()
+})
 router.get('/me', preAuthIpLimiter, requireUser, userLimiter, handle(listWithWallet))
 router.get('/me/:id/profile-relationships', preAuthIpLimiter, requireUser, userLimiter, handle(req => readCharacterProfileRelationships(req.user?.user_id, req.params.id)))
 router.get('/me/story-choices', preAuthIpLimiter, requireUser, userLimiter, handle(req => getCharacterStoryChoices(req.user?.user_id, req.query)))
