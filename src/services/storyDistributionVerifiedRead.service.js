@@ -1,6 +1,9 @@
 import { supabase } from '../config/supabase.js'
 import { parseDistributionAnalysisQuery } from './storyDistributionAnalysisQuery.service.js'
 import { selectVerifiedPair } from './storyDistributionVerifiedPair.service.js'
+import { executeVerifiedLifecycle } from './storyDistributionVerifiedExecution.service.js'
+
+
 let pending=false
 export async function readVerifiedPair({day,storyId}) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(storyId)) throw Error('INVALID_STORY_ID')
@@ -17,4 +20,50 @@ export async function readVerifiedPair({day,storyId}) {
     if(b.error) throw b.error
     return selectVerifiedPair({samples:a.data,baselines:b.data,day:query.day,storyId})
   } finally {pending=false}
+}
+
+let executionPending = false
+
+export async function runVerifiedStoryLifecycle({ day, storyId }) {
+  if (
+    process.env.SHADOW_DISTRIBUTION_LIFECYCLE_ENABLED !== 'true'
+  ) {
+    return {
+      evaluated: 0,
+      proposed: 0,
+      saved: 0,
+      disabled: true,
+    }
+  }
+
+  if (executionPending) {
+    return {
+      evaluated: 0,
+      proposed: 0,
+      saved: 0,
+      busy: true,
+    }
+  }
+
+  executionPending = true
+
+  try {
+    const pair = await readVerifiedPair({
+      day,
+      storyId,
+    })
+
+    if (!pair.samples.length) {
+      return {
+        evaluated: 0,
+        proposed: 0,
+        saved: 0,
+        reason: 'INSUFFICIENT_VERIFIED_DATA',
+      }
+    }
+
+    return await executeVerifiedLifecycle(pair)
+  } finally {
+    executionPending = false
+  }
 }
