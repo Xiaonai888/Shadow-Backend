@@ -1,0 +1,27 @@
+name: Shadow Backend API Change Reporter
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  feature-change-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate and report
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && [[ "$BASE" != 0000000000000000000000000000000000000000 ]]; then
+            node scripts/feature-sync-check.mjs "$BASE"
+          else
+            node scripts/feature-sync-check.mjs
+          fi
