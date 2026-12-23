@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createCentralRecovery} from './centralRecovery.mjs';
+const row={id:'shd_'+'a'.repeat(32),account_id:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',symbol:'BTCUSDT',side:'BUY'};
+function setup(fail='',rows=[row]){let now=0;const calls=[];const step=(name,status)=>async()=>{calls.push(name);if(fail===name)return {status:'FAILED'};return {status};};const c=createCentralRecovery({store:{pending:async()=>{calls.push('pending');return rows;}},accounting:{run:step('accounting','ACCOUNTED')},ingest:{run:step('ingest','RECORDED')},verify:step('verify','VERIFIED'),release:step('release','RELEASED'),clock:()=>now});return {c,calls,advance:()=>{now+=300000;}};}
+test('ordered recovery never authorizes trading',async()=>{const {c,calls}=setup();assert.deepEqual(await c.run(),{status:'RELEASED',executionAllowed:false});assert.deepEqual(calls,['pending','accounting','ingest','verify','release']);});
+for(const stage of ['accounting','ingest','verify','release'])test('failure stops at '+stage,async()=>{const {c,calls}=setup(stage);assert.equal((await c.run()).status,'RECONCILIATION_REQUIRED');assert.equal(calls.at(-1),stage);});
+test('empty queue',async()=>{const {c,calls}=setup('',[]);assert.equal((await c.run()).status,'CLEAR');assert.deepEqual(calls,['pending']);});
+test('multiple orders fail closed',async()=>{const {c,calls}=setup('',[row,row]);assert.equal((await c.run()).status,'RECONCILIATION_REQUIRED');assert.deepEqual(calls,['pending']);});
+test('invalid scope',async()=>{const {c,calls}=setup('',[{...row,account_id:'bad'}]);assert.equal((await c.run()).status,'INVALID_RESERVATION');assert.deepEqual(calls,['pending']);});
+test('single flight and cooldown',async()=>{const {c,calls,advance}=setup();const a=c.run(),b=c.run();assert.equal(a,b);await a;await c.run();assert.equal(calls.length,5);advance();await c.run();assert.equal(calls.length,10);});
+test('database exception fails closed',async()=>{const c=createCentralRecovery({store:{pending:async()=>{throw Error('db');}}});assert.deepEqual(await c.run(),{status:'RECONCILIATION_REQUIRED',executionAllowed:false});});
