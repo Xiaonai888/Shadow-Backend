@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createVerifiedOrderRelease} from './verifiedOrderRelease.mjs';
+const scope={accountId:'12345678-1234-1234-1234-123456789abc',reservationId:'shd_'+'a'.repeat(32)};
+const client=rpc=>({schema:s=>{assert.equal(s,'public');return {rpc};}});
+test('verified release scoped RPC',async()=>{const run=createVerifiedOrderRelease(client(async(n,a)=>{assert.equal(n,'binance_bot_release_verified_order');assert.deepEqual(a,{p_account:scope.accountId,p_reservation:scope.reservationId});return {data:true};}));assert.deepEqual(await run(scope),{status:'RELEASED',executionAllowed:false});});
+test('unverified order stays blocked',async()=>assert.equal((await createVerifiedOrderRelease(client(async()=>({data:false})))(scope)).status,'RECONCILIATION_REQUIRED'));
+test('database error fails closed',async()=>assert.equal((await createVerifiedOrderRelease(client(async()=>({data:true,error:{}})))(scope)).status,'RECONCILIATION_REQUIRED'));
+test('invalid scope never calls database',async()=>assert.equal((await createVerifiedOrderRelease(client(()=>assert.fail()))({...scope,accountId:'bad'})).status,'INVALID_SCOPE'));
+test('transport failure stays blocked',async()=>assert.equal((await createVerifiedOrderRelease(client(async()=>{throw Error('offline');}))(scope)).executionAllowed,false));
