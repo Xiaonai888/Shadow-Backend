@@ -4,59 +4,47 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  fix-security:
+  check-security:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Check current domutils
-        run: npm ls domutils
-
-      - name: Fix security vulnerabilities
-        run: npm audit fix
-
-      - name: Update domutils
-        run: npm update domutils
-
-      - name: Verify dependencies
-        run: npm ci
-
-      - name: Check domutils version
-        run: npm ls domutils
-
-      - name: Run security audit
-        run: npm audit
-
-      - name: Run tests
-        run: npm run test --if-present
-
-      - name: Build project
-        run: npm run build --if-present
-
-      - name: Commit and push changes
+      - name: Check dependency tree
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          npm ls domutils htmlparser2 telegram || true
+          npm explain domutils
+          npm explain htmlparser2
 
-          git add package.json package-lock.json
+      - name: Check available versions
+        run: |
+          npm view domutils version
+          npm view htmlparser2 version
+          npm view telegram version
 
-          if git diff --cached --quiet; then
-            echo "No changes required"
-          else
-            git commit -m "fix: update vulnerable dependencies"
-            git push
-          fi
+      - name: Check security report
+        run: npm audit --json > audit-report.json
+        continue-on-error: true
+
+      - name: Show security report
+        if: always()
+        run: cat audit-report.json
+
+      - name: Upload security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-report
+          path: audit-report.json
