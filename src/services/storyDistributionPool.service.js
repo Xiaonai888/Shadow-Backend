@@ -6,13 +6,27 @@ import {
 
 const FIELDS = 'id,title,cover_url,landscape_thumbnail_url,main_genre,tags,story_type,story_language,story_status,total_episodes,total_views,total_likes,is_adult,created_at,updated_at'
 const DAY = 86400000
+const MIN_DISTRIBUTION_EPISODES = 5
+const MAX_INACTIVE_DAYS = 30
+
 function query(language, type, fields) {
-  return supabase.from('shadow_reader_visible_stories_v1').select(fields)
-    .eq('status', 'published').is('deleted_at', null)
+  const activeSince = new Date(
+    Date.now() - MAX_INACTIVE_DAYS * DAY
+  ).toISOString()
+
+  return supabase
+    .from('shadow_reader_visible_stories_v1')
+    .select(fields)
+    .eq('status', 'published')
+    .is('deleted_at', null)
     .or('is_shadow_exclusive.is.null,is_shadow_exclusive.eq.false')
     .or('ranking_visibility_status.is.null,ranking_visibility_status.eq.visible')
-    .eq('story_language', language).eq('story_type', type)
-    .gte('total_episodes', 1)
+    .eq('story_language', language)
+    .eq('story_type', type)
+    .gte('total_episodes', MIN_DISTRIBUTION_EPISODES)
+    .or(
+      `story_status.eq.completed,updated_at.gte.${activeSince}`
+    )
 }
 async function readRows(request) {
   const { data, error } = await request
@@ -26,13 +40,13 @@ async function loadBase({ language, type, limit, now }) {
   const groupSize = Math.ceil(limit / 2)
   const explorationOffset = (Math.floor(now / (7 * DAY)) % 4) * Math.ceil(limit / 4)
   const [popular, active, overlooked] = await Promise.all([
-    readRows(query(language, type, 'id').gte('total_episodes', 5)
+    readRows(query(language, type, 'id')
       .order('total_views', { ascending: false, nullsFirst: false })
       .order('id').limit(groupSize)),
     readRows(query(language, type, 'id')
       .order('updated_at', { ascending: false, nullsFirst: false })
       .order('id').limit(groupSize)),
-    readRows(query(language, type, 'id').gte('total_episodes', 5)
+    readRows(query(language, type, 'id')
       .order('total_views', { ascending: true, nullsFirst: false })
       .order('id').range(explorationOffset, explorationOffset + groupSize - 1)),
   ])
