@@ -10,7 +10,16 @@ import {createAccountManager} from '../binance/accountManager.mjs';
 import {createDemoAccountProbe} from '../binance/demoAccountProbe.mjs';
 import {createAccountApi} from '../binance/accountApi.mjs';
 import {createActiveAccount} from '../binance/activeAccount.mjs';
+import {createDemoRuntimeSafety} from '../binance/demoRuntimeSafety.mjs';
+import {createRuntimeProbe} from '../binance/demoRuntimeProbe.mjs';
+import {createRuntimeApi} from '../binance/runtimeApi.mjs';
 const router=express.Router();
+let runtime;
+function getRuntime(){return runtime??=createDemoRuntimeSafety({
+ activeAccount:createActiveAccount({store:createAccountStore(supabase)}),
+ probe:async id=>createRuntimeProbe({client:supabase,vault:createAccountVault(process.env.SHADOW_BINANCE_VAULT_KEY),probe:createDemoAccountProbe()})(id),
+ enabled:()=>process.env.SHADOW_BINANCE_DEMO_ENABLED==='true'
+});}
 let manager;
 function getManager(){return manager??=createAccountManager({store:createAccountStore(supabase),vault:createAccountVault(process.env.SHADOW_BINANCE_VAULT_KEY),probe:createDemoAccountProbe()});}
 let bridge;
@@ -29,4 +38,6 @@ router.get('/accounts/active',gate,accountHandler);
 router.post('/accounts/active',gate,accountHandler);
 router.post('/accounts',gate,accountHandler);
 router.post('/accounts/disconnect',gate,accountHandler);
+const runtimeApi=createRuntimeApi({authorize:req=>getBridge().authorize(req),runtime:getRuntime});
+router.get('/runtime/status',gate,async(req,res)=>{const result=await runtimeApi(req);return res.status(result.status).json(result.body);});
 export default router;
