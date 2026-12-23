@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createRecoveryRuntime} from './recoveryRuntime.mjs';
+import {createRecoveryCredentials} from './recoveryCredentials.mjs';
+import {createRecoveryMarket} from './recoveryMarket.mjs';
+const id='12345678-1234-1234-1234-123456789abc';
+test('disabled runtime performs no IO',async()=>{const r=createRecoveryRuntime({client:{schema(){throw Error('IO')}},vault:{}});assert.deepEqual(await r.run(),{status:'DISABLED',executionAllowed:false});});
+test('clear recovery never permits execution',async()=>{const r=createRecoveryRuntime({client:{schema:()=>({rpc:async()=>({data:[]})})},vault:{},enabled:()=>true});assert.deepEqual(await r.run(),{status:'CLEAR',executionAllowed:false});});
+test('market cache and fixed testnet',async()=>{let calls=0;const m=createRecoveryMarket({fetcher:async url=>{calls++;assert.equal(new URL(url).hostname,'testnet.binance.vision');return {ok:true,json:async()=>({symbols:[{symbol:'BTCUSDT',baseAsset:'BTC',quoteAsset:'USDT'}]})};}});await m('BTCUSDT');assert.deepEqual(await m('BTCUSDT'),{base:'BTC',quote:'USDT'});assert.equal(calls,1);});
+test('market mismatch rejected',async()=>{const m=createRecoveryMarket({fetcher:async()=>({ok:true,json:async()=>({symbols:[]})})});await assert.rejects(m('BTCUSDT'),/MARKET_MISMATCH/);});
+test('credentials scoped to reservation account',async()=>{const c=createRecoveryCredentials({client:{schema:()=>({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:'other',connected:true,credentials:'x'}})})})})})},vault:{open(){throw Error('unexpected')}}});await assert.rejects(c(id),/ACCOUNT_UNAVAILABLE/);});
