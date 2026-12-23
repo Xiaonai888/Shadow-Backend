@@ -1579,6 +1579,14 @@ export async function getConversationMessages({
     userId,
     'User ID'
   )
+    if (before && after) {
+    fail(
+      400,
+      'INVALID_CURSOR_MODE',
+      'Use either before or after, not both'
+    )
+  }
+
   const {
     conversation,
     participant,
@@ -1586,14 +1594,6 @@ export async function getConversationMessages({
     conversationId,
     safeUserId
   )
-
-  if (before && after) {
-    fail(
-      400,
-      'INVALID_CURSOR_MODE',
-      'Use either before or after, not both'
-    )
-  }
 
   const isIncremental = Boolean(after)
   const isInitialPage = !before && !after
