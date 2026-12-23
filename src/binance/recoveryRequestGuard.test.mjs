@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRecoveryRequestGuard} from './recoveryRequestGuard.mjs';
+const req=()=>({method:'POST',path:'/runtime/reconcile',admin:{role:'owner'},query:{},body:{pin:'123456'}});
+const setup=()=>{let authorizations=0,pins=0;const guard=createRecoveryRequestGuard({enabled:()=>true,authorize:async()=>{authorizations++;return true;},verifyPin:async()=>{pins++;return {ok:true};}});return {guard,counts:()=>[authorizations,pins]};};
+test('owner grant plus fresh PIN required',async()=>{const s=setup();assert.equal(await s.guard(req()),null);assert.deepEqual(s.counts(),[1,1]);});
+test('disabled refuses all IO',async()=>{let calls=0;const g=createRecoveryRequestGuard({enabled:()=>false,authorize:async()=>{calls++;return true;},verifyPin:async()=>{calls++;return {ok:true};}});assert.equal((await g(req())).body.error,'RECOVERY_DISABLED');assert.equal(calls,0);});
+test('rejects staff and invalid grants before PIN',async()=>{const s=setup(),r=req();r.admin.role='staff';assert.equal((await s.guard(r)).status,403);assert.deepEqual(s.counts(),[0,0]);const g=createRecoveryRequestGuard({enabled:()=>true,authorize:async()=>false,verifyPin:async()=>{throw Error('PIN_SHOULD_NOT_RUN');}});assert.equal((await g(req())).status,403);});
+test('rejects additional body fields, invalid PIN and query',async()=>{for(const x of [{...req(),body:{pin:'123456',trade:true}},{...req(),body:{pin:'1'}},{...req(),query:{force:'true'}}]){const s=setup();assert.equal((await s.guard(x)).status,400);assert.deepEqual(s.counts(),[1,0]);}});
+test('locked PIN returns sanitized 423',async()=>{const g=createRecoveryRequestGuard({enabled:()=>true,authorize:async()=>true,verifyPin:async()=>({ok:false,code:'PASSKEY_PIN_LOCKED',secret:'test'})});assert.deepEqual(await g(req()),{status:423,body:{error:'PASSKEY_PIN_LOCKED'}});});
+test('PIN changes state: disabled after PIN fails closed',async()=>{let on=true;const g=createRecoveryRequestGuard({enabled:()=>on,authorize:async()=>true,verifyPin:async()=>{on=false;return {ok:true};}});assert.equal((await g(req())).body.error,'RECOVERY_DISABLED');});
