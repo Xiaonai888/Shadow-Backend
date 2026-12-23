@@ -18,7 +18,10 @@ import {
 import { requireAdmin } from '../middleware/auth.middleware.js'
 import { getAdminSectionRanking } from '../controllers/adminSectionRank.controller.js'
 import { getAdminDistributionDailyReport } from '../controllers/adminDistributionDailyReport.controller.js'
-import { getAdminDistributionDailyAnalysis } from '../controllers/adminDistributionDailyAnalysis.controller.js'
+import {
+  getAdminDistributionDailyAnalysis,
+  getAdminDistributionCohortPreview,
+} from '../controllers/adminDistributionDailyAnalysis.controller.js'
 import { invalidatePublicStoriesCache } from '../services/publicStoriesResponseCache.service.js'
 
 const router = express.Router()
@@ -97,6 +100,14 @@ router.get(
   adminRankingAnalysisLimit,
   getAdminDistributionDailyAnalysis
 )
+
+router.get(
+  '/sections/distribution/analysis/:storyId',
+  requireAdmin,
+  adminRankingAnalysisLimit,
+  getAdminDistributionCohortPreview
+)
+
 router.get('/stories', requireAdmin, adminRankingReadLimit, getAdminStoryRanking)
 router.get('/genres', requireAdmin, adminRankingReadLimit, getAdminGenreRanking)
 router.get('/authors', requireAdmin, adminRankingReadLimit, getAdminAuthorRanking)
