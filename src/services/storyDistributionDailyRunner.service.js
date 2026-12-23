@@ -1,12 +1,9 @@
 import { supabase } from '../config/supabase.js'
 import { distributionAnalyticsDay } from './storyDistributionAnalyticsPolicy.service.js'
-import { analyzeDistributionSamples } from './storyDistributionDailyAnalysis.service.js'
-import { readLifecycleStates } from './storyDistributionLifecycleRead.service.js'
-import { saveLifecycleUpdates } from './storyDistributionLifecycleWrite.service.js'
 
 const DAY = 86400000
 const MAX_STORIES = 100
-
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 let pending = null
 
 function normalizeSample(row, day) {
@@ -21,160 +18,49 @@ function normalizeSample(row, day) {
   }
 }
 
-function buildBaselines(samples, excludedStoryId) {
-  const baselines = Object.create(null)
-
-  for (const sample of samples) {
-    if (
-      sample.complete !== true ||
-      !sample.audience ||
-      sample.storyId === excludedStoryId ||
-      sample.uniqueImpressions < 30
-    ) {
-      continue
-    }
-
-    const current = baselines[sample.audience] || {
-      audience: sample.audience,
-      complete: true,
-      uniqueImpressions: 0,
-      uniqueQualifiedReads: 0,
-    }
-
-    current.uniqueImpressions += sample.uniqueImpressions
-    current.uniqueQualifiedReads += sample.uniqueQualifiedReads
-
-    baselines[sample.audience] = current
-  }
-
-  return baselines
-}
-
+// A page is NOT a complete audience cohort. Never use a partial page as a
+// denominator/baseline for automatic cooling or promotion.
 async function executeDailyAnalysis({ day, after }) {
-  const { data, error } = await supabase.rpc(
-    'shadow_distribution_audience_samples',
-    {
-      p_day: day,
-      p_after: after,
-    }
-  )
-
+  const { data, error } = await supabase.rpc('shadow_distribution_audience_samples', {
+    p_day: day,
+    p_after: after,
+  })
   if (error) throw error
+  if (!Array.isArray(data) || data.length > MAX_STORIES) throw new Error('INVALID_AUDIENCE_PAGE')
+  const samples = data.map(row => normalizeSample(row, day))
+  const nextCursor = samples.length === MAX_STORIES ? samples.at(-1).storyId : null
+  const complete = samples.filter(item => item.complete === true)
 
-  const samples = (Array.isArray(data) ? data : [])
-    .slice(0, MAX_STORIES)
-    .map(row => normalizeSample(row, day))
-
-  const eligible = samples.filter(
-    sample =>
-      sample.complete === true &&
-      sample.uniqueImpressions >= 30
-  )
-
-  const nextCursor = samples.length === MAX_STORIES
-    ? samples[samples.length - 1].storyId
-    : null
-
-  if (!eligible.length) {
-    return {
-      ok: true,
-      day,
-      scanned: samples.length,
-      evaluated: 0,
-      saved: 0,
-      nextCursor,
-      reason: 'INSUFFICIENT_VERIFIED_DATA',
-    }
-  }
-
-  const states = await readLifecycleStates(
-    eligible.map(sample => sample.storyId)
-  )
-
-  const now = Date.now()
-  const updates = []
-
-  for (const sample of eligible) {
-    const baselines = buildBaselines(
-      eligible,
-      sample.storyId
-    )
-
-    const result = analyzeDistributionSamples({
-      samples: [sample],
-      baselines,
-      states,
-      now,
-    })
-
-    updates.push(...result)
-  }
-
-  const result = await saveLifecycleUpdates(updates)
-
+  // Until complete, independent baseline data is provided, analysis is report-only.
+  // The SQL currently returns complete=false intentionally.
   return {
     ok: true,
     day,
     scanned: samples.length,
-    evaluated: eligible.length,
-    proposed: updates.length,
-    saved: result.saved,
+    completeSamples: complete.length,
+    evaluated: 0,
+    proposed: 0,
+    saved: 0,
     nextCursor,
+    mode: 'report_only',
+    reason: complete.length ? 'INDEPENDENT_BASELINE_NOT_VERIFIED' : 'INSUFFICIENT_VERIFIED_DATA',
   }
 }
 
 export async function runDistributionDailyAnalysis({
-  day = distributionAnalyticsDay(
-    new Date(Date.now() - DAY)
-  ),
+  day = distributionAnalyticsDay(new Date(Date.now() - DAY)),
   after = null,
 } = {}) {
-  if (
-    process.env.SHADOW_DISTRIBUTION_LIFECYCLE_ENABLED !== 'true'
-  ) {
-    return {
-      ok: true,
-      disabled: true,
-      saved: 0,
-    }
-  }
-
   const today = distributionAnalyticsDay()
-
-  if (
-    typeof day !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
-    day >= today
-  ) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      day >= today || day < distributionAnalyticsDay(new Date(Date.now() - 30 * DAY))) {
     throw new Error('INVALID_ANALYSIS_DAY')
   }
-
-  if (
-    after !== null &&
-    (
-      typeof after !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(after)
-    )
-  ) {
+  if (after !== null && (typeof after !== 'string' || !UUID.test(after))) {
     throw new Error('INVALID_ANALYSIS_CURSOR')
   }
-
-  if (pending) {
-    return {
-      ok: false,
-      busy: true,
-      saved: 0,
-    }
-  }
-
-  pending = executeDailyAnalysis({
-    day,
-    after,
-  })
-
-  try {
-    return await pending
-  } finally {
-    pending = null
-  }
+  if (pending) return { ok: false, busy: true, saved: 0 }
+  pending = executeDailyAnalysis({ day, after })
+  try { return await pending }
+  finally { pending = null }
 }
