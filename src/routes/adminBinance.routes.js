@@ -9,6 +9,7 @@ import {createAccountStore} from '../binance/accountStore.mjs';
 import {createAccountManager} from '../binance/accountManager.mjs';
 import {createDemoAccountProbe} from '../binance/demoAccountProbe.mjs';
 import {createAccountApi} from '../binance/accountApi.mjs';
+import {createActiveAccount} from '../binance/activeAccount.mjs';
 const router=express.Router();
 let manager;
 function getManager(){return manager??=createAccountManager({store:createAccountStore(supabase),vault:createAccountVault(process.env.SHADOW_BINANCE_VAULT_KEY),probe:createDemoAccountProbe()});}
@@ -21,9 +22,11 @@ function getBridge(){return bridge??=createHostBridge({accountId:process.env.SHA
 const handle=kind=>async(req,res)=>{try{const result=await getBridge()[kind](req);return res.status(result.status).json(result.body);}catch{return res.status(503).json({error:'SERVICE_UNAVAILABLE'});}};
 router.post('/unlock',gate,handle('unlock'));
 for(const path of ['/reports','/learning','/decisions'])router.get(path,handle('read'));
-const accountApi=createAccountApi({authorize:req=>getBridge().authorize(req),manager:getManager});
+const accountApi=createAccountApi({authorize:req=>getBridge().authorize(req),manager:getManager,activeAccount:()=>createActiveAccount({store:createAccountStore(supabase)})});
 const accountHandler=async(req,res)=>{const result=await accountApi(req);return res.status(result.status).json(result.body);};
 router.get('/accounts',gate,accountHandler);
+router.get('/accounts/active',gate,accountHandler);
+router.post('/accounts/active',gate,accountHandler);
 router.post('/accounts',gate,accountHandler);
 router.post('/accounts/disconnect',gate,accountHandler);
 export default router;
