@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createOrderRecovery} from './orderRecovery.mjs';import {createOrderStatusProbe} from './orderStatusProbe.mjs';
+const order={id:'shd_'+'a'.repeat(32),account_id:'a',symbol:'BTCUSDT',side:'BUY'};
+function setup(result){let calls=0,unknown=0;const r=createOrderRecovery({store:{pending:async()=>[order],markUnknown:async()=>{unknown++}},credentialsFor:async id=>{assert.equal(id,'a');return {}},probe:async()=>{calls++;return result}});return {r,counts:()=>[calls,unknown]};}
+test('filled stays locked',async()=>{const {r}=setup({status:'FILLED'});assert.deepEqual(await r.check(),{status:'RECONCILIATION_REQUIRED',exchangeStatus:'FILLED',executionAllowed:false});});
+test('unknown stays locked',async()=>{const {r,counts}=setup(null);assert.equal((await r.check()).status,'UNKNOWN');assert.deepEqual(counts(),[1,1]);});
+test('single flight and cache',async()=>{const {r,counts}=setup({status:'NEW'});await Promise.all([r.check(),r.check()]);await r.check();assert.deepEqual(counts(),[1,0]);});
+test('database failure blocks',async()=>{const r=createOrderRecovery({store:{pending:async()=>{throw Error()} }});assert.equal((await r.check()).executionAllowed,false);});
+test('probe pinned to testnet and validates identity',async()=>{const probe=createOrderStatusProbe({fetcher:async(url,opts)=>{assert.equal(new URL(url).origin,'https://testnet.binance.vision');assert.equal(opts.redirect,'error');return {ok:true,json:async()=>({clientOrderId:'wrong'})}}});assert.equal(await probe({order,credentials:{apiKey:'x',secret:'y'}}),null);});
