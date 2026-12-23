@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoRuntimeSafety} from './demoRuntimeSafety.mjs';
+import {createRuntimeProbe} from './demoRuntimeProbe.mjs';
+const make=(opts={})=>createDemoRuntimeSafety({activeAccount:{current:async()=>({id:'a'})},probe:async()=>true,enabled:()=>true,...opts});
+test('disabled never probes',async()=>{assert.equal((await make({enabled:()=>false,probe:()=>{throw Error()}}).inspect()).status,'DISABLED')});
+test('preview never authorizes execution; cache limits probes',async()=>{let n=0;const r=make({probe:async()=>{n++;return true}});assert.equal((await r.inspect()).executionAllowed,false);assert.equal((await r.inspect()).cached,true);assert.equal(n,1)});
+test('switch during probe blocks result',async()=>{let id='a';const r=make({activeAccount:{current:async()=>({id})},probe:async()=>{id='b';return true}});assert.equal((await r.inspect()).status,'ACCOUNT_CHANGED')});
+test('failed probe blocks',async()=>{assert.equal((await make({probe:async()=>false}).inspect()).status,'CONNECTION_FAILED')});
+test('concurrent probe blocked',async()=>{const r=make();const first=r.inspect();assert.equal((await r.inspect()).status,'BUSY');await first});
+test('no active account',async()=>{assert.equal((await make({activeAccount:{current:async()=>({id:null})}}).inspect()).status,'NO_ACTIVE_ACCOUNT')});
+test('runtime probe uses scoped credentials and returns boolean',async()=>{const query={select(){return this},eq(k,v){assert.equal(v,'a');return this},async maybeSingle(){return {data:{id:'a',connected:true,credentials:'cipher'}}}};const p=createRuntimeProbe({client:{schema:()=>({from:()=>query})},vault:{open:(id,c)=>{assert.equal(c,'cipher');return {secret:'secret'}}},probe:async c=>c.secret==='secret'});assert.equal(await p('a'),true)});
