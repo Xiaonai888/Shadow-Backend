@@ -101,6 +101,9 @@ async function loadMetadata({ language, type, ids, recentCapacity, capacity }) {
               Math.min(10, Number(state.performance) || 0)
             ),
             nextTestAt: Number(state.nextTestAt) || null,
+          previousAudience: /^v1:[0-7]$/.test(state.previousAudience)
+  ? state.previousAudience
+  : null,
           }
         : null,
     }
