@@ -4,7 +4,14 @@ import {createSecurityGate} from '../middleware/securityGate.middleware.js';
 import {verifyAdminPasskeyPin} from '../services/adminPasskeyPin.service.js';
 import {supabase} from '../config/supabase.js';
 import {createHostBridge} from '../binance/hostBridge.mjs';
+import {createAccountVault} from '../binance/accountVault.mjs';
+import {createAccountStore} from '../binance/accountStore.mjs';
+import {createAccountManager} from '../binance/accountManager.mjs';
+import {createDemoAccountProbe} from '../binance/demoAccountProbe.mjs';
+import {createAccountApi} from '../binance/accountApi.mjs';
 const router=express.Router();
+let manager;
+function getManager(){return manager??=createAccountManager({store:createAccountStore(supabase),vault:createAccountVault(process.env.SHADOW_BINANCE_VAULT_KEY),probe:createDemoAccountProbe()});}
 let bridge;
 const gate=createSecurityGate({gateId:'admin_passkey_pin_verify',roles:['owner'],allowOwner:true,allowInSafeMode:false});
 router.use((req,res,next)=>{res.setHeader('Cache-Control','no-store');if(process.env.SHADOW_BINANCE_DEMO_ENABLED!=='true'||! /^[A-Za-z0-9_-]{1,80}$/.test(process.env.SHADOW_BINANCE_ACCOUNT_ID||''))return res.status(503).json({error:'BINANCE_DISABLED'});next();});
@@ -14,4 +21,9 @@ function getBridge(){return bridge??=createHostBridge({accountId:process.env.SHA
 const handle=kind=>async(req,res)=>{try{const result=await getBridge()[kind](req);return res.status(result.status).json(result.body);}catch{return res.status(503).json({error:'SERVICE_UNAVAILABLE'});}};
 router.post('/unlock',gate,handle('unlock'));
 for(const path of ['/reports','/learning','/decisions'])router.get(path,handle('read'));
+const accountApi=createAccountApi({authorize:req=>getBridge().authorize(req),manager:getManager});
+const accountHandler=async(req,res)=>{const result=await accountApi(req);return res.status(result.status).json(result.body);};
+router.get('/accounts',gate,accountHandler);
+router.post('/accounts',gate,accountHandler);
+router.post('/accounts/disconnect',gate,accountHandler);
 export default router;
