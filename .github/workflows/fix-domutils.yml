@@ -4,47 +4,102 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  check-security:
+  fix-security:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
-      - name: Install dependencies
+      - name: Apply targeted security overrides
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(
+            fs.readFileSync('package.json', 'utf8')
+          );
+
+          p.overrides ??= {};
+
+          const existing = p.overrides.telegram;
+
+          if (existing && typeof existing !== 'object') {
+            throw new Error('Existing Telegram override requires review');
+          }
+
+          p.overrides.telegram = {
+            ...existing,
+            htmlparser2: '12.0.0',
+            domutils: '4.1.2'
+          };
+
+          fs.writeFileSync(
+            'package.json',
+            JSON.stringify(p, null, 2) + '\n'
+          );
+          NODE
+
+      - name: Update lockfile
+        run: npm install --package-lock-only --ignore-scripts
+
+      - name: Install updated dependencies
         run: npm ci
 
-      - name: Check dependency tree
+      - name: Verify dependency versions
+        run: npm ls telegram htmlparser2 domutils
+
+      - name: Verify Telegram compatibility
         run: |
-          npm ls domutils htmlparser2 telegram || true
-          npm explain domutils
-          npm explain htmlparser2
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { TelegramClient } = require('telegram');
+          const { HTMLParser } = require('telegram/extensions/html');
 
-      - name: Check available versions
+          assert.equal(typeof TelegramClient, 'function');
+
+          const version = require('telegram/package.json').version;
+          assert.equal(version, '2.26.22');
+
+          const [text, entities] = HTMLParser.parse(
+            '<b>Shadow</b> <i>Security</i>'
+          );
+
+          assert.equal(text, 'Shadow Security');
+          assert.equal(entities.length, 2);
+
+          const html = HTMLParser.unparse(text, entities);
+          assert.ok(html.includes('Shadow'));
+
+          console.log('Telegram compatibility: PASS');
+          NODE
+
+      - name: Verify security vulnerabilities
+        run: npm audit
+
+      - name: Run backend tests
+        run: npm run test --if-present
+
+      - name: Build backend
+        run: npm run build --if-present
+
+      - name: Commit and push security fix
         run: |
-          npm view domutils version
-          npm view htmlparser2 version
-          npm view telegram version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Check security report
-        run: npm audit --json > audit-report.json
-        continue-on-error: true
+          git add package.json package-lock.json
 
-      - name: Show security report
-        if: always()
-        run: cat audit-report.json
-
-      - name: Upload security report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: security-report
-          path: audit-report.json
+          if git diff --cached --quiet; then
+            echo "No changes required"
+          else
+            git commit -m "fix(security): resolve domutils vulnerabilities"
+            git push
+          fi
