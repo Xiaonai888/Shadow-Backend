@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { rateLimit } from 'express-rate-limit'
 import { trackAnonymousVisitor } from '../controllers/visitorAnalytics.controller.js'
 import { trackStorySectionRankEvent } from '../controllers/storySectionRank.controller.js'
+import { trackStoryDistributionBatch } from '../controllers/storyDistributionEvents.controller.js'
 import { createRateLimit } from '../middleware/rateLimit.middleware.js'
 
 const router = express.Router()
@@ -78,5 +79,30 @@ function coalesceVisitorTrack(req, res, next) {
 
 router.post('/track', visitorTrackIpLimit, coalesceVisitorTrack, trackAnonymousVisitor)
 router.post('/story-section-rank', storySectionRankRateLimit, trackStorySectionRankEvent)
+
+const distributionBatchRateLimit = createRateLimit({
+  key: 'visitor-story-distribution-batch',
+  windowMs: 60 * 1000,
+  max: 6,
+  message: 'Too many distribution batches.',
+})
+
+router.post(
+  '/story-distribution-batch',
+  distributionBatchRateLimit,
+  (req, res, next) => {
+    if (
+      process.env.SHADOW_DISTRIBUTION_TRACKING_ENABLED !== 'true'
+    ) {
+      return res.status(503).json({
+        ok: false,
+        code: 'DISTRIBUTION_TRACKING_DISABLED',
+      })
+    }
+
+    return next()
+  },
+  trackStoryDistributionBatch
+)
 
 export default router
