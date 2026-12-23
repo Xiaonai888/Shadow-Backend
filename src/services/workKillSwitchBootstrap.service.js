@@ -3,7 +3,7 @@ import { publishSecurityEvent, reportGuardState } from './securityControlPlane.s
 import { runOutsideRequestDiagnostics } from './trafficDiagnostic.service.js'
 
 const RETRY_MS = 30 * 1000
-const REFRESH_MS = 60 * 1000
+const REFRESH_MS = 2 * 60 * 1000
 const MAX_ACTIVE_SWITCHES = 500
 let verified = false
 let loading = null
