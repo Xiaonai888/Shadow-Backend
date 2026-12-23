@@ -1,0 +1,54 @@
+name: Binance Backend Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: binance-backend-test
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Binance Integration Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      SHADOW_BINANCE_DEMO_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check required files
+        run: |
+          test -f server.js
+          test -f src/routes/adminBinance.routes.js
+          test -f src/binance/readCore.mjs
+          test -f src/binance/hostBridge.mjs
+          test -f src/binance/hostBridge.test.mjs
+
+      - name: Check syntax
+        run: |
+          node --check server.js
+          node --check src/routes/adminBinance.routes.js
+          node --check src/binance/readCore.mjs
+          node --check src/binance/hostBridge.mjs
+
+      - name: Run Binance tests
+        run: node --test src/binance/hostBridge.test.mjs
+
+      - name: Test summary
+        run: |
+          echo "## Binance Backend Test" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Required files: PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Syntax checks: PASS" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unit tests: PASS" >> "$GITHUB_STEP_SUMMARY"
