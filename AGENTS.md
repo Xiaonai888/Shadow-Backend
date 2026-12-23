@@ -489,3 +489,31 @@ existing shared storage architecture and reuse it.
 
 New feature = New folder prefix.
 New feature does not require a new bucket or API token.
+
+## Mandatory Cross-Platform API Synchronization
+
+The existing Backend is authoritative for Shadow Web and Shadow App.
+
+Before changing any API or business rule:
+
+- Read feature-sync/AGENTS.md.
+- Inspect feature-sync/api-changes.json.
+- Identify affected Web and App consumers.
+
+After every relevant change:
+
+- Append an accurate record using the existing API ledger schema.
+- Record affected endpoints, methods, request and response changes.
+- Record authentication, authorization, validation, permissions,
+  rate limits, cache behavior and business-rule changes.
+- Identify backward compatibility and migration requirements.
+- Preserve historical API change records.
+- Run the feature-sync validator.
+- Flag uncertain consumer impact for review.
+
+Never silently break existing Web or App clients.
+Never mark an API contract verified without test evidence.
+Never automatically modify or deploy consumer repositories.
+Do not add Render jobs or Supabase queries for source synchronization.
+
+These rules apply to every AI chat and every future Backend update.
