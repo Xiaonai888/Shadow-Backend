@@ -18,6 +18,7 @@ import {
 import { requireAdmin } from '../middleware/auth.middleware.js'
 import { getAdminSectionRanking } from '../controllers/adminSectionRank.controller.js'
 import { getAdminDistributionDailyReport } from '../controllers/adminDistributionDailyReport.controller.js'
+import { getAdminDistributionDailyAnalysis } from '../controllers/adminDistributionDailyAnalysis.controller.js'
 import { invalidatePublicStoriesCache } from '../services/publicStoriesResponseCache.service.js'
 
 const router = express.Router()
@@ -56,6 +57,15 @@ const adminRankingWriteLimit = rateLimit({
   },
 })
 
+const adminRankingAnalysisLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 6,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: adminRankingIdentity,
+  message: { ok: false, code: 'ADMIN_DISTRIBUTION_ANALYSIS_RATE_LIMIT' },
+})
+
 function invalidatePublicStoriesAfterMutation(
   _req,
   res,
@@ -80,6 +90,12 @@ router.get(
   requireAdmin,
   adminRankingReadLimit,
   getAdminDistributionDailyReport
+)
+router.get(
+  '/sections/distribution/analysis',
+  requireAdmin,
+  adminRankingAnalysisLimit,
+  getAdminDistributionDailyAnalysis
 )
 router.get('/stories', requireAdmin, adminRankingReadLimit, getAdminStoryRanking)
 router.get('/genres', requireAdmin, adminRankingReadLimit, getAdminGenreRanking)
