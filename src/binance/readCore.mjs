@@ -78,10 +78,10 @@ export function createMemoryPageStore({rpc,now=Date.now}) {
 // Inject a server-only Supabase service-role client. Never expose it to the browser.
 export function createScopedReadRpc(client){
  if(typeof client?.schema!=='function')throw Error('SERVER_DATABASE_REQUIRED');
- const schema=client.schema('binance');if(typeof schema?.rpc!=='function')throw Error('RPC_REQUIRED');
+ const schema=client.schema('public');if(typeof schema?.rpc!=='function')throw Error('RPC_REQUIRED');
  return async(name,args)=>{
  if(name!=='read_memory_page'||!args||!['reports','learning','decisions'].includes(args.p_kind)||!Number.isInteger(args.p_limit)||args.p_limit<1||args.p_limit>10)throw Error('RPC_DENIED');
- return await schema.rpc(name,args);
+ return await schema.rpc('shadow_binance_bot_read_memory_page',args);
  };
 }
 
