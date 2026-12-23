@@ -139,7 +139,7 @@ const NEW_ARRIVALS_STORY_LIST_SELECT = [
 ].join(', ')
 
 const READER_VISIBLE_EPISODE_EMBED =
-  'reader_visible_episodes:episodes!inner()'
+  'reader_visible_episodes:episodes!inner(id)'
 
 function withReaderVisibleEpisodes(columns) {
   return `${columns}, ${READER_VISIBLE_EPISODE_EMBED}`
