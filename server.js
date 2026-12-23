@@ -1282,6 +1282,10 @@ app.use('/api/admin/passkey-pin', adminPasskeyPinRoutes)
 if (process.env.SHADOW_BINANCE_DEMO_ENABLED === 'true') {
   app.use('/api/binance', adminBinanceRoutes)
 }
+
+if (process.env.SHADOW_BINANCE_DEMO_ENABLED === 'true') {
+  app.use('/api/binance', adminBinanceRoutes)
+}
 app.use('/api/admin/discover-control', adminDiscoverControlRoutes)
 app.use('/api/public', contentVersionsRoutes)
 app.use('/api/gifts', giftSpamGuard, giftsRoutes)
