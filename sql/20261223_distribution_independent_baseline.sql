@@ -21,9 +21,24 @@ with target as (
  select distinct r.story_id,r.actor_key from public.story_section_rank_events r join candidates c on c.story_id=r.story_id
  where r.event_date=p_day and r.section_key='you_might_like' and r.action='read'
 ), actors as (
- select e.audience_cohort,e.actor_key,bool_or(e.seen) seen,bool_or(e.seen and e.clicked and r.actor_key is not null) qualified
- from exposed e left join reads r on r.story_id=e.story_id and r.actor_key=e.actor_key
- group by e.audience_cohort,e.actor_key
+ select
+   e.audience_cohort,
+   e.story_id,
+   e.actor_key,
+   bool_or(e.seen) seen,
+   bool_or(
+     e.seen
+     and e.clicked
+     and r.actor_key is not null
+   ) qualified
+ from exposed e
+ left join reads r
+   on r.story_id = e.story_id
+   and r.actor_key = e.actor_key
+ group by
+   e.audience_cohort,
+   e.story_id,
+   e.actor_key
 )
 select a.audience_cohort,count(*) filter(where a.seen),count(*) filter(where a.qualified),false
 from actors a group by a.audience_cohort order by a.audience_cohort limit 8;
