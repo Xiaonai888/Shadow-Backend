@@ -1,0 +1,4 @@
+# Shadow Backend API reporter
+Run `node scripts/feature-sync-check.mjs` to validate the ledger; pass an ancestor commit SHA to compare changes. GitHub Actions runs on main pushes and PRs. No production requests or database access.
+
+Append records with changeId (unique), featureId (stable uppercase ID), kind (feature, bugfix, ui, performance, security, removal, internal), appImpact (required, review, none), summary (include request/response, authorization and compatibility changes where applicable), paths (repo-relative affected paths), tests (actual evidence or pending). Never claim a test passed without evidence. An empty initial ledger is not a completed audit. Unclassified paths are advisory; historical edits fail validation. The central collector and root AI instructions are installed in later stages. This is not OpenAPI/Pact testing. No automatic deployment.
