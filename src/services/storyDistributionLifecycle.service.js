@@ -141,7 +141,13 @@ export function evaluateStoryLifecycle({
 
     return {
       ...next,
-      status: stage >= 3 ? 'stable' : 'growing',
+            status:
+        impressions >=
+        STORY_LIFECYCLE_POLICY.audienceStages[
+          STORY_LIFECYCLE_POLICY.audienceStages.length - 1
+        ]
+          ? 'stable'
+          : 'growing',
       stage,
       failures: 0,
       performance: Math.min(
