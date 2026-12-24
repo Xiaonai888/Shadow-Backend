@@ -1,0 +1,2 @@
+// Public shell only; no withdrawal data or credentials embedded in HTML.
+export function miniAppPage(){return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shadow Withdrawal</title><link rel="stylesheet" href="./assets/paymentView.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script type="module" src="./assets/miniAppClient.js"></script></head><body><main id="withdrawal-root" aria-live="polite">Loading withdrawal…</main></body></html>`;}

@@ -1,0 +1,3 @@
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function parseWithdrawalStart(value){const m=/^(approve|reject)_([0-9a-f-]{36})$/.exec(String(value||''));if(!m||!UUID.test(m[2]))throw Error('Invalid withdrawal link.');return {mode:m[1],id:m[2].toLowerCase()};}
+export function buildWithdrawalMiniAppLink({bot,app,id,mode}){if(!/^[A-Za-z0-9_]{5,32}$/.test(bot)||!/^[A-Za-z0-9_]{3,64}$/.test(app))throw Error('Mini App configuration invalid.');const start=parseWithdrawalStart(`${mode}_${id}`);return `https://t.me/${bot}/${app}?startapp=${start.mode}_${start.id}`;}
