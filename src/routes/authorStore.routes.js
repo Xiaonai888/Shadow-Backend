@@ -86,6 +86,7 @@ import { deleteMyAuthorStoreTemporaryPdf } from '../controllers/authorStorePdfGu
 import authorStoreBookProofRoutes from './authorStoreBookProof.routes.js'
 import authorStoreBookShipmentRoutes from './authorStoreBookShipment.routes.js'
 import authorStoreCustomDeliveryRoutes from './authorStoreCustomDelivery.routes.js'
+import miniAppShell from '../telegramWithdrawal/miniAppShell.routes.js'
 
 const router = express.Router()
 
@@ -111,6 +112,7 @@ router.get('/me/categories', requireUser, getMyAuthorStoreCategories)
 router.get('/me/delivery-settings', requireUser, getMyAuthorStoreDeliverySettings)
 router.post('/telegram/webhook', handleAuthorStoreTelegramWebhook)
 
+router.use('/telegram/withdrawal-miniapp', miniAppShell)
 router.post(
   '/telegram/withdrawal-webhook',
   handleWithdrawalTelegramWebhook

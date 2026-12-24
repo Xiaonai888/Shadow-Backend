@@ -1,5 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { supabase } from '../config/supabase.js'
+import { withdrawalMiniAppActions } from '../telegramWithdrawal/reportActions.js'
+import { deliverWithdrawalQr } from '../telegramWithdrawal/qrDelivery.js'
 
 const TABLE = 'author_store_withdrawal_telegram_reports'
 const ADMIN = 'https://admin.shadowerabook.site/withdraw'
@@ -42,7 +44,7 @@ function webhookSecret() {
   return /^[A-Za-z0-9_-]{32,256}$/.test(value) ? value : ''
 }
 function nativeQrEnabled() {
-  return process.env.TELEGRAM_WITHDRAWAL_NATIVE_QR_ENABLED === 'true' && Boolean(webhookSecret())
+  return (process.env.TELEGRAM_WITHDRAWAL_NATIVE_QR_ENABLED === 'true' || process.env.TELEGRAM_WITHDRAWAL_PAYMENT_ENABLED === 'true') && Boolean(webhookSecret())
 }
 
 export function buildWithdrawalTelegramReport(withdrawal, snapshot, { nativeQr = nativeQrEnabled() } = {}) {
@@ -74,10 +76,16 @@ export function buildWithdrawalTelegramReport(withdrawal, snapshot, { nativeQr =
   const keyboard = []
   const action = (text, intent) => ({ text, url: adminUrl(withdrawal.id, status, intent) })
   if (qr) keyboard.push([nativeQr ? { text: '📷 View QR', callback_data: `wdqr:${withdrawal.id}` } : action('📷 View QR', 'qr')])
-  if (status === 'in_review') keyboard.push([action('✅ Approve', 'approve'), action('❌ Reject', 'reject')])
-  if (status === 'approved') {
-    keyboard.push([action('💳 Record Payment', 'payment')])
-    if (!withdrawal.paid_transaction_id && !withdrawal.paid_at && !withdrawal.paid_proof_url) keyboard.push([action('❌ Reject', 'reject')])
+  const miniAppRows = withdrawalMiniAppActions(withdrawal)
+  if (miniAppRows !== null) {
+    keyboard.push(...miniAppRows)
+  } else {
+    // Legacy mode remains available until the secured Telegram payment feature is enabled.
+    if (status === 'in_review') keyboard.push([action('✅ Approve', 'approve'), action('❌ Reject', 'reject')])
+    if (status === 'approved') {
+      keyboard.push([action('💳 Record Payment', 'payment')])
+      if (!withdrawal.paid_transaction_id && !withdrawal.paid_at && !withdrawal.paid_proof_url) keyboard.push([action('❌ Reject', 'reject')])
+    }
   }
   if (status === 'paid') keyboard.push([action('🧾 Payment Details', 'paid')])
   keyboard.push([{ text: '🔗 Open Web Admin', url: link }])
@@ -237,10 +245,10 @@ export function createWithdrawalTelegramWebhook({ db = supabase, api = call, ena
         catch (error) { if (!String(error.message).includes('message is not modified')) throw error }
       }
       await answer(action === 'wdqr' ? 'Opening QR…' : 'Returning to report…'); answered = true
-      const view = action === 'wdqr' ? buildWithdrawalQrView(latest) : null
-      if (view) {
-        try { await edit(view) }
-        catch { await edit(buildWithdrawalQrView(latest, { withImage: false })) }
+      if (action === 'wdqr') {
+        // Telegram Bot API supports sendPhoto, not rich_message in editMessageText.
+        // Keep the original report intact; admins can long-press to save the photo.
+        await deliverWithdrawalQr(api, chat, latest)
       } else {
         await edit(buildWithdrawalTelegramReport(latest, snapshot, { nativeQr: true }))
       }
