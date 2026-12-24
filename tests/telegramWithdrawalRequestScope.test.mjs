@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {verifyWithdrawalRequestScope,requireWithdrawalMode} from '../src/telegramWithdrawal/requestScope.js';
+const id='12345678-1234-1234-1234-123456789abc',botToken='test-token',now=1700000000000;
+const p=new URLSearchParams({auth_date:String(now/1000),user:JSON.stringify({id:123}),start_param:'approve_'+id});
+const secret=createHmac('sha256','WebAppData').update(botToken).digest();
+p.set('hash',createHmac('sha256',secret).update([...p].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>`${k}=${v}`).join('\n')).digest('hex'));
+const opts={botToken,now};
+test('signed scope accepted',()=>assert.equal(verifyWithdrawalRequestScope(p.toString(),{id},opts).mode,'approve'));
+test('different id rejected',()=>assert.throws(()=>verifyWithdrawalRequestScope(p.toString(),{id:'other'},opts)));
+test('different action rejected',()=>assert.throws(()=>requireWithdrawalMode(verifyWithdrawalRequestScope(p.toString(),{id},opts),'reject')));

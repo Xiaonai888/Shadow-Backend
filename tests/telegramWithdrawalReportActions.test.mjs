@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { withdrawalMiniAppActions } from '../src/telegramWithdrawal/reportActions.js';
+const w={id:'12345678-1234-1234-1234-123456789abc',status:'approved'};
+const env={TELEGRAM_WITHDRAWAL_PAYMENT_ENABLED:'true',TELEGRAM_WITHDRAWAL_BOT_USERNAME:'shadowwithdrawalnotifybot',TELEGRAM_WITHDRAWAL_MINI_APP_NAME:'withdrawal'};
+test('disabled by default',()=>assert.equal(withdrawalMiniAppActions(w,{}),null));
+test('approved recovery uses Approve',()=>assert.equal(withdrawalMiniAppActions(w,env)[0][0].text,'✅ Approve'));
+test('recorded transfer cannot reject',()=>assert.equal(withdrawalMiniAppActions({...w,paid_transaction_id:'x'},env).length,1));
+test('paid has no mutation links',()=>assert.deepEqual(withdrawalMiniAppActions({...w,status:'paid'},env),[]));
+test('missing config fails closed',()=>assert.throws(()=>withdrawalMiniAppActions(w,{TELEGRAM_WITHDRAWAL_PAYMENT_ENABLED:'true'})));
