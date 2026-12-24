@@ -4,9 +4,14 @@ import {createPositionEventIngest} from './positionEventIngest.mjs';
 import {createPositionOrderVerifier} from './positionOrderVerifier.mjs';
 import {createVerifiedOrderRelease} from './verifiedOrderRelease.mjs';
 import {createOrderRecoveryStore} from './orderRecoveryStore.mjs';
-// One snapshot per recovery attempt, never shared across accounts or attempts.
+import {assessRecoveryEvidence} from './recoveryEvidenceGate.mjs';
+import {assertRecoveryReleaseInvariant} from './recoveryReleaseInvariant.mjs';
+
+// One explicit central recovery attempt, using one exchange snapshot and one
+// account-scoped credential lookup. No independent retry, worker or submitter.
+// Missing SQL 111 evidence fields fail closed; never release an ambiguous order.
 export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now}) {
- let snapshot,credential,scope;
+ let snapshot,credential,scope,market,proof;
  const key=r=>JSON.stringify([r.account_id,r.id,r.symbol,r.side]);
  const sharedProbe=async args=>{
   const k=key(args.order);
@@ -20,10 +25,76 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
   credential??={id,value:Promise.resolve().then(()=>credentialsFor(id))};
   return credential.value;
  };
+ const sharedMarket=async symbol=>{
+  if(market&&market.symbol!==symbol)throw Error('MARKET_SCOPE_MISMATCH');
+  if(!market)market={symbol,value:Promise.resolve().then(()=>marketFor(symbol))};
+  return structuredClone(await market.value);
+ };
+
+ const accounting=createFillReconciliation({client,probe:sharedProbe,credentialsFor:sharedCredentials});
+ const ingest=createPositionEventIngest({client,probe:sharedProbe,
+   credentialsFor:sharedCredentials,marketFor:sharedMarket,clock});
+ const verify=createPositionOrderVerifier(client);
+ const release=createVerifiedOrderRelease(client);
+
+ const guardedAccounting={async run(row){
+  // A reservation lacking durable state/quantity never reaches a write RPC.
+  if(!['RESERVED','UNKNOWN'].includes(row?.state)||typeof row?.quantity!=='string')
+   return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+  try {
+   const credentials=await sharedCredentials(row.account_id);
+   if(!credentials)throw Error('NO_CREDENTIALS');
+   const [packet,marketRules]=await Promise.all([
+     sharedProbe({order:row,credentials}),sharedMarket(row.symbol)
+   ]);
+   if(!marketRules||marketRules.base+marketRules.quote!==row.symbol)
+    throw Error('INVALID_MARKET');
+   const evidence=assessRecoveryEvidence({reservation:row,order:packet?.order,
+     trades:packet?.trades,baseAsset:marketRules.base});
+   if(evidence.status!=='EVIDENCE_COMPLETE_REQUIRES_LEDGER_VERIFICATION')
+    return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+   proof={scope:key(row),accountId:row.account_id,reservationId:row.id,
+     exchangeStatus:packet.order.status,evidence,
+     accounting:null,ingestion:null,positionVerification:null};
+   const checked=await accounting.run(row);
+   proof.accounting=checked;
+   return checked;
+  }catch{return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}
+ }};
+ const guardedIngest={async run(row){
+  if(!proof||proof.scope!==key(row)||proof.accounting?.status!=='ACCOUNTED')
+   return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+  const checked=await ingest.run(row);
+  proof.ingestion=checked;
+  return checked;
+ }};
+ const guardedVerify=async ids=>{
+  if(!proof||proof.accounting?.status!=='ACCOUNTED'||proof.ingestion?.status!=='RECORDED')
+   return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+  const checked=await verify(ids);
+  proof.positionVerification=checked;
+  return checked;
+ };
+ const guardedRelease=async ids=>{
+  if(!proof||proof.accountId!==ids.accountId||proof.reservationId!==ids.reservationId)
+   return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+  const guard=assertRecoveryReleaseInvariant(proof);
+  if(guard.status!=='DATABASE_ATOMIC_RELEASE_STILL_REQUIRED')
+   return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+  // This existing RPC rechecks the position ledger under database locks.
+  return release(ids);
+ };
+
  const core=createCentralRecovery({store:createOrderRecoveryStore(client),
- accounting:createFillReconciliation({client,probe:sharedProbe,credentialsFor:sharedCredentials}),
- ingest:createPositionEventIngest({client,probe:sharedProbe,credentialsFor:sharedCredentials,marketFor,clock}),
- verify:createPositionOrderVerifier(client),release:createVerifiedOrderRelease(client),clock});
+  accounting:guardedAccounting,ingest:guardedIngest,
+  verify:guardedVerify,release:guardedRelease,clock});
  let running;
- return {run(){if(running)return running;running=core.run().finally(()=>{snapshot=credential=scope=undefined;running=undefined;});return running;}};
+ return {run(){
+  if(running)return running;
+  running=core.run().finally(()=>{
+   snapshot=credential=scope=market=proof=undefined;
+   running=undefined;
+  });
+  return running;
+ }};
 }
