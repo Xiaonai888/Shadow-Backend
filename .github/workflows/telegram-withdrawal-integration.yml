@@ -1,0 +1,56 @@
+name: Install Telegram Withdrawal Mini App Routes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: telegram-withdrawal-integration
+  cancel-in-progress: false
+
+jobs:
+  integrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check required source files
+        run: |
+          test -f src/telegramWithdrawal/secureApi.routes.js
+          test -f src/telegramWithdrawal/miniAppShell.routes.js
+          test -f src/telegramWithdrawal/paymentView.js
+          test -f src/telegramWithdrawal/receiptImage.js
+          test -f src/telegramWithdrawal/miniAppClient.js
+          test -f src/telegramWithdrawal/reportActions.js
+          test -f src/telegramWithdrawal/qrDelivery.js
+      - name: Run integration tests
+        run: node --test tests/telegramWithdrawalIntegration.test.mjs
+      - name: Patch existing routes and Telegram report
+        run: node scripts/apply-telegram-withdrawal-integration.mjs
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/routes/authorStore.routes.js
+          node --check src/services/withdrawalTelegramReport.service.js
+          node --check src/telegramWithdrawal/secureApi.routes.js
+          node --check src/telegramWithdrawal/miniAppClient.js
+          node --check src/telegramWithdrawal/paymentView.js
+          node --check src/telegramWithdrawal/receiptImage.js
+      - name: Commit integration only after tests pass
+        shell: bash
+        run: |
+          if ! git diff --quiet -- src/routes/authorStore.routes.js src/services/withdrawalTelegramReport.service.js; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add src/routes/authorStore.routes.js src/services/withdrawalTelegramReport.service.js
+            git commit -m 'Integrate protected Telegram Store withdrawal Mini App routes'
+            git push
+          else
+            echo 'Integration already installed; nothing to commit.'
+          fi
