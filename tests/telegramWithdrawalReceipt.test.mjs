@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {validateReceipt,uploadReceiptDirect} from '../src/telegramWithdrawal/receiptImage.js';
+const file={type:'image/png',size:1000,name:'receipt.png'};
+const origin='https://receipts.example.com';
+const base={allowedOrigins:[origin],prepare:async()=>({uploadUrl:origin+'/signed',uploadToken:'token'}),finalize:async x=>x,fetchImpl:async()=>({ok:true})};
+test('reject invalid image',()=>assert.throws(()=>validateReceipt({...file,type:'text/html'})));
+test('reject oversized image',()=>assert.throws(()=>validateReceipt({...file,size:99999999})));
+test('direct upload then finalize',async()=>{let put=false;const result=await uploadReceiptDirect(file,{...base,fetchImpl:async(u,o)=>{assert.equal(o.method,'PUT');assert.equal(o.credentials,'omit');assert.equal(o.body,file);put=true;return {ok:true}},finalize:async x=>{assert.ok(put);return x}});assert.equal(result.upload_token,'token')});
+test('reject unexpected origin',async()=>assert.rejects(uploadReceiptDirect(file,{...base,prepare:async()=>({uploadUrl:'https://other.example/signed',uploadToken:'token'})})));
+test('failed upload never finalizes',async()=>assert.rejects(uploadReceiptDirect(file,{...base,fetchImpl:async()=>({ok:false}),finalize:async()=>assert.fail()})));
+test('saved receipt skips upload',async()=>assert.equal((await uploadReceiptDirect(file,{...base,prepare:async()=>({already_saved:true,receipt_path:'saved'}),fetchImpl:async()=>assert.fail()})).receipt_path,'saved'));
