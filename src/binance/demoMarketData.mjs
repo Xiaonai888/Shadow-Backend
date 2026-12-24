@@ -9,6 +9,17 @@ export function createDemoMarketData({fetcher=fetch,clock=Date.now}={}){
  // Conservative: require compatible steps, use stricter bounds.
  const step=units(m.stepSize)>units(lot.stepSize)?m.stepSize:lot.stepSize;const other=units(m.stepSize)>units(lot.stepSize)?units(lot.stepSize):units(m.stepSize);if(units(step)<=0n||other>0n&&units(step)%other!==0n)throw Error('STEP_UNSUPPORTED');
  const minQty=units(m.minQty)>units(lot.minQty)?m.minQty:lot.minQty;const maxQty=units(m.maxQty)>0n&&units(m.maxQty)<units(lot.maxQty)?m.maxQty:lot.maxQty;units(n.minNotional);hit={at:clock(),rules:{base:s.baseAsset,quote:s.quoteAsset,step,minQty,maxQty,minNotional:n.minNotional}};if(cache.size>=20)cache.delete(cache.keys().next().value);cache.set(symbol,hit);}
- const at=clock(),p=await get('/api/v3/ticker/bookTicker',symbol);if(p.symbol!==symbol||units(p.bidPrice)<=0n||units(p.askPrice)<units(p.bidPrice))throw Error('PRICE_INVALID');return {...hit.rules,bid:p.bidPrice,ask:p.askPrice,at};
+ // Binance Spot Testnet bookTicker has no exchange event timestamp. Capture
+ // ONLY the local server request/receive interval, not an exchange event time.
+ const quoteRequestedAt=clock();
+ if(!Number.isSafeInteger(quoteRequestedAt)||quoteRequestedAt<0)throw Error('INVALID_CLOCK');
+ const p=await get('/api/v3/ticker/bookTicker',symbol);
+ const quoteReceivedAt=clock();
+ if(!Number.isSafeInteger(quoteReceivedAt)||quoteReceivedAt<quoteRequestedAt||
+    quoteReceivedAt-quoteRequestedAt>2000)throw Error('QUOTE_REQUEST_STALE');
+ if(p?.symbol!==symbol||units(p.bidPrice)<=0n||units(p.askPrice)<units(p.bidPrice))throw Error('PRICE_INVALID');
+ return {...hit.rules,symbol,bid:p.bidPrice,ask:p.askPrice,at:quoteReceivedAt,
+   quoteRequestedAt,quoteReceivedAt,quoteSource:'TESTNET_BOOK_TICKER',
+   quoteTimestampBasis:'SERVER_RECEIVE'};
  }finally{busy=false;}};
 }

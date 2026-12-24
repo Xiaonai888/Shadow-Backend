@@ -6,7 +6,7 @@ import { createProtectiveExitReservation } from './decisionEngine/runtime/protec
  * Default production store is protective-only. No generic BUY/SELL fallback.
  * This is an internal reservation adapter, not authorization to submit orders.
  */
-export function createDemoAtomicStore(client) {
+export function createDemoAtomicStore(client, { quoteFor, clock = Date.now } = {}) {
   // Validate at call time so a disabled runtime can be constructed without a DB client.
   return Object.freeze({
     async reserve(input) {
@@ -19,7 +19,7 @@ export function createDemoAtomicStore(client) {
         return r.status === 'DRAFT_RESERVED_NOT_ARMED';
       }
       if (intent.side === 'SELL' && protection.kind === 'EXIT_TRIGGER') {
-        const r = await createProtectiveExitReservation(client).reserve({
+        const r = await createProtectiveExitReservation(client, {quoteFor,clock}).reserve({
           accountId: intent.accountId,
           entryReservationId: protection.entryReservationId,
           symbol: intent.symbol,

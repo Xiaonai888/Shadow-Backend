@@ -21,8 +21,8 @@ const deny = status => Object.freeze({status, executionAllowed: false});
  * OFF by default. Production's default store ONLY accepts atomic protected
  * reservations, and an independent reviewed approval callback is REQUIRED.
  * The reviewed callback is deliberately not implemented or enabled by this batch:
- * exchange quote provenance, fill semantics, partial fills and recovery remain
- * unverified. Do not connect a browser request to this runtime.
+ * exchange-side quote event timing, fill semantics, partial fills and recovery remain
+ * unverified. The testnet quote reader provides only bounded SERVER receipt timing. Do not connect a browser request to this runtime.
  * Test seams using an explicitly injected reservationStore retain legacy behavior
  * to preserve existing test contracts; they must never be used by production.
  */
@@ -62,7 +62,7 @@ export function createDemoTradingRuntime({
   const market = marketFor ?? createDemoMarketData({fetcher, clock});
   const balance = balanceFor ?? createDemoBalanceData({fetcher, clock});
   const position = positionFor ?? createDemoPositionProvider({stateFor: riskState});
-  const reservation = reservationStore ?? createDemoAtomicStore(client);
+  const reservation = reservationStore ?? createDemoAtomicStore(client, {quoteFor: market, clock});
   const submitOrder = submit ?? createDemoOrderSubmit({fetcher, clock});
   const unknown = markUnknown ?? createOrderRecoveryStore(client).markUnknown;
 
