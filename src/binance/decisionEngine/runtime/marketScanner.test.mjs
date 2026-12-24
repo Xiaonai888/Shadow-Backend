@@ -68,3 +68,17 @@ test('concurrent scan is rejected and does not start duplicate HTTP requests',as
   assert.equal((await first).status,'SCAN_COMPLETE');
   assert.equal(a.counters().loads,2);
 });
+
+test('stop after awaiting first HTTP reply prevents ingest and research and skips remaining pairs',async()=>{
+  let stop=false,release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const a=fixtures({enabled:()=>!stop,load:async({symbol})=>{await pending;return packet(symbol);}});
+  const scan=a.scanner.scan(args);
+  stop=true;release();
+  const response=await scan;
+  assert.equal(response.status,'SCAN_COMPLETE');
+  assert.deepEqual(response.items.map(x=>x.status),['STOPPED']);
+  assert.equal(response.items[0].executionAllowed,false);
+  assert.deepEqual(a.counters(),{loads:1,markets:1,disconnected:1,analyzed:0});
+  assert.equal((await a.scanner.scan(args)).status,'DISABLED');
+});

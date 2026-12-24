@@ -8,6 +8,7 @@ const result = (status, extra = {}) => Object.freeze({ status, researchOnly: tru
  * On-demand scanner, not scheduled or connected to execution.
  * Inject EXISTING MarketState as marketFor and EXISTING scanResearchSignal as researchFor.
  * No new strategy, risk decision, order path, or database consumer is created.
+ * A stop that arrives during a pending market read prevents data ingestion/research.
  */
 export function createMarketScanner({ dataFor, marketFor, researchFor, enabled = () => false, clock = Date.now } = {}) {
   if (typeof dataFor?.load !== 'function' || typeof marketFor !== 'function' ||
@@ -33,17 +34,19 @@ export function createMarketScanner({ dataFor, marketFor, researchFor, enabled =
       if (lastStart !== null && now < lastStart) return result('CLOCK_REGRESSED');
       if (lastStart !== null && now - lastStart < WINDOW_MS) return result('THROTTLED');
       busy = true;
-      lastStart = now; // Even failed scans consume the cooldown. No retry loop.
+      lastStart = now; // Even failed/stopped scans consume the cooldown. No retry loop.
       try {
         const items = [];
         for (const symbol of symbols) {
           let market;
           try {
-            // Fail closed when manually stopped while scanning. No further HTTP.
             if (enabled() !== true) { items.push(result('STOPPED', { symbol })); break; }
             market = marketFor({ symbols: [symbol], limit: 300, maxAgeMs: 15000, maxFutureMs: 0 });
             const generation = market.connect();
             const packet = await dataFor.load({ symbol, interval, limit: 300 });
+            // Network is an async boundary: a manual stop may have arrived while
+            // awaiting Testnet. Never ingest/research a response after that stop.
+            if (enabled() !== true) { items.push(result('STOPPED', { symbol })); break; }
             if (packet?.symbol !== symbol || packet.interval !== interval ||
                 packet.researchOnly !== true || packet.executionAllowed !== false ||
                 !Array.isArray(packet.candles) || packet.candles.length < 50 || packet.candles.length > 300 ||
@@ -53,7 +56,9 @@ export function createMarketScanner({ dataFor, marketFor, researchFor, enabled =
                 packet.quote.eventMs > feedAt || feedAt - packet.quote.eventMs > 15000) throw Error('STALE_MARKET_PACKET');
             for (const candle of packet.candles) market.candle(generation, candle, feedAt);
             market.quote(generation, packet.quote, feedAt);
+            if (enabled() !== true) { items.push(result('STOPPED', { symbol })); break; }
             const analysis = researchFor({ market, symbol, interval, nowMs: feedAt, marketConfig, strategyConfig });
+            if (enabled() !== true) { items.push(result('STOPPED', { symbol })); break; }
             if (analysis?.executionAllowed !== false || analysis.researchOnly !== true ||
                 analysis.symbol !== symbol || analysis.interval !== interval) throw Error('INVALID_RESEARCH_RESULT');
             const lastClose = Math.floor(feedAt / intervalMs(interval)) * intervalMs(interval) - 1;

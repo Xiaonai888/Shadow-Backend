@@ -58,3 +58,25 @@ test('invalid dependencies and executable forged research response fail closed',
   assert.equal(report.items[0].status, 'MARKET_UNAVAILABLE');
   assert.equal(report.executionAllowed, false);
 });
+
+test('stop while awaiting market fetch is preserved as STOPPED in final preview report',async()=>{
+  let running=true,release;
+  const pending=new Promise(resolve=>{release=resolve;});
+  let candleCalls=0,researchCalls=0,disconnects=0;
+  const runtime=createResearchRuntimeAssembly({
+    dataFor:{async load({symbol,interval}){await pending;return {symbol,interval,researchOnly:true,executionAllowed:false,candles:Array.from({length:50},()=>({})),quote:{symbol,eventMs:900000,bid:'1',ask:'2'}};}},
+    marketFor:()=>({connect:()=>1,candle(){candleCalls++;},quote(){},disconnect(){disconnects++;}}),
+    researchFor:()=>{researchCalls++;throw Error('MUST_NOT_RESEARCH');},
+    scopeFor:scope,enabled:()=>running,clock:()=>900000,
+  });
+  const preview=runtime.preview();
+  // Let bridge's async scope resolution and scanner's pending read begin.
+  await Promise.resolve();
+  await Promise.resolve();
+  running=false;release();
+  const r=await preview;
+  assert.equal(r.status,'RESEARCH_REPORT_READY');
+  assert.equal(r.items[0].status,'STOPPED');
+  assert.equal(r.executionAllowed,false);
+  assert.deepEqual([candleCalls,researchCalls,disconnects],[0,0,1]);
+});
