@@ -9,3 +9,24 @@ test('account switch busy propagated',async()=>{const x=setup({error:{message:'A
 test('unknown errors sanitized',async()=>{const x=setup({error:{message:'private details'}});await assert.rejects(x.store.selectActive(id),/^Error: ACCOUNT_STORE_FAILED$/);});
 test('invalid UUID rejected before database access',async()=>{await assert.rejects(setup({}).store.disconnect('-'.repeat(36)),/INVALID_ID/);});
 test('false RPC result fails closed',async()=>{await assert.rejects(setup({data:false}).store.insert({id}),/ACCOUNT_STORE_FAILED/);});
+
+test('null or malformed active account result cannot report success',async()=>{
+  for(const data of [null,false,'not-uuid','00000000-0000-4000-8000-000000000000']){
+    const x=setup({data,error:null});
+    await assert.rejects(x.store.selectActive(id),/^Error: ACCOUNT_STORE_FAILED$/);
+  }
+});
+test('valid active selection requires exact target account',async()=>{
+  const x=setup({data:id.toUpperCase(),error:null});
+  assert.equal(await x.store.selectActive(id),id.toUpperCase());
+  assert.deepEqual(x.calls,[['binance_bot_select_account',{p_id:id}]]);
+});
+test('invalid active selection ID never touches the database',async()=>{
+  const x=setup({data:id});
+  await assert.rejects(x.store.selectActive('wrong'),/^Error: INVALID_ID$/);
+  assert.equal(x.calls.length,0);
+});
+test('missing transport data fails closed',async()=>{
+  const x=setup({error:null});
+  await assert.rejects(x.store.selectActive(id),/^Error: ACCOUNT_STORE_FAILED$/);
+});
