@@ -13,4 +13,14 @@ jobs:
         with:
           node-version: '22'
       - run: node --check src/routes/adminBinance.routes.js
-      - run: node --test src/binance/*.test.mjs
+      - name: Run all Binance offline tests recursively
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t tests < <(find src/binance -type f -name '*.test.mjs' -print0 | sort -z)
+          if (( ${#tests[@]} == 0 )); then
+            echo 'No Binance tests found' >&2
+            exit 1
+          fi
+          printf 'Discovered %s test files\n' "${#tests[@]}"
+          node --test "${tests[@]}"
