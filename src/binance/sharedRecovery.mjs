@@ -10,7 +10,10 @@ import {assertRecoveryReleaseInvariant} from './recoveryReleaseInvariant.mjs';
 // One explicit central recovery attempt, using one exchange snapshot and one
 // account-scoped credential lookup. No independent retry, worker or submitter.
 // Missing SQL 111 evidence fields fail closed; never release an ambiguous order.
-export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now}) {
+// Atomic protective continuation is opt-in ONLY after SQL 118 staging review.
+export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now,
+  atomicProtectiveRelease=false}) {
+ if(typeof atomicProtectiveRelease!=='boolean')throw Error('INVALID_PROTECTIVE_RELEASE_CONFIG');
  let snapshot,credential,scope,market,proof;
  const key=r=>JSON.stringify([r.account_id,r.id,r.symbol,r.side]);
  const sharedProbe=async args=>{
@@ -38,7 +41,6 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
  const release=createVerifiedOrderRelease(client);
 
  const guardedAccounting={async run(row){
-  // A reservation lacking durable state/quantity never reaches a write RPC.
   if(!['RESERVED','UNKNOWN'].includes(row?.state)||typeof row?.quantity!=='string')
    return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
   try {
@@ -81,8 +83,15 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
   const guard=assertRecoveryReleaseInvariant(proof);
   if(guard.status!=='DATABASE_ATOMIC_RELEASE_STILL_REQUIRED')
    return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
-  // This existing RPC rechecks the position ledger under database locks.
-  return release(ids);
+  if(!atomicProtectiveRelease)return release(ids);
+  // One SQL transaction releases and binds/arms/finalizes the verified order.
+  // No silent fallback: missing SQL 118 must NOT bypass protective integrity.
+  try {
+   const {data,error}=await client.schema('public').rpc('binance_bot_release_and_continue_protective',{
+    p_account:ids.accountId,p_reservation:ids.reservationId,
+   });
+   return {status:!error&&data===true?'RELEASED':'RECONCILIATION_REQUIRED',executionAllowed:false};
+  }catch{return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}
  };
 
  const core=createCentralRecovery({store:createOrderRecoveryStore(client),

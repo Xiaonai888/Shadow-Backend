@@ -10,31 +10,33 @@ const trade={id:1,orderId:7,symbol:'BTCUSDT',isBuyer:true,qty:'1',quoteQty:'10',
 const fill={order:{clientOrderId:id,symbol:'BTCUSDT',side:'BUY',orderId:7,
  status:'FILLED',executedQty:'1',cummulativeQuoteQty:'10'},trades:[trade]};
 
-function setup({reservation=row,packet=fill,failRpc='',market={base:'BTC',quote:'USDT'}}={}){
+function setup({reservation=row,packet=fill,failRpc='',market={base:'BTC',quote:'USDT'},
+ atomicProtectiveRelease=false,atomicResponse={data:true}}={}){
  let timestamp=now,probes=0,creds=0,markets=0;
  const calls=[];
- const client={schema:()=>({rpc:async(name)=>{
-  calls.push(name);
+ const client={schema:()=>({rpc:async(name,args)=>{
+  calls.push({name,args});
   if(name===failRpc)return {error:{message:'mock failure'},data:null};
   if(name==='binance_bot_pending_order')return {data:[reservation]};
+  if(name==='binance_bot_release_and_continue_protective')return atomicResponse;
   return {data:true};
  }})};
- const recovery=createSharedRecovery({client,clock:()=>timestamp,
+ const recovery=createSharedRecovery({client,clock:()=>timestamp,atomicProtectiveRelease,
   credentialsFor:async()=>{creds++;return {apiKey:'local-mock',secret:'local-mock'};},
   marketFor:async()=>{markets++;return market;},
   probe:async()=>{probes++;if(packet instanceof Error)throw packet;return packet;}});
- return {recovery,calls,counts:()=>({probes,creds,markets}),advance:()=>timestamp+=300000};
+ return {recovery,calls,methods:()=>calls.map(x=>x.name),counts:()=>({probes,creds,markets}),advance:()=>timestamp+=300000};
 }
 const releaseRpc='binance_bot_release_verified_order';
+const atomicRpc='binance_bot_release_and_continue_protective';
 const fillRpc='binance_bot_record_fill_summary';
 const eventRpc='binance_bot_apply_position_trade';
 
-// One explicit check reuses the existing central coordinator and ledger RPCs.
 test('full BUY with base-asset commission is reconciled once',async()=>{
  const s=setup();assert.equal((await s.recovery.run()).status,'RELEASED');
  assert.deepEqual(s.counts(),{probes:1,creds:1,markets:1});
- assert.equal(s.calls.filter(x=>x===releaseRpc).length,1);
- assert.equal(s.calls.filter(x=>x===eventRpc).length,1);
+ assert.equal(s.methods().filter(x=>x===releaseRpc).length,1);
+ assert.equal(s.methods().filter(x=>x===eventRpc).length,1);
 });
 test('single flight and existing five-minute cooldown remain unchanged',async()=>{
  const s=setup();const one=s.recovery.run();assert.equal(one,s.recovery.run());
@@ -55,24 +57,25 @@ for(const [label,reservation,packet] of [
  ['overfilled reservation',{...row,quantity:'0.5'},fill],
  ]){
  test(label+' keeps reservation unresolved',async()=>{
-  const s=setup({reservation,packet});
+  const s=setup({reservation,packet,atomicProtectiveRelease:true});
   assert.equal((await s.recovery.run()).status,'RECONCILIATION_REQUIRED');
-  assert.equal(s.calls.includes(releaseRpc),false);
-  assert.equal(s.calls.includes(eventRpc),false);
-  assert.equal(s.calls.includes(fillRpc),false);
+  assert.equal(s.methods().includes(releaseRpc),false);
+  assert.equal(s.methods().includes(atomicRpc),false);
+  assert.equal(s.methods().includes(eventRpc),false);
+  assert.equal(s.methods().includes(fillRpc),false);
  });
 }
 for(const rpc of [fillRpc,eventRpc,'binance_bot_verify_position_order',releaseRpc]){
  test(rpc+' failure never reports release',async()=>{
   const s=setup({failRpc:rpc});
   assert.equal((await s.recovery.run()).status,'RECONCILIATION_REQUIRED');
-  if(rpc!==releaseRpc)assert.equal(s.calls.includes(releaseRpc),false);
+  if(rpc!==releaseRpc)assert.equal(s.methods().includes(releaseRpc),false);
  });
 }
 test('wrong market stops before writes',async()=>{
  const s=setup({market:{base:'ETH',quote:'USDT'}});
  assert.equal((await s.recovery.run()).status,'RECONCILIATION_REQUIRED');
- assert.equal(s.calls.includes(fillRpc),false);
+ assert.equal(s.methods().includes(fillRpc),false);
 });
 test('SELL full fill uses same recovery path, not a new submitter',async()=>{
  const sell={...row,side:'SELL'};
@@ -80,5 +83,31 @@ test('SELL full fill uses same recovery path, not a new submitter',async()=>{
  const trades=[{...trade,isBuyer:false,commissionAsset:'USDT'}];
  const s=setup({reservation:sell,packet:{order,trades}});
  assert.equal((await s.recovery.run()).status,'RELEASED');
- assert.equal(s.calls.includes(releaseRpc),true);
+ assert.equal(s.methods().includes(releaseRpc),true);
+});
+// Batch 118: the switch is deliberately OFF by default, and the reviewed atomic
+// RPC is only reached after every original accounting/release gate has passed.
+test('atomic mode sends one scoped SQL RPC instead of legacy release',async()=>{
+ const s=setup({atomicProtectiveRelease:true});
+ assert.equal((await s.recovery.run()).status,'RELEASED');
+ assert.equal(s.methods().includes(releaseRpc),false);
+ assert.equal(s.methods().filter(x=>x===atomicRpc).length,1);
+ assert.deepEqual(s.calls.find(x=>x.name===atomicRpc).args,
+  {p_account:account,p_reservation:id});
+});
+for(const atomicResponse of [{data:false},{error:{message:'failed'},data:null}]){
+ test('failed atomic transaction never falls back to unprotected release',async()=>{
+  const s=setup({atomicProtectiveRelease:true,atomicResponse});
+  assert.equal((await s.recovery.run()).status,'RECONCILIATION_REQUIRED');
+  assert.equal(s.methods().includes(releaseRpc),false);
+  assert.equal(s.methods().filter(x=>x===atomicRpc).length,1);
+ });
+}
+test('missing atomic SQL fails closed, never falls back',async()=>{
+ const s=setup({atomicProtectiveRelease:true,failRpc:atomicRpc});
+ assert.equal((await s.recovery.run()).status,'RECONCILIATION_REQUIRED');
+ assert.equal(s.methods().includes(releaseRpc),false);
+});
+test('invalid opt-in option rejected instead of coercing strings',()=>{
+ assert.throws(()=>createSharedRecovery({atomicProtectiveRelease:'true'}),/INVALID_PROTECTIVE_RELEASE_CONFIG/);
 });
