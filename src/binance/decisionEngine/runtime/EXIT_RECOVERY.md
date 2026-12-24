@@ -1,0 +1,2 @@
+# Exit recovery boundary
+Add-only offline guard. Requires trusted server normalization of exact ledger revision and existing protectiveExitPreview result. Never authorizes or submits orders, arms protection, or performs recovery writes. Existing recovery and runtime remain unchanged. Actual atomic exit reservation, fresh quote and quantity validation, partial fills, and runtime integration remain required. Rollback: remove these five files. Run node --test src/binance/decisionEngine/runtime/exitRevision.test.mjs src/binance/decisionEngine/runtime/exitRecoveryGate.test.mjs.
