@@ -1,5 +1,5 @@
 import {orderIntent} from './orderIntent.mjs';
-// Internal primitive only. Caller must enforce risk policy before invoking.
+// Internal primitive only; protected reservation is never an execution permit.
 export function createDemoOrderExecution({enabled=()=>false,safety,credentialsFor,submit,markUnknown}){
  let busy=false;
  const result=(status,orderId)=>({status,...(orderId?{orderId}:{}),executionAllowed:false});
@@ -11,7 +11,9 @@ export function createDemoOrderExecution({enabled=()=>false,safety,credentialsFo
    intent=orderIntent(input);
    const credentials=await credentialsFor(intent.accountId);
    if(enabled()!==true)return result('DISABLED');
-   const reserved=await safety.reserve(intent);
+   const context=input?.protection;
+   const request=context===undefined?intent:Object.freeze({...intent,protection:context});
+   const reserved=await safety.reserve(request);
    if(reserved?.status!=='RESERVED'||reserved.orderId!==intent.id)return result('BLOCKED');
    // Keep the durable reservation on every outcome, including timeout or rejection.
    let status='RECONCILIATION_REQUIRED';

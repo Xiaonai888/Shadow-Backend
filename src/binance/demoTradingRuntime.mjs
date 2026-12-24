@@ -18,10 +18,13 @@ import {createAccountStore} from './accountStore.mjs';
 const deny = status => Object.freeze({status, executionAllowed: false});
 
 /**
- * One internal, on-demand Spot Testnet execution path.
- * NOT mounted to HTTP, NOT scheduled, and OFF by default.
- * Inputs must originate from a trusted server-side decision, never a request body.
- * No live Binance endpoint is used by the provided exchange adapters.
+ * OFF by default. Production's default store ONLY accepts atomic protected
+ * reservations, and an independent reviewed approval callback is REQUIRED.
+ * The reviewed callback is deliberately not implemented or enabled by this batch:
+ * exchange quote provenance, fill semantics, partial fills and recovery remain
+ * unverified. Do not connect a browser request to this runtime.
+ * Test seams using an explicitly injected reservationStore retain legacy behavior
+ * to preserve existing test contracts; they must never be used by production.
  */
 export function createDemoTradingRuntime({
   client,
@@ -29,9 +32,10 @@ export function createDemoTradingRuntime({
   policyFor,
   enabled = () => false,
   executionEnabled = () => false,
+  protectiveExecutionEnabled = () => false,
+  reviewedExecutionFor,
   fetcher = fetch,
   clock = Date.now,
-  // Test seams; production callers should use the default adapters.
   activeAccount,
   credentialsFor,
   marketFor,
@@ -43,9 +47,15 @@ export function createDemoTradingRuntime({
   markUnknown
 } = {}) {
   if (typeof policyFor !== 'function' || typeof enabled !== 'function' ||
-      typeof executionEnabled !== 'function') throw Error('RUNTIME_CONFIGURATION_REQUIRED');
+      typeof executionEnabled !== 'function' || typeof protectiveExecutionEnabled !== 'function' ||
+      (reviewedExecutionFor !== undefined && typeof reviewedExecutionFor !== 'function')) {
+    throw Error('RUNTIME_CONFIGURATION_REQUIRED');
+  }
 
-  const gate = () => enabled() === true && executionEnabled() === true;
+  const production = reservationStore == null;
+  // In production a third gate and audited evidence are mandatory for all orders.
+  const gate = () => enabled() === true && executionEnabled() === true &&
+    (!production || protectiveExecutionEnabled() === true);
   const active = activeAccount ?? createActiveAccount({store: createAccountStore(client)});
   const credentials = credentialsFor ?? createRecoveryCredentials({client, vault});
   const riskState = stateFor ?? createDemoRiskState({client, clock});
@@ -56,6 +66,17 @@ export function createDemoTradingRuntime({
   const submitOrder = submit ?? createDemoOrderSubmit({fetcher, clock});
   const unknown = markUnknown ?? createOrderRecoveryStore(client).markUnknown;
 
+  // Only a separate, server-side review may authorize a protected testnet order.
+  // Merely presenting a researchOnly plan or EXIT_PREVIEW is NEVER sufficient.
+  const reviewed = async (intent, protection) => {
+    if (!production) return true; // Explicit test-only injected store.
+    if (!gate() || !protection || typeof protection !== 'object' ||
+        protection.kind !== (intent.side === 'BUY' ? 'ENTRY_DRAFT' : 'EXIT_TRIGGER') ||
+        typeof reviewedExecutionFor !== 'function') return false;
+    try { return (await reviewedExecutionFor({intent,protection})) === true && gate(); }
+    catch { return false; }
+  };
+
   const snapshotFor = createDemoRiskSnapshot({
     marketFor: market,
     balanceFor: balance,
@@ -65,8 +86,6 @@ export function createDemoTradingRuntime({
   });
   const safety = createOrderSafety({store: reservation, activeAccount: active, enabled: gate});
 
-  // Never submit on a stale account/stop state, even after a successful reservation.
-  // A stop occurring AFTER this check cannot cancel an already in-flight exchange order.
   const checkedSubmit = async (intent, secret) => {
     if (!gate()) throw Error('TRADING_STOPPED');
     if ((await active.current())?.id !== intent.accountId) throw Error('ACCOUNT_CHANGED');
@@ -76,10 +95,15 @@ export function createDemoTradingRuntime({
         decimal18(state.dailyPnl) <= -decimal18(state.maxDailyLoss)) {
       throw Error('RISK_CHANGED');
     }
-    if (!gate()) throw Error('TRADING_STOPPED');
+    // Second independent check after reservation, before exchange I/O.
+    if (!gate() || (production && !await reviewed(intent, pendingProtection))) {
+      throw Error('PROTECTION_REVIEW_REVOKED');
+    }
     return submitOrder(intent, secret);
   };
 
+  // Runtime is single-flight, so the protection belongs to only the current run.
+  let pendingProtection = null;
   const execution = createDemoOrderExecution({
     enabled: gate,
     safety,
@@ -98,16 +122,19 @@ export function createDemoTradingRuntime({
       if (busy) return deny('BUSY');
       busy = true;
       try {
-        // Validate the deterministic decision ID and account scope before I/O.
         const intent = orderIntent(input);
+        if (production && !await reviewed(intent, input?.protection)) return deny('PROTECTION_REVIEW_REQUIRED');
         if ((await active.current())?.id !== intent.accountId) return deny('ACCOUNT_CHANGED');
         if (!gate()) return deny('DISABLED');
-        const result = await guarded.run(intent);
+        pendingProtection = input?.protection ?? null;
+        const request = pendingProtection === null ? intent :
+          Object.freeze({...intent, protection: pendingProtection});
+        const result = await guarded.run(request);
         return Object.freeze({...result, executionAllowed: false});
       } catch {
-        // No network retries. An ambiguous submitted order is retained for recovery.
         return deny('UNAVAILABLE');
       } finally {
+        pendingProtection = null;
         busy = false;
       }
     }
