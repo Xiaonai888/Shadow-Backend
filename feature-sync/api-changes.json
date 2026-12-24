@@ -1,1 +1,20 @@
-{"schemaVersion":1,"repository":"Xiaonai888/Shadow-Backend","changes":[]}
+{
+  "schemaVersion": 1,
+  "repository": "Xiaonai888/Shadow-Backend",
+  "changes": [
+    {
+      "changeId": "BINANCE_ACCOUNT_FOUNDATION_122_FAIL_CLOSED",
+      "featureId": "BINANCE_ACCOUNT_FOUNDATION",
+      "kind": "bugfix",
+      "appImpact": "review",
+      "summary": "Fail closed on invalid, missing or mismatched account-selection RPC responses; reject invalid selected IDs without a database call; validate bounded account list and disconnect target. Existing GET/POST account routes, request/response fields, owner authorization, Passkey, rate limits, demo-only scope, encryption and SQL permissions are unchanged. Successful account selection still returns {id}; bad DB results become existing SERVICE_UNAVAILABLE (503) instead of false success. Admin and App consumers need compatibility review; no Trading flags are changed.",
+      "paths": [
+        "src/binance/accountStore.mjs",
+        "src/binance/accountStore.test.mjs",
+        "src/binance/accountFoundationFinalGate.test.mjs",
+        "sql/122_account_foundation_final_audit_READ_ONLY.sql"
+      ],
+      "tests": "22/22 local Node 22 offline tests passed including existing Batch 121 mocked flows (2026-12-24); no PostgreSQL concurrent test, SQL audit, real Spot Testnet credentials or deployed HTTP tests performed. Keep trading disabled pending isolated staging verification."
+    }
+  ]
+}
