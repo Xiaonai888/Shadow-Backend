@@ -15,6 +15,20 @@
         "sql/122_account_foundation_final_audit_READ_ONLY.sql"
       ],
       "tests": "22/22 local Node 22 offline tests passed including existing Batch 121 mocked flows (2026-12-24); no PostgreSQL concurrent test, SQL audit, real Spot Testnet credentials or deployed HTTP tests performed. Keep trading disabled pending isolated staging verification."
+    },
+    {
+      "changeId": "BINANCE_MARKET_SCANNER_123_STOP_RACE",
+      "featureId": "BINANCE_MARKET_SCANNER",
+      "kind": "bugfix",
+      "appImpact": "review",
+      "summary": "Recheck the existing runtime enabled gate after awaited Testnet market-data fetch and after synchronous data ingestion/research so an owner stop during an in-flight fetch cannot ingest, research or report a new candidate. Return the existing STOPPED research-only result, disconnect the market session, preserve five-minute cooldown, 20-pair and 300-candle limits, bounded reports and existing preview API. No change to trading, database, permissions, network retries, scheduling or feature flags.",
+      "paths": [
+        "src/binance/decisionEngine/runtime/marketScanner.mjs",
+        "src/binance/decisionEngine/runtime/marketScanner.test.mjs",
+        "src/binance/decisionEngine/runtime/marketScannerStopRace.test.mjs",
+        "src/binance/decisionEngine/runtime/researchRuntimeAssembly.test.mjs"
+      ],
+      "tests": "14/14 focused Node 22 offline scanner, async stop-race and preview assembly tests passed locally against manually copied current GitHub dependencies; syntax checks passed. No full repository CI, actual Testnet or deployed integration performed."
     }
   ]
 }
