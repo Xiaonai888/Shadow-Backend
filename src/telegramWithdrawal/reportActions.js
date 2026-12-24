@@ -1,13 +1,16 @@
-import { buildWithdrawalMiniAppLink } from './miniAppStart.js';
-// Do not enable until the authenticated financial API and Passkey are deployed.
+import { buildWithdrawalMiniAppLink } from './miniAppStart.js'
+
+// No financial Telegram action is enabled without the dedicated secure Mini App.
 export function withdrawalMiniAppActions(withdrawal, env = process.env) {
-  if (env.TELEGRAM_WITHDRAWAL_PAYMENT_ENABLED !== 'true') return null;
-  const bot = env.TELEGRAM_WITHDRAWAL_BOT_USERNAME;
-  const app = env.TELEGRAM_WITHDRAWAL_MINI_APP_NAME;
-  if (!bot || !app) throw new Error('Withdrawal Mini App configuration missing');
-  if (!['in_review','approved'].includes(withdrawal.status)) return [];
-  const action = (text,mode) => [{text,url:buildWithdrawalMiniAppLink({bot,app,id:withdrawal.id,mode})}];
-  const rows = [action('✅ Approve','approve')];
-  if (!withdrawal.paid_transaction_id && !withdrawal.paid_at && !withdrawal.paid_proof_url) rows.push(action('❌ Reject','reject'));
-  return rows;
+  if (env.TELEGRAM_WITHDRAWAL_PAYMENT_ENABLED !== 'true') return null
+  const bot = String(env.TELEGRAM_WITHDRAWAL_BOT_USERNAME || '').replace(/^@+/, '').trim()
+  const app = String(env.TELEGRAM_WITHDRAWAL_MINI_APP_NAME || '').trim()
+  if (!bot || !app) throw Error('Telegram withdrawal Mini App name and bot are required')
+  if (!['in_review', 'approved'].includes(withdrawal.status)) return []
+  const link = (label, mode) => [{ text: label, url: buildWithdrawalMiniAppLink({ bot, app, id: withdrawal.id, mode }) }]
+  const actions = [link('✅ Approve', 'approve')]
+  if (!withdrawal.paid_transaction_id && !withdrawal.paid_at && !withdrawal.paid_proof_url) {
+    actions.push(link('❌ Reject', 'reject'))
+  }
+  return actions
 }
