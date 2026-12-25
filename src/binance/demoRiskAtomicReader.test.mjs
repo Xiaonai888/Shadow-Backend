@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoRiskAtomicReader} from './demoRiskAtomicReader.mjs';
+const intent={accountId:'12345678-1234-1234-1234-123456789abc',symbol:'BTCUSDT',side:'BUY',quantity:'0.001'};
+const reader=result=>createDemoRiskAtomicReader({client:{schema:()=>({rpc:async()=>result})}});
+test('explicit true only',async()=>assert.equal(await reader({data:true})(intent),true));
+test('reject incomplete evidence',async()=>assert.equal(await reader({data:false})(intent),false));
+test('reject errors',async()=>assert.equal(await reader({data:true,error:{}})(intent),false));
+test('reject invalid scope',async()=>assert.equal(await reader({data:true})({...intent,side:'SELL'}),false));
+test('reject zero quantity',async()=>assert.equal(await reader({data:true})({...intent,quantity:'0.000'}),false));
