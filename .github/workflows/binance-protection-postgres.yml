@@ -1,0 +1,28 @@
+name: Binance Protection PostgreSQL
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'sql/124_demo_protection_snapshot.sql'
+      - 'sql/127_demo_trailing_preview.sql'
+      - 'tests/binance-protection-postgres-*'
+      - '.github/workflows/binance-protection-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: binance-protection-postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL server and client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16
+      - name: Verify isolated SQL fixtures
+        env:
+          PG_BINDIR: /usr/lib/postgresql/16/bin
+        run: bash tests/binance-protection-postgres-check.sh
