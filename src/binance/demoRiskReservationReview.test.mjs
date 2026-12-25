@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {checkDemoRiskReservationReview as check} from './demoRiskReservationReview.mjs';
+import {aggregateDemoRiskEvidence as aggregate} from './demoRiskEvidenceAggregate.mjs';
+import {createDemoRiskPortfolioProvider} from './demoRiskPortfolioProvider.mjs';
+const i={accountId:'a',symbol:'BTCUSDT',id:'r'};const p={enabled:true,symbols:['BTCUSDT'],maxOrderQuote:'10',maxExposureQuote:'50',maxPortfolioQuote:'100'};const s={accountId:'a',symbol:i.symbol,reservationId:'r',mode:'SPOT_DEMO',enabled:true,pending:true,complete:true,at:1000,portfolioIncludingReservationQuote:'100',reservedOrderQuote:'10'};
+const raw={accountId:'a',mode:'SPOT_DEMO',complete:true,at:1000,positions:[{symbol:'BTCUSDT',verified:true,costQuote:'20',valuationQuote:'30'}],pendingBuys:[{id:'r',verified:true,reservedQuote:'10'}]};
+test('aggregate conservative exposure',()=>{assert.equal(aggregate(raw,i,1000).exposureQuote,'30.0000000000000000');assert.equal(aggregate(raw,i,1000).pendingBuyQuote,'10.0000000000000000')});
+test('reject incomplete and duplicate evidence',()=>{assert.throws(()=>aggregate({...raw,complete:false},i,1000));assert.throws(()=>aggregate({...raw,positions:[...raw.positions,...raw.positions]},i,1000))});
+test('reservation bound and capped',()=>{assert.equal(check(i,s,p,1000),true);assert.equal(check(i,{...s,reservationId:'other'},p,1000),false);assert.equal(check(i,{...s,portfolioIncludingReservationQuote:'101'},p,1000),false)});
+test('reject stale or disabled state',()=>{assert.equal(check(i,s,p,17000),false);assert.equal(check(i,{...s,enabled:false},p,1000),false)});
+test('portfolio provider binds fresh quote',async()=>{const f=createDemoRiskPortfolioProvider({accountEvidenceFor:async()=>raw,marketFor:async()=>({symbol:i.symbol,at:999,ask:'5'}),clock:()=>1000});assert.equal((await f(i)).at,999)});
