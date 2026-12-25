@@ -104,9 +104,12 @@ async function call(method, payload) {
   try {
     response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload), signal: AbortSignal.timeout(12000),
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(method === 'getChatMember' ? 20000 : 12000),
     })
-  } catch (e) { throw new Error(`Withdrawal Telegram ${method} network error (${e?.name || 'Error'})`) }
+  } catch (e) {
+    const code = String(e?.cause?.code || e?.code || e?.name || 'Error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60)
+    throw new Error(`Withdrawal Telegram ${method} network error (${code})`)
+  }
   const result = await response.json().catch(() => null)
   if (!response.ok || result?.ok !== true) {
     const migration = result?.parameters?.migrate_to_chat_id
@@ -287,11 +290,19 @@ export function buildWithdrawalUiTestReport(withdrawal, snapshot, userId) {
   if (!UUID.test(String(userId || ''))) throw Error('Invalid demo author user ID')
   const original = buildWithdrawalTelegramReport(withdrawal, snapshot, { nativeQr: true })
   const keyboard = [
-    [uiDemoButton('📷 View QR', 'q', userId)],
     [uiDemoButton('✅ Approve', 'a', userId), uiDemoButton('❌ Reject', 'r', userId)],
     [{ text: '🔗 Open Web Admin', url: ADMIN }],
   ]
   return { ...original, text: '🧪 TEST ONLY — NO REAL PAYMENT\n\n' + original.text, reply_markup: { inline_keyboard: keyboard } }
+}
+// Send the demo as a single photo report, keeping its original text and buttons.
+export async function sendWithdrawalUiTestReport(withdrawal, snapshot, userId) {
+  const { chat } = config()
+  const report = buildWithdrawalUiTestReport(withdrawal, snapshot, userId)
+  const photo = qrUrl(withdrawal.payment_method_snapshot)
+  if (!photo) throw new Error('Demo QR unavailable')
+  const { text, parse_mode, reply_markup } = report
+  return call('sendPhoto', { chat_id: chat, photo, caption: text, parse_mode, reply_markup })
 }
 async function uiDemoProfile(db, userId) {
   const page = await db.from('author_pages').select('id,page_name,page_username')
@@ -306,7 +317,14 @@ async function uiDemoProfile(db, userId) {
 }
 async function uiDemoAdmin(api, chat, from) {
   if (!Number.isSafeInteger(from?.id) || from?.id <= 0 || from?.is_bot !== false) return false
-  const member = await api('getChatMember', { chat_id: chat, user_id: from.id })
+  let member
+  try {
+    member = await api('getChatMember', { chat_id: chat, user_id: from.id })
+  } catch (error) {
+    if (!String(error?.message || '').includes('getChatMember network error')) throw error
+    // Retry only the read-only authorization check, never a message or payment.
+    member = await api('getChatMember', { chat_id: chat, user_id: from.id })
+  }
   return ['creator','administrator'].includes(member?.status)
 }
 async function uiDemoMessage(api, chat, text, replyTo, keyboard) {
@@ -331,9 +349,9 @@ async function uiDemoCallback(q, api, db, chat) {
     const expected = uiDemoSignature(mode, userId)
     if (!timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'))) { await answer('Invalid test action', true); return true }
     if (String(q.message?.chat?.id) !== String(chat) || q.message?.from?.is_bot !== true ||
-        !String(q.message?.text || '').includes('🧪 TEST') ||
+        !String(q.message?.text || q.message?.caption || '').includes('🧪 TEST') ||
         !await uiDemoAdmin(api, chat, q.from)) { await answer('Withdrawal test is restricted to group administrators', true); return true }
-    const original = String(q.message.text || '')
+    const original = String(q.message.text || q.message.caption || '')
     if (['q','a','r'].includes(mode) && !original.includes('TEST ONLY — NO REAL PAYMENT')) { await answer('Not a test report', true); return true }
     if (mode === 's' && !original.includes('🧪 TEST PAYMENT REVIEW')) { await answer('Not a payment review', true); return true }
     if (mode === 'x' && !original.includes('🧪 TEST REJECTION REVIEW')) { await answer('Not a rejection review', true); return true }
