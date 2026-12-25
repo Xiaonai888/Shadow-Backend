@@ -80,6 +80,42 @@
         ".github/workflows/binance-market-scanner-verification.yml"
       ],
       "tests": "Pinned GitHub commit 561be15f21b595e9ac736b6a6d47cd3d73a11a2e. Existing 12/12 focused preview tests passed; new real-composition regression reproduced PREVIEW_FAILED before repair. 58/58 focused tests passed after repair including mocked HTTP/durable claim and bounded probe; node syntax, YAML and ledger validation passed locally. Public Testnet workflow, deployed worker, real database claim and genuine exchange-event provenance not verified. Existing unrelated dependency-audit baseline issue left unchanged."
+    },
+    {
+      "changeId": "BINANCE_PROTECTION_PREVIEW_ROUTE_01",
+      "featureId": "BINANCE_PROTECTION_PREVIEW",
+      "kind": "feature",
+      "appImpact": "review",
+      "summary": "Register the existing explicit, read-only Spot Demo protection preview at POST /api/binance/runtime/protection/preview. Request accepts only accountId, reservationId, symbol and pin; response is a status or error with researchOnly:true and executionAllowed:false. Requires verified owner admin session, existing x-binance-grant, fresh Passkey PIN, matching active Demo account, and both existing demo and preview flags. Preview defaults OFF, no-store, independent pre-auth IP limit 6/min and authenticated owner limit 3/min, security safe mode denied, one in-flight preview and bounded cooldown. Fixed stop-loss/take-profit and trailing output are research/receipt previews only; no exchange-event verification, exit reservation, order submission or scheduler. Existing account, recovery, risk, position/fill, Reader and App contracts are not modified by the route/HTTP verification batch. Admin-only additive API; reconcile feature ID and consumer coverage before enabling. No additional SQL or environment configuration is introduced by this batch.",
+      "paths": [
+        "src/routes/adminBinance.routes.js",
+        "src/binance/demoProtectionBatchFinalAudit.test.mjs",
+        "src/binance/demoProtectionConcurrencyBoundaries.test.mjs",
+        "src/binance/demoProtectionDurableReader.mjs",
+        "src/binance/demoProtectionFailureMatrix.test.mjs",
+        "src/binance/demoProtectionHostAssembly.mjs",
+        "src/binance/demoProtectionHostBridge.mjs",
+        "src/binance/demoProtectionHostComposition.mjs",
+        "src/binance/demoProtectionHostConfig.mjs",
+        "src/binance/demoProtectionHostLifecycle.mjs",
+        "src/binance/demoProtectionHttpAuthorization.integration.test.mjs",
+        "src/binance/demoProtectionHttpContract.integration.test.mjs",
+        "src/binance/demoProtectionHttpFixture.mjs",
+        "src/binance/demoProtectionHttpRateLimit.integration.test.mjs",
+        "src/binance/demoProtectionHttpSafety.integration.test.mjs",
+        "src/binance/demoProtectionMonitor.mjs",
+        "src/binance/demoProtectionNoExecutionContract.test.mjs",
+        "src/binance/demoProtectionPreviewAction.mjs",
+        "src/binance/demoProtectionPreviewMount.mjs",
+        "src/binance/demoProtectionRuntimeGate.mjs",
+        "src/binance/demoProtectionSecurityContract.test.mjs",
+        "src/binance/demoProtectionServerWiring.mjs",
+        "src/binance/demoProtectionUnifiedAssembly.mjs",
+        "src/binance/demoProtectionUnifiedRuntime.mjs",
+        "src/binance/demoTrailingPreview.mjs",
+        "src/binance/demoTrailingPreviewStore.mjs"
+      ],
+      "tests": "Pinned GitHub commit f717c5a55eef6b8c8585452dde069e21c24c8746; 5 HTTP verification files matched the delivered source. 42/42 focused tests passed locally on Node 24.24.0, Express 4.22.3 and express-rate-limit 8.7.1 (23 prior protection checks plus 19 real loopback HTTP tests using real router, security gate, rate-limit and protection composition; mocked session, grant, Passkey, active account, database and Binance HTTP boundaries). Syntax checked. Route commit 26d58c9f4499f367b0d1030e30e5c106411636aa had all five available workflows succeed including route rate-limit check; latest HTTP verification commit had all four available workflows succeed. No deployed Admin session, real Supabase, Testnet or production/order execution verification; keep preview disabled until controlled staging verification."
     }
   ]
 }
