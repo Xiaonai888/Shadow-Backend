@@ -137,9 +137,107 @@ export function mountWithdrawalPayment(root, {
       if (disposed || ticket !== current) return
       if (!processed || !['image/png', 'image/jpeg', 'image/webp'].includes(processed.type)) throw Error('Receipt format is invalid.')
       file = processed
-      if (preview) URL.revokeObjectURL(preview)
-      preview = URL.createObjectURL(file)
-      receiptPreview.src = preview
+      async function choose(candidate) {
+  if (busy || !candidate || disposed) return
+
+  const current = ++ticket
+  file = null
+  primary.disabled = true
+  error.textContent = ''
+
+  receiptPreview.hidden = true
+  receiptPreview.width = 0
+  receiptPreview.height = 0
+  removeImage.hidden = true
+
+  let bitmap = null
+
+  try {
+    const allowedTypes = [
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+    ]
+
+    if (!allowedTypes.includes(candidate.type)) {
+      throw Error('Use a PNG, JPEG or WebP receipt.')
+    }
+
+    const processed = compressImage
+      ? await compressImage(candidate)
+      : candidate
+
+    if (disposed || ticket !== current) return
+
+    if (
+      !(processed instanceof Blob) ||
+      !allowedTypes.includes(processed.type) ||
+      processed.size === 0
+    ) {
+      throw Error('Receipt format is invalid.')
+    }
+
+    bitmap = await createImageBitmap(processed)
+
+    if (disposed || ticket !== current) return
+
+    if (!bitmap.width || !bitmap.height) {
+      throw Error('Receipt image is invalid.')
+    }
+
+    const maxDimension = 1600
+    const scale = Math.min(
+      1,
+      maxDimension / Math.max(bitmap.width, bitmap.height)
+    )
+
+    receiptPreview.width = Math.max(
+      1,
+      Math.round(bitmap.width * scale)
+    )
+
+    receiptPreview.height = Math.max(
+      1,
+      Math.round(bitmap.height * scale)
+    )
+
+    const context = receiptPreview.getContext('2d')
+
+    if (!context) {
+      throw Error('Unable to display receipt preview.')
+    }
+
+    context.drawImage(
+      bitmap,
+      0,
+      0,
+      receiptPreview.width,
+      receiptPreview.height
+    )
+
+    file = processed
+    receiptPreview.hidden = false
+    removeImage.hidden = false
+
+  } catch (e) {
+    if (!disposed && ticket === current) {
+      file = null
+      receiptPreview.hidden = true
+      receiptPreview.width = 0
+      receiptPreview.height = 0
+      removeImage.hidden = true
+
+      error.textContent =
+        e?.message || 'Unable to read receipt.'
+    }
+  } finally {
+    if (bitmap) bitmap.close()
+
+    if (!disposed && ticket === current) {
+      primary.disabled = false
+    }
+  }
+}
       receiptPreview.hidden = false
       removeImage.hidden = false
     } catch (e) {
