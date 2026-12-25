@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createReservedOwnerReview} from './demoReservedOwnerReview.mjs';
+const draft={accountId:'12345678-1234-1234-1234-123456789abc',id:'shd_'+'a'.repeat(32)};
+test('default off does not query',async()=>{assert.equal((await createReservedOwnerReview({query:()=>assert.fail()})(draft)).status,'REVIEW_DENIED')});
+test('bound owner review',async()=>{const f=createReservedOwnerReview({enabled:()=>true,query:async(s,p)=>{assert.deepEqual(p,[draft.accountId,draft.id]);return {rows:[{review:{accountId:draft.accountId,reservationId:draft.id,status:'PROTECTION_REVIEW_ONLY',complete:false,executionAllowed:false}}]}}});assert.equal((await f(draft)).status,'PROTECTION_REVIEW_ONLY')});
+test('wrong scope denied',async()=>{const f=createReservedOwnerReview({enabled:()=>true,query:async()=>({rows:[{review:{status:'PROTECTION_REVIEW_ONLY',complete:false,executionAllowed:false}}]})});assert.equal((await f(draft)).status,'REVIEW_DENIED')});
