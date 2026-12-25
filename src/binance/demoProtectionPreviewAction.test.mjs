@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoProtectionPreviewAction} from './demoProtectionPreviewAction.mjs';
+import {mountDemoProtectionPreview} from './demoProtectionPreviewMount.mjs';
+const req={method:'POST',admin:{role:'owner'},body:{accountId:'12345678-1234-1234-1234-123456789abc',reservationId:'shd_'+'a'.repeat(32),symbol:'BTCUSDT',pin:'1234'}};
+const deps={enabled:()=>true,authorize:()=>true,verifyPin:()=>({ok:true}),host:()=>({inspect:async()=>({status:'NOT_FOUND',researchOnly:true,executionAllowed:false})})};
+test('disabled default',async()=>assert.equal((await createDemoProtectionPreviewAction({...deps,enabled:undefined})(req)).status,503));
+test('owner and grant required',async()=>assert.equal((await createDemoProtectionPreviewAction({...deps,authorize:()=>false})(req)).status,403));
+test('fresh PIN required',async()=>assert.equal((await createDemoProtectionPreviewAction({...deps,verifyPin:()=>({ok:false})})(req)).status,403));
+test('reject client mode',async()=>assert.equal((await createDemoProtectionPreviewAction(deps)({...req,body:{...req.body,trailingEnabled:true}})).status,400));
+test('safe preview',async()=>assert.deepEqual((await createDemoProtectionPreviewAction(deps)(req)).body,{status:'NOT_FOUND',researchOnly:true,executionAllowed:false}));
+test('unsafe result rejected',async()=>assert.equal((await createDemoProtectionPreviewAction({...deps,host:()=>({inspect:()=>({executionAllowed:true})})})(req)).status,503));
+test('mount requires guards',()=>{assert.throws(()=>mountDemoProtectionPreview({router:{post(){}}}));let args;const gate=()=>{},limiter=()=>{};mountDemoProtectionPreview({...deps,router:{post(...a){args=a;}},gate,limiter});assert.equal(args[0],'/runtime/protection/preview');assert.equal(args[1],limiter);assert.equal(args[2],gate);});
