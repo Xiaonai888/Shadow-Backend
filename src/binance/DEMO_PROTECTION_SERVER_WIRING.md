@@ -1,0 +1,3 @@
+# Protection server wiring
+New files only. The existing admin router is not modified by this batch.
+Mount wireDemoProtectionServer once after owner/session middleware, with the existing service-role client, owner grant authorization, fresh PIN verification, dedicated gate and limiter, and active account resolver. Keep both feature flags off until staging verification. No order execution, timers or new SQL. This is a preview endpoint, not authoritative trailing reservation. Run the workflow before editing the existing router. Close is intended for server shutdown after host initialization; do not use it as a feature switch.
