@@ -38,6 +38,10 @@ import {
   unpackStoredResourceCostAttribution,
 } from './resourceCostAttributionStorage.service.js'
 import { processSystemUsageSummaryBackfill } from './systemUsageSummaryBackfillRuntime.service.js'
+import {
+  getPromotionSchedulerDiagnosticWindow,
+  buildPromotionSchedulerDiagnosticHistory,
+} from './telegramPromotion/schedulerDiagnostics.service.js'
 
 const MINUTE_MS = 60 * 1000
 const HOUR_MS = 60 * MINUTE_MS
@@ -700,6 +704,7 @@ function buildSnapshot(now = Date.now()) {
         to: windowEnd,
         limit: 10,
       }),
+      telegram_promotion_scheduler: getPromotionSchedulerDiagnosticWindow(windowStart, windowEnd),
       runtime_memory_evidence: buildStoredMemoryEvidence(
   windowStart,
   windowEnd
@@ -3282,6 +3287,9 @@ async function buildSystemUsageHistory({
     rows,
     series: compactHistorySeries(series, toMs - fromMs),
     usage_summary: usageSummary,
+    telegram_promotion_scheduler: toMs > fromMs
+      ? buildPromotionSchedulerDiagnosticHistory(stored, fromMs, toMs)
+      : null,
     error_diagnostics: errorEvidenceHistory.rows,
     error_diagnostics_coverage: errorEvidenceHistory.coverage,
     page_requests: buildPageRequestHistory(stored, fromMs, toMs),
