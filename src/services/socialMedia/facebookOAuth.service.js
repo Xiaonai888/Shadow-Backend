@@ -115,7 +115,31 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
       if(info.app_id!==c.appId)fail('SOCIAL_FB_APP_MISMATCH')
       if(info.type!=='USER'||!idValid(info.user_id))fail('SOCIAL_FB_USER_TOKEN_REQUIRED')
       const expiry=seconds(info.expires_at)
-      if(!expiry)fail('SOCIAL_FB_EXPIRY_UNCONFIRMED',null,info)
+
+if(expiry===0 && stage==='exchange_token'){
+  const accessExpiry=seconds(info.data_access_expires_at)
+
+  if(
+    accessExpiry===null ||
+    accessExpiry<=Math.ceil(Date.now()/1000)
+  ){
+    fail('SOCIAL_FB_EXPIRY_UNCONFIRMED',null,info)
+  }
+
+  console.warn('SOCIAL_FACEBOOK_TOKEN_CHECK',JSON.stringify({
+    stage,
+    status:'warning',
+    code:'SOCIAL_FB_ZERO_EXPIRY_VERIFIED'
+  }))
+
+  return {
+    token,
+    expiresIn:null,
+    expiryStatus:'verified_zero'
+  }
+}
+
+if(!expiry)fail('SOCIAL_FB_EXPIRY_UNCONFIRMED',null,info)
       let deadline=expiry
       if(info.data_access_expires_at!=null){
         const limit=seconds(info.data_access_expires_at)
