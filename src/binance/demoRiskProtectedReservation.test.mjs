@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoRiskProtectedReservation} from './demoRiskProtectedReservation.mjs';
+const intent={accountId:'12345678-1234-1234-1234-123456789abc',id:'shd_'+'a'.repeat(32),symbol:'BTCUSDT',side:'BUY',quantity:'0.001'};
+const plan={entryPrice:'50000',stopPrice:'49000',targetPrice:'51000'};
+const client=(fn)=>({schema:()=>({rpc:fn})});
+test('disabled by default',async()=>assert.equal(await createDemoRiskProtectedReservation({client:client(()=>{throw Error()})})(intent,plan),false));
+test('calls only atomic RPC',async()=>{let calls=0;const run=createDemoRiskProtectedReservation({enabled:()=>true,client:client(async(name,args)=>{calls++;assert.equal(name,'binance_bot_reserve_demo_risk_protected');assert.equal(args.p_id,intent.id);return {data:true};})});assert.equal(await run(intent,plan),true);assert.equal(calls,1);});
+test('denial stays denied',async()=>assert.equal(await createDemoRiskProtectedReservation({enabled:()=>true,client:client(async()=>({data:false}))})(intent,plan),false));
+test('invalid side rejected',async()=>assert.equal(await createDemoRiskProtectedReservation({enabled:()=>true,client:client(async()=>({data:true}))})({...intent,side:'SELL'},plan),false));
+test('RPC failure denied',async()=>assert.equal(await createDemoRiskProtectedReservation({enabled:()=>true,client:client(async()=>{throw Error()})})(intent,plan),false));
