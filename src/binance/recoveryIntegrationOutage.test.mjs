@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createCentralRecovery} from './centralRecovery.mjs';import {recoveryFixture} from './recoveryIntegrationFixture.mjs';
+for(const fail of ['accounting','ingest','verify','release'])test('exception at '+fail+' stops recovery',async()=>{const f=recoveryFixture({fail});assert.deepEqual(await createCentralRecovery(f.dependencies).run(),{status:'RECONCILIATION_REQUIRED',executionAllowed:false});assert.equal(f.calls.at(-1).name,fail);});

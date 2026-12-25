@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createCentralRecovery} from './centralRecovery.mjs';import {recoveryFixture,reservation} from './recoveryIntegrationFixture.mjs';
+test('verification and release receive identical account and reservation scope',async()=>{const f=recoveryFixture();assert.equal((await createCentralRecovery(f.dependencies).run()).status,'RELEASED');for(const name of ['verify','release'])assert.deepEqual(f.calls.find(c=>c.name===name).scope,{accountId:reservation.account_id,reservationId:reservation.id});});

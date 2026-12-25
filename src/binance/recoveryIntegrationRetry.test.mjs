@@ -1,0 +1,2 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createCentralRecovery} from './centralRecovery.mjs';import {recoveryFixture} from './recoveryIntegrationFixture.mjs';
+test('failed recovery is throttled and explicitly retried',async()=>{const f=recoveryFixture({fail:'verify'});const c=createCentralRecovery(f.dependencies);await c.run();const count=f.calls.length;await c.run();assert.equal(f.calls.length,count);f.advance();await c.run();assert.equal(f.calls.length,count*2);assert.equal(f.calls.some(x=>x.name==='release'),false);});
