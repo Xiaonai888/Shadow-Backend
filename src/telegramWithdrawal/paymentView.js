@@ -3,24 +3,38 @@ export function mountWithdrawalPayment(root, {
   withdrawal: w, mode, submitPayment, rejectWithdrawal, close, compressImage,
 }) {
   if (!['approve', 'reject'].includes(mode) || !w?.id) throw Error('Invalid withdrawal form.')
-  const dialog = document.createElement('div')
-  dialog.className = 'wd-overlay'
-  dialog.innerHTML = `<section class="wd-dialog" role="dialog" aria-modal="true" aria-labelledby="wd-title">
-    <form>
-      <div class="wd-icon" aria-hidden="true">${mode === 'reject' ? '⚠' : '✓'}</div>
-      <h2 id="wd-title">${mode === 'reject' ? 'Reject Withdrawal?' : 'Approve Withdrawal'}</h2>
-      <div class="wd-details"></div><div class="wd-fields"></div>
-      <p class="wd-error" role="alert"></p>
-      <button class="wd-primary" type="submit">${mode === 'reject' ? 'Confirm Rejection' : 'Submit Payment'}</button>
-      <button class="wd-cancel" type="button">Cancel</button>
-    </form></section>`
+  // Build DOM nodes directly; withdrawal text is never interpreted as HTML.
+  const element = (tag, props = {}, text) => {
+    const node = document.createElement(tag)
+    Object.assign(node, props)
+    if (text !== undefined) node.textContent = text
+    return node
+  }
+  const dialog = element('div', { className: 'wd-overlay' })
+  const section = element('section', { className: 'wd-dialog' })
+  section.setAttribute('role', 'dialog')
+  section.setAttribute('aria-modal', 'true')
+  section.setAttribute('aria-labelledby', 'wd-title')
+  const form = element('form')
+  const icon = element('div', { className: 'wd-icon' }, mode === 'reject' ? '⚠' : '✓')
+  icon.setAttribute('aria-hidden', 'true')
+  const title = element('h2', { id: 'wd-title' }, mode === 'reject' ? 'Reject Withdrawal?' : 'Approve Withdrawal')
+  const details = element('div', { className: 'wd-details' })
+  const fields = element('div', { className: 'wd-fields' })
+  const error = element('p', { className: 'wd-error' })
+  error.setAttribute('role', 'alert')
+  const primary = element('button', { className: 'wd-primary', type: 'submit' }, mode === 'reject' ? 'Confirm Rejection' : 'Submit Payment')
+  const cancel = element('button', { className: 'wd-cancel', type: 'button' }, 'Cancel')
+  form.append(icon, title, details, fields, error, primary, cancel)
+  section.append(form)
+  dialog.append(section)
   root.append(dialog)
-  const form = dialog.querySelector('form')
-  const details = dialog.querySelector('.wd-details')
-  const fields = dialog.querySelector('.wd-fields')
-  const error = dialog.querySelector('.wd-error')
-  const primary = dialog.querySelector('.wd-primary')
-  const cancel = dialog.querySelector('.wd-cancel')
+  let drop, picker, receiptPreview, removeImage
+  const labeled = (text, control) => {
+    const label = element('label', {}, text)
+    label.append(control)
+    return label
+  }
   let file = null, preview = '', busy = false, disposed = false, ticket = 0
   const add = (title, value) => {
     const row = document.createElement('div')
@@ -35,8 +49,10 @@ export function mountWithdrawalPayment(root, {
   add('Author', w.author_name)
   add('Amount', `$${Number(w.amount_usd).toFixed(2)}`)
   if (mode === 'reject') {
-    fields.innerHTML = `<p class="wd-warning">This action rejects the request. The existing withdrawal system will release the reserved balance only after a confirmed rejection.</p>
-      <label>Rejection reason<textarea name="reason" maxlength="1000" required placeholder="Explain why this request is rejected"></textarea></label>`
+    fields.append(
+      element('p', { className: 'wd-warning' }, 'This action rejects the request. The existing withdrawal system will release the reserved balance only after a confirmed rejection.'),
+      labeled('Rejection reason', element('textarea', { name: 'reason', maxLength: 1000, required: true, placeholder: 'Explain why this request is rejected' })),
+    )
   } else {
     add('Username', w.author_username ? `@${String(w.author_username).replace(/^@+/, '')}` : '—')
     add('Bank', w.bank_name)
@@ -55,14 +71,25 @@ export function mountWithdrawalPayment(root, {
         }
       } catch { /* Missing QR is allowed for account-only payment. */ }
     }
-    fields.innerHTML = `<label>Bank transfer reference<input name="reference" maxlength="120" placeholder="Optional"></label>
-      <label class="wd-check"><input type="checkbox" name="transferred" required> I have already transferred the money.</label>
-      <label>Payment receipt ${w.receipt_saved ? '(already saved)' : '*'}</label>
-      <div class="wd-drop" tabindex="0" role="button">Click to upload or drag &amp; drop<br><small>PNG, JPEG, WebP · Ctrl/Cmd + V</small></div>
-      <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
-      <img class="wd-preview" alt="Receipt preview" hidden>
-      <button class="wd-remove" type="button" hidden>Remove image</button>
-      <label>Note (optional)<textarea name="note" maxlength="500"></textarea></label>`
+    const reference = labeled('Bank transfer reference', element('input', { name: 'reference', maxLength: 120, placeholder: 'Optional' }))
+    const transferred = element('label', { className: 'wd-check' })
+    transferred.append(
+      element('input', { type: 'checkbox', name: 'transferred', required: true }),
+      ' I have already transferred the money.',
+    )
+    const receiptLabel = element('label', {}, w.receipt_saved ? 'Payment receipt (already saved)' : 'Payment receipt *')
+    drop = element('div', { className: 'wd-drop', tabIndex: 0 }, 'Click to upload or drag & drop')
+    drop.setAttribute('role', 'button')
+    drop.append(element('br'), element('small', {}, 'PNG, JPEG, WebP · Ctrl/Cmd + V'))
+    picker = element('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true })
+    // Use the actual image element rather than resolving a generic DOM node.
+    receiptPreview = document.createElement('img')
+    receiptPreview.className = 'wd-preview'
+    receiptPreview.alt = 'Receipt preview'
+    receiptPreview.hidden = true
+    removeImage = element('button', { className: 'wd-remove', type: 'button', hidden: true }, 'Remove image')
+    const note = labeled('Note (optional)', element('textarea', { name: 'note', maxLength: 500 }))
+    fields.append(reference, transferred, receiptLabel, drop, picker, receiptPreview, removeImage, note)
   }
   const pinLabel = document.createElement('label')
   pinLabel.textContent = 'Owner Passkey (6 digits)'
@@ -103,10 +130,9 @@ export function mountWithdrawalPayment(root, {
       file = processed
       if (preview) URL.revokeObjectURL(preview)
       preview = URL.createObjectURL(file)
-      const image = fields.querySelector('.wd-preview')
-      image.src = preview
-      image.hidden = false
-      fields.querySelector('.wd-remove').hidden = false
+      receiptPreview.src = preview
+      receiptPreview.hidden = false
+      removeImage.hidden = false
     } catch (e) {
       if (!disposed && ticket === current) error.textContent = e?.message || 'Unable to read receipt.'
     } finally {
@@ -119,21 +145,19 @@ export function mountWithdrawalPayment(root, {
     if (item) { e.preventDefault(); void choose(item.getAsFile()) }
   }
   if (mode === 'approve') {
-    const drop = fields.querySelector('.wd-drop')
-    const picker = fields.querySelector('input[type=file]')
     drop.onclick = () => { if (!busy) picker.click() }
     drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop.click() } }
     drop.ondragover = e => e.preventDefault()
     drop.ondrop = e => { e.preventDefault(); void choose(e.dataTransfer?.files?.[0]) }
     picker.onchange = () => { void choose(picker.files?.[0]); picker.value = '' }
-    fields.querySelector('.wd-remove').onclick = () => {
+    removeImage.onclick = () => {
       if (busy) return
       ticket++
       file = null
       if (preview) URL.revokeObjectURL(preview)
       preview = ''
-      fields.querySelector('.wd-preview').hidden = true
-      fields.querySelector('.wd-remove').hidden = true
+      receiptPreview.hidden = true
+      removeImage.hidden = true
     }
     document.addEventListener('paste', onPaste)
   }

@@ -7,9 +7,13 @@ const router = express.Router()
 const assets = new Set(['paymentView.css', 'paymentView.js', 'receiptImage.js', 'miniAppClient.js', 'miniAppStart.js'])
 router.use('/api', secureApi)
 router.get('/', (req, res) => {
-  if (!req.originalUrl.split('?')[0].endsWith('/')) {
-    const [pathname, query] = req.originalUrl.split('?')
-    return res.redirect(308, `${pathname}/${query ? `?${query}` : ''}`)
+  const queryStart = req.originalUrl.indexOf('?')
+  const pathname = queryStart < 0 ? req.originalUrl : req.originalUrl.slice(0, queryStart)
+  if (!pathname.endsWith('/')) {
+    // Use the verified, fixed application mount; never reflect the request path.
+    // Retain the raw query only after a literal '?' (including further '?' characters).
+    const target = '/api/author-store/telegram/withdrawal-miniapp/'
+    return res.redirect(308, queryStart < 0 ? target : target + '?' + req.originalUrl.slice(queryStart + 1))
   }
   res.set('Cache-Control', 'private, no-store')
   res.set('Referrer-Policy', 'no-referrer')
