@@ -1,0 +1,2 @@
+# Limit preflight integration
+Requires SQL 146–147 and prior limit draft modules. Explicit diagnostic only, disabled by default. The preflight RPC acquires transaction locks but does not write reservations. A positive response is not durable authorization; an atomic writer must repeat all checks in its own transaction. Existing runtime remains unchanged. SQL 129/130 still intentionally deny incomplete evidence. No live exchange calls. Run `node --test src/binance/demoRiskLimitPreflight*.test.mjs`.
