@@ -24,10 +24,25 @@ export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,a
       if(typeof code!=='string'||!code||code.length>8192||/\s/.test(code))throw new SocialOAuthError('SOCIAL_OAUTH_CODE_INVALID')
       await stateStore.consume(context,state)
       const initial=await run('exchange_token',async()=>{
-        const value=await facebook.exchangeCode(code)
-        if(!validToken(value))throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
-        return value
-      })
+  const value=await facebook.exchangeCode(code)
+
+  const verifiedZeroExpiry=
+    value?.expiryStatus==='verified_zero' &&
+    value.expiresIn===null &&
+    typeof value.token==='string' &&
+    value.token.length>0 &&
+    value.token.length<=16384 &&
+    !/\s/.test(value.token)
+
+  if(!validToken(value) && !verifiedZeroExpiry){
+    throw new SocialOAuthError(
+      'SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',
+      502
+    )
+  }
+
+  return value
+})
       const extended=await run('extend_token',async()=>{
         const value=await facebook.extendUserToken(initial.token)
         if(!validToken(value))throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
