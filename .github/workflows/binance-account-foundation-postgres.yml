@@ -1,0 +1,43 @@
+name: Binance Account Foundation PostgreSQL
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  account-foundation-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: shadow_binance_account_ci
+          POSTGRES_USER: postgres
+          # Non-secret, disposable database password; not a hosting credential.
+          POSTGRES_PASSWORD: local_ci_account_test_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shadow_binance_account_ci"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: ${{ job.services.postgres.ports[5432] }}
+      PGDATABASE: shadow_binance_account_ci
+      PGUSER: postgres
+      PGPASSWORD: local_ci_account_test_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Existing offline account regressions
+        run: node --test src/binance/account*.test.mjs src/binance/activeRead.test.mjs src/binance/hostBridge.test.mjs
+      - name: Verify PostgreSQL client
+        run: psql --version
+      - name: Prove baseline and verify migration in disposable database
+        run: bash scripts/binance-account-foundation-postgres.sh
+      - name: Validate feature sync ledger
+        run: node scripts/feature-sync-check.mjs
