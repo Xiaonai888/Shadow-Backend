@@ -54,6 +54,18 @@
         ".github/workflows/binance-account-foundation-postgres.yml"
       ],
       "tests": "GitHub run 51706649212 at fe3aa61443b588231e3dcddc9ca0c3481689c0aa failed before jobs started. Context scope verified against official GitHub Actions documentation; local YAML parsed, exact scope moved and no other workflow structure changed; 35/35 existing account/active read/host bridge tests passed before and after; shell syntax passed. Actual new GitHub workflow and PostgreSQL test remain pending."
+    },
+    {
+      "changeId": "BINANCE_MARKET_SCANNER_128_CONCRETE_TESTNET_RUNTIME",
+      "featureId": "BINANCE_MARKET_SCANNER",
+      "kind": "feature",
+      "appImpact": "none",
+      "summary": "Wire the existing Spot Testnet market-data adapter and real MarketState into the existing on-demand quote-bound batch runtime by default; preserve explicit paired injection, default disabled control gate, bounded ten-symbol preview and five-minute scanner cooldown. Gate every concrete HTTPS fetch before and after the request, preventing a second read following a stop. Existing research scope, decision pipeline, report shape, HTTP API, permissions, SQL, scheduling and execution flags are unchanged. Server-only trusted scope providers remain required; no worker registration or order permission.",
+      "paths": [
+        "src/binance/decisionEngine/runtime/quoteBoundBatchRuntime.mjs",
+        "src/binance/decisionEngine/runtime/quoteBoundBatchRuntime.test.mjs"
+      ],
+      "tests": "41/41 focused existing market/scan/preview/quote-bound tests passed on pinned 6e3fa16edce9cb02bc7b7bafa5037e2abd3a613b; 47/47 after change including 6 real-composition tests with mocked HTTP. Syntax passed. Independent baseline dependency audit reports unresolved cross-root import in reconciledOrderAuditReader.mjs; unrelated code preserved. Other broad tests require additional source/SQL dependencies not copied. No actual Binance calls, worker mounting, staging or execution performed."
     }
   ]
 }
