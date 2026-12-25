@@ -1,0 +1,15 @@
+name: Binance protection functional fixtures
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test src/binance/demoProtectionFixedFunctional.test.mjs src/binance/demoProtectionTrailingFunctional.test.mjs
