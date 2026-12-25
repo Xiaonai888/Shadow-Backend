@@ -8,7 +8,7 @@ const MAX_FILES = 150, MAX_BYTES = 256 * 1024;
 const SHARED = new Map([
  ['runtime/durableResearchPreviewTick.mjs', new Set(['../../durableDemoPreview.mjs','../../demoWorkerClaim.mjs'])],
  ...['independentExecutionReview','protectedDemoReservation','protectiveExitReservation'].map(n=>[`runtime/${n}.mjs`,new Set(['../../orderIntent.mjs'])]),
- ...['protectiveReconciliationReader','protectiveRecoveryContinuation'].map(n=>[`runtime/${n}.mjs`,new Set(['../../positionOrderVerifier.mjs'])]),
+ ...['protectiveReconciliationReader','protectiveRecoveryContinuation','reconciledOrderAuditReader'].map(n=>[`runtime/${n}.mjs`,new Set(['../../positionOrderVerifier.mjs'])]),
 ]);
 async function walk(dir,out){
  for(const item of await readdir(dir,{withFileTypes:true})){
