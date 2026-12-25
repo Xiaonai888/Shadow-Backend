@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createDemoTrailingPreview} from './demoTrailingPreview.mjs';
+import {createDemoTrailingPreviewStore} from './demoTrailingPreviewStore.mjs';
+const s={status:'ARMED_SNAPSHOT',researchOnly:true,executionAllowed:false,symbol:'BTCUSDT',at:1000,stopPrice:'90',takeProfitPrice:'130'};
+const q={symbol:'BTCUSDT',quoteSource:'TESTNET_BOOK_TICKER',quoteTimestampBasis:'SERVER_RECEIVE',quoteRequestedAt:1000,quoteReceivedAt:1000,at:1000,bid:'100',ask:'101'};
+const make=(opts={})=>createDemoTrailingPreview({reader:{read:async()=>s},store:{record:async()=> '110'},quoteFor:async()=>q,enabled:()=>true,clock:()=>1000,trailingBps:500,...opts});
+test('trailing preview never permits execution',async()=>{const r=await make().inspect({});assert.equal(r.status,'STOP_LOSS_PREVIEW');assert.equal(r.executionAllowed,false);});
+test('disabled',async()=>assert.equal((await make({enabled:()=>false}).inspect({})).status,'DISABLED'));
+test('wrong quote',async()=>assert.equal((await make({quoteFor:async()=>({...q,symbol:'ETHUSDT'})}).inspect({})).status,'QUOTE_BLOCKED'));
+test('failed persistence',async()=>assert.equal((await make({store:{record:async()=>null}}).inspect({})).status,'PEAK_UNAVAILABLE'));
+test('store rejects malformed RPC',async()=>assert.equal(await createDemoTrailingPreviewStore({schema:()=>({rpc:async()=>({data:{status:'PEAK_RECORDED',peak:'100'}})})}).record(s,q),null));
