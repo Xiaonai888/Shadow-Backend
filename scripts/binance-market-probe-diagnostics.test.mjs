@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createProbeDiagnostics,classifyProbeFailure} from './binance-market-probe-diagnostics.mjs';
+const url='https://testnet.binance.vision/api/v3/klines';
+const options={method:'GET',redirect:'error'};
+test('HTTP status retained without body',async()=>{const d=createProbeDiagnostics(async()=>({ok:false,status:451}));await d.fetcher(url,options);assert.deepEqual(d.events(),[{stage:'CANDLES',code:'HTTP_FAILURE',status:451}]);assert.equal(classifyProbeFailure(d.events()),'CANDLES_HTTP_FAILURE');});
+test('network error message never recorded',async()=>{const d=createProbeDiagnostics(async()=>{throw Error('secret');});await assert.rejects(d.fetcher(url,options));assert.equal(classifyProbeFailure(d.events()),'CANDLES_NETWORK_FAILURE');assert.ok(!JSON.stringify(d.events()).includes('secret'));});
+test('invalid JSON classified',async()=>{const d=createProbeDiagnostics(async()=>({ok:true,status:200,json:async()=>{throw Error('bad');}}));const r=await d.fetcher(url,options);await assert.rejects(r.json());assert.equal(classifyProbeFailure(d.events()),'CANDLES_INVALID_JSON');});
+test('valid JSON remains unchanged',async()=>{const data=[[1]];const d=createProbeDiagnostics(async()=>({ok:true,status:200,json:async()=>data}));assert.equal(await (await d.fetcher(url,options)).json(),data);assert.equal(classifyProbeFailure(d.events()),'CANDLE_VALIDATION_OR_BOUNDARY_FAILURE');});
+test('reject external hosts and POST before fetch',async()=>{let calls=0;const d=createProbeDiagnostics(async()=>{calls++;});await assert.rejects(d.fetcher('https://example.com/api/v3/klines',options));await assert.rejects(d.fetcher(url,{...options,method:'POST'}));assert.equal(calls,0);});
