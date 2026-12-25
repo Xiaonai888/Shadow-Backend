@@ -1,0 +1,3 @@
+# Dedicated research worker
+Explicit command (staging only): `node src/binance/demoDatabaseWorkerMain.mjs`.
+Do not mount in server.js or run alongside another scheduler. All four existing flags must be true; leave them disabled until staging verification. Uses existing Supabase configuration and SHADOW_BINANCE_VAULT_KEY. No live orders. No policy approval or configuration defaults. Run `node --test src/binance/demoDatabaseWorkerLauncher*.test.mjs`. Launcher tests use injected services; full database and process shutdown verification remains required. The dedicated process uses a local keepalive timer, no additional network polling.
