@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createDemoRiskLimitReservationGate} from './demoRiskLimitReservationGate.mjs';
+test('disabled avoids readback',async()=>{let calls=0;const run=createDemoRiskLimitReservationGate({readback:async()=>{calls++;}});assert.equal((await run({})).status,'DISABLED');assert.equal(calls,0);});
+for(const [status,allowed,expected] of [['MATCH_ONLY',false,'ATOMIC_WRITER_REQUIRED'],['MATCH_ONLY',true,'RECONCILIATION_REQUIRED'],['FAILED',false,'RECONCILIATION_REQUIRED']])test(status+allowed,async()=>{const run=createDemoRiskLimitReservationGate({enabled:()=>true,readback:async()=>({status,executionAllowed:allowed})});assert.deepEqual(await run({}),{status:expected,executionAllowed:false});});
