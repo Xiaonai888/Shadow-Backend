@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoRefreshScheduledRuntime} from './demoRefreshScheduledRuntime.mjs';
+const safe={researchOnly:true,executionAllowed:false};
+function fixture(enabled=true){let now=1800000000000,timer;const calls=[];const env=enabled?{SHADOW_BINANCE_WORKER_ENABLED:'true',SHADOW_BINANCE_DEMO_ENABLED:'true',SHADOW_BINANCE_SCHEDULE_ENABLED:'true',SHADOW_BINANCE_WORKER_SECRET:Buffer.alloc(32,1).toString('base64')}:{};const runtime={async refreshPolicy(){calls.push('refresh');return {...safe,status:'READY'};},async host(){calls.push('host');return {status:200,body:{...safe,status:'RESEARCH_REPORT_READY'}};},revokePolicy(){calls.push('revoke');},async close(){calls.push('close');}};const owner=createDemoRefreshScheduledRuntime({runtime,env,clock:()=>now,setTimer(fn){timer=fn;return 1;},clearTimer(){timer=null;}});return {owner,calls,async fire(){now+=300000;timer();await new Promise(r=>setImmediate(r));}};}
+test('disabled scheduler never starts',async()=>{const {owner,calls}=fixture(false);assert.equal(owner.start(),false);assert.deepEqual(calls,[]);await owner.close();});
+test('scheduled tick refreshes before host and revokes afterwards',async()=>{const {owner,calls,fire}=fixture();assert.equal(owner.start(),true);assert.equal(owner.start(),false);await fire();assert.deepEqual(calls,['refresh','host','revoke']);assert.equal(owner.status().lastStatus,'COMPLETE');await owner.close();assert.equal(owner.start(),false);});
