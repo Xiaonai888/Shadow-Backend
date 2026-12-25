@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoWorkerOrchestration as create} from './demoWorkerOrchestration.mjs';
+import {workerEnabled} from './demoWorkerPolicy.mjs';
+const t=900000;const safe=()=>({researchOnly:true,executionAllowed:false});
+const make=(extra={})=>create({claim:async()=>true,preview:safe,enabled:()=>true,clock:()=>t,...extra});
+test('disabled by default',async()=>{assert.equal(workerEnabled({}),false);assert.equal((await make({enabled:()=>false,claim:()=>assert.fail()}).tick(t)).status,'DISABLED');});
+test('claim denied',async()=>assert.equal((await make({claim:()=>false,preview:()=>assert.fail()}).tick(t)).status,'CLAIM_DENIED'));
+test('preview and throttle',async()=>{const w=make();assert.equal((await w.tick(t)).status,'PREVIEW_COMPLETE');assert.equal((await w.tick(t)).status,'THROTTLED');});
+test('invalid time',async()=>assert.equal((await make({claim:()=>assert.fail()}).tick(t+60001)).status,'INVALID_TICK'));
+test('disable during claim',async()=>{let on=true;const w=make({enabled:()=>on,claim:()=>{on=false;return true;},preview:()=>assert.fail()});assert.equal((await w.tick(t)).status,'DISABLED');});
+test('concurrent tick',async()=>{let release;const w=make({claim:()=>new Promise(r=>release=r)});const first=w.tick(t);assert.equal((await w.tick(t)).status,'BUSY');release(true);assert.equal((await first).status,'PREVIEW_COMPLETE');});
+test('unsafe result blocked',async()=>assert.equal((await make({preview:()=>({executionAllowed:true})}).tick(t)).status,'PREVIEW_BLOCKED'));
+test('failure closed',async()=>assert.equal((await make({claim:()=>{throw Error('secret')}}).tick(t)).status,'WORKER_FAILED'));
