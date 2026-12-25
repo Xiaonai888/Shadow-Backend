@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createStagingRecoveryCoordinator as create} from './demoStagingRecoveryCoordinator.mjs';
+test('disabled by default',async()=>{const run=create({runtime:()=>assert.fail()});assert.equal((await run({})).status,'DISABLED');});
+test('ambiguous write never retries',async()=>{let calls=0;const run=create({enabled:()=>true,runtime:async()=>{calls++;throw Error('timeout');}});await run({});assert.equal((await run({})).status,'RECONCILIATION_REQUIRED');assert.equal(calls,1);});
+test('confirmed reservation also prevents second write',async()=>{const run=create({enabled:()=>true,runtime:async()=>({status:'STAGING_REVIEWED_NOT_SUBMITTED',executionAllowed:false})});assert.equal((await run({})).status,'HELD_FOR_REVIEW');assert.equal((await run({})).status,'RECONCILIATION_REQUIRED');});
