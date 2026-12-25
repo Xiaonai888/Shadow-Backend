@@ -27,13 +27,16 @@ export function createDurableResearchPreviewTick({ client, claim, runtime, enabl
           report.omitted !== report.scanned - report.returned ||
           !report.items.every(x => x && typeof x.symbol === 'string' && SYMBOL.test(x.symbol) &&
             STATUSES.has(x.status) && x.researchOnly === true && x.executionAllowed === false &&
-            typeof x.reason === 'string' && x.reason.length <= 80)) {
+            (!Object.hasOwn(x, 'reason') || (typeof x.reason === 'string' && x.reason.length <= 80)))) {
         throw Error('INVALID_RESEARCH_PREVIEW');
       }
+      // Quote-bound batch reports intentionally omit reason. Preserve the old
+      // durable report shape with a neutral label, never inferred trade advice.
       latest = Object.freeze({ status: 'RESEARCH_REPORT_READY', scanned: report.scanned,
         returned: report.returned, omitted: report.omitted,
         items: Object.freeze(report.items.map(x => Object.freeze({ symbol: x.symbol,
-          status: x.status, reason: x.reason, researchOnly: true, executionAllowed: false }))),
+          status: x.status, reason: Object.hasOwn(x, 'reason') ? x.reason : 'RESEARCH_ONLY',
+          researchOnly: true, executionAllowed: false }))),
         researchOnly: true, executionAllowed: false });
     },
   });
