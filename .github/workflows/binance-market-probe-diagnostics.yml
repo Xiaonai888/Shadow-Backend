@@ -15,4 +15,18 @@ jobs:
       - name: Offline diagnostics tests
         run: node --test scripts/binance-market-probe-diagnostics.test.mjs
       - name: Public Spot Testnet diagnostic
-        run: node scripts/binance-market-probe-report.mjs
+        shell: bash
+        run: |
+          rc=0
+          node scripts/binance-market-probe-report.mjs || rc=$?
+          case "$rc" in
+            0) echo '### Testnet: VERIFIED' >> "$GITHUB_STEP_SUMMARY" ;;
+            45)
+              echo '::warning::Binance returned HTTP 451. Testnet verification is BLOCKED, not passed.'
+              echo '### Testnet: BLOCKED (HTTP 451) — NOT VERIFIED' >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *)
+              echo '### Testnet: FAILED' >> "$GITHUB_STEP_SUMMARY"
+              exit "$rc"
+              ;;
+          esac
