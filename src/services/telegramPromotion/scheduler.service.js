@@ -1,5 +1,6 @@
 import { nextRecoveryCheckpoint, recoverablePromotionSlots } from './recoveryClock.service.js'
 import { prepareUpdateEvents } from './storySource.service.js'
+import { createPromotionSchedulerDiagnostics } from './schedulerDiagnostics.service.js'
 
 const IDLE = 10 * 60000
 const MIN = 1000
@@ -29,6 +30,20 @@ export function nextPromotionSlot(schedule, now = Date.now()) {
 export function createPromotionScheduler({queue,source,candidates,worker,recovery,enabled=()=>false,token=()=>'',onError=()=>{},clock=Date.now,prepare=prepareUpdateEvents,monitor=null,v2=null}) {
   if (![queue,source,candidates,worker,recovery].every(Boolean)) throw new TypeError('Missing scheduler dependencies')
   let running=false,started=false,timer=null,timerDue=Infinity,wakePending=false,failures=0
+  const diagnostics=createPromotionSchedulerDiagnostics({clock})
+  const count=diagnostics.count
+  let tickReason='idle'
+  const readDue=async(service,language,version,reason)=>{
+    count(language,version+'.due.calls')
+    count(language,version+'.due.after_'+reason)
+    try { const result=await service.due(language); diagnostics.due(language,version,result); return result }
+    catch(error){diagnostics.due(language,version,null,true);throw error}
+  }
+  const readEditDue=async language=>{
+    count(language,'edit_due.calls')
+    try { const result=await v2.updateQueue.nextEditDue(language);diagnostics.edit(language,result);return result }
+    catch(error){diagnostics.edit(language,null,true);throw error}
+  }
   const attemptedSlots=new Map()
   const completionChecks=new Map()
   const alertChecks=new Map()
@@ -36,13 +51,23 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   const prepareRetries=new Map()
   // Cache only successful empty edit lookups, scoped to language and settings.
   const emptyEditChecks=new Map()
+  const invalidateEdit=(language,reason)=>{
+    if(emptyEditChecks.delete(language))count(language,'edit_due.invalidate_'+reason)
+  }
+  const clearEdits=reason=>{
+    if(emptyEditChecks.size)count('all','edit_due.clear_'+reason)
+    emptyEditChecks.clear()
+  }
   // Settings rarely change; avoid a Supabase read for every short recovery tick.
   let settingsCache=null,settingsCacheUntil=0
-  const invalidateSettingsCache=()=>{settingsCache=null;settingsCacheUntil=0}
+  const invalidateSettingsCache=()=>{count('all','settings.invalidate');settingsCache=null;settingsCacheUntil=0}
   const loadSettings=async()=>{
-    if(settingsCache!==null&&clock()<settingsCacheUntil)return settingsCache
-    const fresh=await queue.settings()
-    if(!Array.isArray(fresh))throw new TypeError('Invalid promotion settings response')
+    if(settingsCache!==null&&clock()<settingsCacheUntil){count('all','settings.cache_hit');return settingsCache}
+    count('all','settings.cache_miss')
+    count('all','settings.calls')
+    let fresh
+    try { fresh=await queue.settings() } catch(error){count('all','settings.error');throw error}
+    if(!Array.isArray(fresh)){count('all','settings.invalid');throw new TypeError('Invalid promotion settings response')}
     settingsCache=fresh
     settingsCacheUntil=clock()+SETTINGS_CACHE_MS
     return fresh
@@ -61,32 +86,35 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     const language=settings.language
     const modernRecovery=v2.recovery||recovery
     let next=clock()+IDLE,problem=null,due=null,restored=null,attemptedSend=false,attemptedEdit=false
-    const later=t=>{if(Number.isFinite(t))next=Math.min(next,t)}
+    let reason='idle'
+    const later=(t,why)=>{if(Number.isFinite(t)){if(t<next)reason=why;next=Math.min(next,t)}}
     const stage=async(name,fn)=>{
-      try{return await fn()}catch(error){
+      count(language,'stage.'+name.toLowerCase()+'.calls')
+      try{const value=await fn();diagnostics.outcome(language,name.toLowerCase(),value);return value}catch(error){
+        count(language,'stage.'+name.toLowerCase()+'.error')
         problem=problem||error
         report(`${name}: ${safe(error)}`,language)
-        later(clock()+60000)
+        later(clock()+60000,'stage_error')
         return null
       }
     }
-    const refresh=async()=>{due=await stage('RUNTIME_DUE',()=>modernRecovery.due(language))}
+    const refresh=async(after)=>{due=await stage('RUNTIME_DUE',()=>readDue(modernRecovery,language,v2.recovery?'v2':'v1',after))}
     const send=async()=>{
       attemptedSend=true
-      emptyEditChecks.delete(language)
+      invalidateEdit(language,'send')
       const result=await stage('QUEUE_SEND',()=>v2.worker.run(settings))
-      if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000)
-      await refresh()
+      if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000,'send_idle_retry')
+      await refresh('send')
     }
     const slot=await stage('SLOT_RECOVERY',()=>v2.reliability.run(settings))
-    if(slot){if(slot.state!=='idle')emptyEditChecks.delete(language);later(slot.nextAt);if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
-    else later(clock()+60000)
-    await refresh()
+    if(slot){if(slot.state!=='idle')invalidateEdit(language,'slot_recovery');later(slot.nextAt,'slot_recovery');if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
+    else later(clock()+60000,'slot_recovery_error')
+    await refresh('slot_recovery')
     if(due?.scheduled_ready&&dateMs(due.queue_due_at)<=clock())await send()
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
-    if(restored?.more||restored?.added>0)emptyEditChecks.delete(language)
-    if(restored?.more)later(clock()+RECOVERY_CONTINUE)
-    if(restored?.added>0||restored?.more)await refresh()
+    if(restored?.more||restored?.added>0)invalidateEdit(language,'update_recovery')
+    if(restored?.more)later(clock()+RECOVERY_CONTINUE,'recovery_more')
+    if(restored?.added>0||restored?.more)await refresh('update_recovery')
     const eventDueAt=dateMs(due?.event_due_at)
     const matchesRetry=(retry,eventAt)=>retry&&retry.enabledAt===settings.enabled_at&&retry.channelId===settings.channel_id&&retry.eventAt===eventAt
     let retry=prepareRetries.get(language)
@@ -96,11 +124,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     }
     if(due&&eventDueAt<=clock()){
       if(retry&&retry.nextAt>clock()){
+        count(language,'prepare.cooldown_hit')
         // Other languages, slot recovery and explicit wakes can run during this cooldown.
         // Preserve a failed stage's health status without suppressing independent queue sends.
         if(retry.problem)problem=problem||retry.problem
       }else{
-        emptyEditChecks.delete(language)
+        invalidateEdit(language,'prepare')
         let prepareProblem=null
         const outcome=await stage('UPDATE_PREPARE',async()=>{
           try{return await v2.prepare({source,queue,settings,now:clock(),onError})}
@@ -116,7 +145,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
           prepareRetries.delete(language)
           retry=null
         }
-        await refresh()
+        await refresh('prepare')
       }
     }
     if(!attemptedSend&&due&&dateMs(due.queue_due_at)<=clock())await send()
@@ -125,17 +154,19 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       const completion=await stage('COMPLETION',()=>v2.completion.run(settings))
       const nextCheck=clock()+(completion?(completion.queued>=3?60000:IDLE):60000)
       completionChecks.set(language,nextCheck)
-      if(completion?.queued>0){emptyEditChecks.delete(language);await refresh()}
+      if(completion?.queued>0){invalidateEdit(language,'completion');await refresh('completion')}
     }
-    if(v2.completion)later(completionChecks.get(language))
+    if(v2.completion)later(completionChecks.get(language),'completion_check')
     if(!attemptedSend&&due&&!due.update_waiting&&!restored?.more&&dateMs(due.event_due_at)>clock()&&(!due.priority_until||dateMs(due.priority_until)<=clock())&&dateMs(due.queue_due_at)>clock()){
       const cached=emptyEditChecks.get(language)
       if(cached?.enabledAt===settings.enabled_at&&cached?.channelId===settings.channel_id&&cached.until>clock()){
-        later(cached.until)
+        count(language,'edit_due.cache_hit')
+        later(cached.until,'edit_cache_expiry')
       }else{
-        emptyEditChecks.delete(language)
+        invalidateEdit(language,'expired_or_changed')
         // Wrap the result so a successful SQL NULL cannot be confused with a failed stage.
-        const lookup=await stage('EDIT_DUE',async()=>({value:await v2.updateQueue.nextEditDue(language)}))
+        count(language,'edit_due.cache_miss')
+        const lookup=await stage('EDIT_DUE',async()=>({value:await readEditDue(language)}))
         if(lookup?.value===null){
           emptyEditChecks.set(language,{enabledAt:settings.enabled_at,channelId:settings.channel_id,until:clock()+EMPTY_EDIT_TTL})
         }else if(lookup){
@@ -143,9 +174,9 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
           if(editAt<=clock()){
             attemptedEdit=true
             await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
-            later(clock()+60000)
-            await refresh()
-          }else later(editAt)
+            later(clock()+60000,'edit_send_retry')
+            await refresh('edit_send')
+          }else later(editAt,'edit_due')
         }
       }
     }
@@ -157,34 +188,44 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       const nextAt=checkpoint<=at?at+MIN:(!alert||alert.state==='error')&&activeAlertWindow(at)?Math.min(at+60000,checkpoint):checkpoint
       alertChecks.set(language,{enabledAt:settings.enabled_at,nextAt})
     }
-    if(v2.slotAlert)later(alertChecks.get(language)?.nextAt)
+    if(v2.slotAlert)later(alertChecks.get(language)?.nextAt,'slot_alert')
     if(due){
       const end=clock(),eventDue=dateMs(due.event_due_at),sendDue=dateMs(due.queue_due_at)
       const pendingRetry=prepareRetries.get(language)
       if(eventDue<=end&&matchesRetry(pendingRetry,eventDue)&&pendingRetry.nextAt>end){
-        later(pendingRetry.nextAt)
+        later(pendingRetry.nextAt,'prepare_retry')
       }else{
-        later(eventDue<=end?end+RECOVERY_CONTINUE:eventDue)
+        later(eventDue<=end?end+RECOVERY_CONTINUE:eventDue,eventDue<=end?'event_overdue':'event_due')
       }
-      later(sendDue<=end?end+(attemptedSend||attemptedEdit?60000:RECOVERY_CONTINUE):sendDue)
-      if(dateMs(due.priority_until)>end)later(dateMs(due.priority_until))
+      later(sendDue<=end?end+(attemptedSend||attemptedEdit?60000:RECOVERY_CONTINUE):sendDue,sendDue<=end?(attemptedSend||attemptedEdit?'queue_after_attempt':'queue_overdue'):'queue_due')
+      if(dateMs(due.priority_until)>end)later(dateMs(due.priority_until),'priority_until')
     }
-    later(v2.nextSlot(clock()))
-    later(nextRecoveryCheckpoint(clock()))
-    return {next,problem}
+    later(v2.nextSlot(clock()),'next_slot')
+    later(nextRecoveryCheckpoint(clock()),'recovery_checkpoint')
+    diagnostics.delay(language,reason,next-clock())
+    return {next,problem,reason}
   }
   async function tick() {
-    if (!enabled()) return IDLE
+    count('all','tick.calls')
+    tickReason='idle'
+    if (!enabled()) {count('all','tick.disabled');return IDLE}
     const now=clock()
     let next=now+IDLE
+    const choose=(at,why,language)=>{
+      if(at<next)tickReason=language==='km'||language==='en'?language+'_'+why:why
+      next=Math.min(next,at)
+    }
     let errorCount=0
     for (const [key,entry] of attemptedSlots) if (entry.expiresAt<=now) attemptedSlots.delete(key)
     const settingsList=(await loadSettings()).filter(settings=>settings?.enabled)
+    if(!settingsList.length)count('all','settings.no_enabled_language')
     const heartbeat=async(language,ok,error=null)=>{
       try { await monitor?.heartbeat(language,ok,error) } catch(error) { report(error,language) }
     }
     for (const settings of settingsList) {
+      count(settings.language,'language.cycle')
       if (!canSend(settings)) {
+        count(settings.language,'language.unconfigured')
         await heartbeat(settings.language,false,'Missing channel or bot token')
         continue
       }
@@ -192,19 +233,21 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         const modern=Boolean(v2?.supports(settings.language))
         if(modern&&v2.reliability){
           const cycle=await reliableTick(settings)
-          next=Math.min(next,cycle.next)
+          choose(cycle.next,cycle.reason,settings.language)
           const destinations=await v2.destinations?.run(settings,clock())
-          if(destinations)next=Math.min(next,destinations.next)
+          if(destinations)choose(destinations.next,'destinations',settings.language)
           const problem=cycle.problem||destinations?.problem||null
           await heartbeat(settings.language,!problem,problem)
           continue
         }
         const restored=await recovery.step(settings,clock())
-        if (restored.more) next=Math.min(next,clock()+RECOVERY_CONTINUE)
-        let due=await recovery.due(settings.language)
+        diagnostics.outcome(settings.language,'update_recovery',restored)
+        if (restored.more) choose(clock()+RECOVERY_CONTINUE,'recovery_more',settings.language)
+        let due=await readDue(recovery,settings.language,'v1','initial')
         if (dateMs(due.event_due_at)<=clock()) {
-          await (modern?v2.prepare:prepare)({source,queue,settings,now:clock(),onError})
-          due=await recovery.due(settings.language)
+          const outcome=await (modern?v2.prepare:prepare)({source,queue,settings,now:clock(),onError})
+          diagnostics.outcome(settings.language,'update_prepare',outcome)
+          due=await readDue(recovery,settings.language,'v1','prepare')
         }
         const current=clock()
         const pendingEvent=dateMs(due.event_due_at)<=current
@@ -212,85 +255,95 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         let editDue=Infinity
         let edited=false
         if (modern && !blocked) {
-          editDue=dateMs(await v2.updateQueue.nextEditDue(settings.language))
+          editDue=dateMs(await readEditDue(settings.language))
           if (editDue<=current) {
             const outcome=await v2.editWorker.run(settings)
             edited=outcome.state!=='idle' && outcome.state!=='disabled'
             if (edited) {
-              due=await recovery.due(settings.language)
-              editDue=dateMs(await v2.updateQueue.nextEditDue(settings.language))
+              diagnostics.outcome(settings.language,'edit_send',outcome)
+              due=await readDue(recovery,settings.language,'v1','edit_send')
+              editDue=dateMs(await readEditDue(settings.language))
             } else {
               editDue=current+60000
             }
           }
-          next=Math.min(next,editDue)
+          choose(editDue,'edit_due',settings.language)
         }
         if (!blocked && !edited) {
           if (modern && v2.completion && (completionChecks.get(settings.language)||0)<=current) {
             const completion=await v2.completion.run(settings)
             const nextCheck=current+(completion.queued>=3?60000:IDLE)
             completionChecks.set(settings.language,nextCheck)
-            next=Math.min(next,nextCheck)
-            if(completion.queued>0)due=await recovery.due(settings.language)
+            choose(nextCheck,'completion_check',settings.language)
+            diagnostics.outcome(settings.language,'completion',completion)
+            if(completion.queued>0)due=await readDue(recovery,settings.language,'v1','completion')
           }
           let attempted=false
           const slots=modern?v2.slots(current,settings.enabled_at ?? null):recoverablePromotionSlots(settings.schedule,current,settings.enabled_at ?? null)
           for (const slot of slots) {
             const key=`${settings.language}:${slot.slotKey}`
             const prior=attemptedSlots.get(key)
-            if (prior?.retryAt>current) { next=Math.min(next,prior.retryAt); continue }
+            if (prior?.retryAt>current) { choose(prior.retryAt,'slot_retry',settings.language); continue }
             attempted=true
             const id=await (modern?v2.optional:candidates).enqueue({queue,settings,slot,now:current})
             const retryAt=id?slot.expiresAt:Math.min(slot.expiresAt,current+SLOT_RETRY)
             attemptedSlots.set(key,{expiresAt:slot.expiresAt,retryAt})
-            next=Math.min(next,retryAt)
+            choose(retryAt,'slot_retry',settings.language)
           }
-          if (attempted) due=await recovery.due(settings.language)
+          if (attempted) due=await readDue(recovery,settings.language,'v1','slot_enqueue')
         }
         const queueDue=dateMs(due.queue_due_at)
         if (!edited && queueDue<=clock() && (!(pendingEvent || restored.more) || due.update_ready)) {
-          await (v2?.worker || worker).run(settings)
-          due=await recovery.due(settings.language)
+          const result=await (v2?.worker || worker).run(settings)
+          diagnostics.outcome(settings.language,'queue_send',result)
+          due=await readDue(recovery,settings.language,'v1','send')
         }
         const end=clock()
         const eventDue=dateMs(due.event_due_at)
         const sendDue=dateMs(due.queue_due_at)
-        if (eventDue<=end) next=Math.min(next,end+RECOVERY_CONTINUE)
-        else next=Math.min(next,eventDue)
-        if (sendDue>end) next=Math.min(next,sendDue)
-        else if (!pendingEvent && !restored.more || due.update_ready) next=Math.min(next,end+RECOVERY_CONTINUE)
-        if(modern && v2.completion && !blocked && !edited)next=Math.min(next,completionChecks.get(settings.language)||end+IDLE)
-        next=Math.min(next,modern?v2.nextSlot(end):nextPromotionSlot(settings.schedule,end),nextRecoveryCheckpoint(end))
+        if (eventDue<=end) choose(end+RECOVERY_CONTINUE,'event_overdue',settings.language)
+        else choose(eventDue,'event_due',settings.language)
+        if (sendDue>end) choose(sendDue,'queue_due',settings.language)
+        else if (!pendingEvent && !restored.more || due.update_ready) choose(end+RECOVERY_CONTINUE,'queue_overdue',settings.language)
+        if(modern && v2.completion && !blocked && !edited)choose(completionChecks.get(settings.language)||end+IDLE,'completion_check',settings.language)
+        choose(modern?v2.nextSlot(end):nextPromotionSlot(settings.schedule,end),'next_slot',settings.language)
+        choose(nextRecoveryCheckpoint(end),'recovery_checkpoint',settings.language)
                 const destinations=modern?await v2.destinations?.run(settings,clock()):null
-        if(destinations)next=Math.min(next,destinations.next)
+        if(destinations)choose(destinations.next,'destinations',settings.language)
         await heartbeat(settings.language,!destinations?.problem,destinations?.problem||null)
-      } catch(error) { errorCount++; report(error,settings.language); await heartbeat(settings.language,false,error) }
+      } catch(error) { count(settings.language,'language.error');errorCount++; report(error,settings.language); await heartbeat(settings.language,false,error) }
     }
     if (errorCount) throw new Error(`${errorCount} promotion language cycle(s) failed`)
-    return Math.max(MIN,Math.min(IDLE,next-clock()))
+    const delay=Math.max(MIN,Math.min(IDLE,next-clock()))
+    diagnostics.delay('all',tickReason,delay)
+    return delay
   }
-  function schedule(delay) {
+  function schedule(delay,trigger) {
     if (!started || !enabled()) return
     const due=clock()+Math.max(MIN,delay)
-    if (timer && timerDue<=due) return
-    if (timer) clearTimeout(timer)
+    if (timer && timerDue<=due) {count('all','schedule.kept_earlier');return}
+    if (timer) {count('all','schedule.replaced');clearTimeout(timer)}
     timerDue=due
-    timer=setTimeout(()=>{timer=null;timerDue=Infinity;void run()},Math.max(MIN,due-clock()))
+    const actualDelay=Math.max(MIN,due-clock())
+    timer=setTimeout(()=>{timer=null;timerDue=Infinity;void run(trigger)},actualDelay)
+    count('all','schedule.'+trigger)
+    diagnostics.delay('all',trigger,actualDelay,'timer')
     timer.unref?.()
   }
-  async function run() {
+  async function run(trigger) {
     if (!started || !enabled()) return
-    if (running) { wakePending=true; return }
+    count('all','run.'+trigger)
+    if (running) { count('all','run.already_running');wakePending=true; return }
     running=true
     let delay=IDLE
     try { delay=await tick(); failures=0 }
-    catch(error) { failures=Math.min(6,failures+1); delay=Math.min(30*60000,60000*2**(failures-1)); report(error) }
-    finally { running=false; const immediate=wakePending && failures===0; if(wakePending)emptyEditChecks.clear(); wakePending=false; schedule(immediate?MIN:delay) }
+    catch(error) { count('all','tick.error');failures=Math.min(6,failures+1); delay=Math.min(30*60000,60000*2**(failures-1)); report(error) }
+    finally { running=false; const immediate=wakePending && failures===0; if(wakePending)clearEdits('pending_wake'); wakePending=false; schedule(immediate?MIN:delay,immediate?'pending_wake':failures?'error_backoff':'cycle') }
   }
   return {
     tick,
-    start(){if(started || !enabled()) return false; started=true;schedule(MIN);return true},
-    wake(){if(!started || !enabled()) return false;invalidateSettingsCache();emptyEditChecks.clear();if(running) wakePending=true;else schedule(failures?60000:MIN);return true},
-    stop(){started=false;wakePending=false;invalidateSettingsCache();emptyEditChecks.clear();if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
+    start(){if(started || !enabled()) return false; started=true;count('all','start');schedule(MIN,'start');return true},
+    wake(){if(!started || !enabled()) return false;count('all','wake');invalidateSettingsCache();clearEdits('wake');if(running) {count('all','wake.while_running');wakePending=true}else schedule(failures?60000:MIN,'wake');return true},
+    stop(){count('all','stop');started=false;wakePending=false;invalidateSettingsCache();clearEdits('stop');if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
   }
 }
