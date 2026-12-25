@@ -13,7 +13,7 @@ test('protected BUY uses only protected RPC',async()=>{
  assert.equal(await store.reserve(protectedInput),true);
  assert.equal(calls.length,1);
  const [name,args]=calls[0];
- assert.equal(name,'binance_bot_reserve_demo_protected');
+ assert.equal(name,'binance_bot_reserve_demo_risk_protected');
  assert.match(args.p_id,/^shd_[0-9a-f]{32}$/);
  assert.deepEqual(args,{p_account:accountId,p_id:args.p_id,p_symbol:'BTCUSDT',p_quantity:'0.001',p_entry:'100',p_stop:'95',p_target:'115'});
 });
