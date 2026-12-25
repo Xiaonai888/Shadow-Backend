@@ -131,6 +131,21 @@
         "feature-sync/api-changes.json"
       ],
       "tests": "Base main commit 42857bf1e7ed6ee7c9a52950ce25491863cd2106; original scheduler test 12/12 passed before changes. Node 24.24.0 focused tests 60/60 passed (existing scheduler, V2 reliability, history cache, report bundle and 12 new diagnostic checks). Separate offline before/after parity: 51/51 combinations across legacy, modern fallback and reliable modes, 3 cycles each, same dependency invocation order and returned delays/errors. Syntax and feature-sync ledger validation checked. Persistence/report wiring checked via source and real bundle builder with mocked history; no real Supabase snapshot write, authenticated route, full integration/build, live Render deployment, CodeQL or production request-volume comparison performed. Controlled staging and 24-hour report review pending."
+    },
+    {
+      "changeId": "SYSTEM_CONTROL_ADMIN_AUTO_POST_REQUEST_DIAGNOSTICS_03",
+      "featureId": "SYSTEM_CONTROL_ADMIN_AUTO_POST_DIAGNOSTICS",
+      "kind": "internal",
+      "appImpact": "review",
+      "summary": "Stage 3 diagnostics only: count the existing Auto Post worker tick, skipped ticks, expiry sweep calls/results/cache hits, claimed/empty/error claims, credential and publisher invocations, classified outcome and finish acknowledgement/stale/error, poller start/stop/wake and selected timer schedules. Fixed labels under all.admin_auto_post.* reuse Stage 1 bounded telegram_promotion_scheduler counts in the existing 15-minute System Control snapshot and history/Evidence.json; no database client, new requests, timers, dependencies, migrations, routes, payment changes or flags. Counts are method attempts, not billed HTTP totals; scheduling counts include later cancelled timers. Shared scheduler instance IDs include non-Telegram collectors and are not a worker census; dropped updates, missing windows and multi-process coverage limit interpretation. Existing 30/60-second idle, 1-second active, immediate wake, serial execution, 120-second empty-expiry cache, claim-before-send, finish semantics, API contracts, permissions and payment logic unchanged. No consumer changes; reconcile internal feature ID before rollout.",
+      "paths": [
+        "src/services/adminAutoPost/diagnostics.service.js",
+        "src/services/adminAutoPost/polling.service.js",
+        "src/services/adminAutoPost/worker.service.js",
+        "tests/adminAutoPostDiagnostics.test.mjs",
+        "feature-sync/api-changes.json"
+      ],
+      "tests": "Latest pinned main 15a1b360fa6558f6a42871b0ea50e2e62689ace7 (rollback source for worker/poller). Node 24.24.0 baseline 34/34 existing Auto Post tests; after change 77/77 focused tests (34 existing Auto Post, 11 new diagnostics including actual store with mocked RPC, 15 report bundle, 12 Telegram scheduler diagnostics, 5 Admin Media diagnostics). Syntax and ledger validation checked; actual persistence/report source wiring inspected and stored/live history dedup tested. No actual Supabase, provider publish, authenticated HTTP, full backend build, CI/CodeQL, Render resource comparison, or deployment performed; controlled runtime evidence and before/after request comparison pending."
     }
   ]
 }
