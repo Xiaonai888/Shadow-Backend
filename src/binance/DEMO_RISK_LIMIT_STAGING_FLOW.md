@@ -1,0 +1,2 @@
+# Isolated staging flow
+Requires SQL 151 and earlier migrations. SQL 151 deliberately denies service_role execution; do not grant it or use production credentials. The adapter is for a trusted isolated staging harness only. Default disabled. Preflight, atomic writer, then readback; no automatic retry or exchange submission. An ambiguous result requires reconciliation. Existing SQL 129/130 still deny incomplete evidence; positive mocked tests do not demonstrate a successful database reservation. Run `node --test src/binance/demoRiskLimitStaging*.test.mjs`.
