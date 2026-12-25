@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {previewRiskQuote} from './demoRiskQuotePreview.mjs';
+import {previewRiskQuoteBatch} from './demoRiskQuoteBatchPreview.mjs';
+import {previewAtomicRisk} from './demoRiskAtomicPreview.mjs';
+const m={symbol:'BTCUSDT',ask:'100',bid:'99',at:1000,quoteSource:'TESTNET_BOOK_TICKER'};
+test('preview never authorizes execution',()=>{const q=previewRiskQuote('BTCUSDT',m,1000);assert.equal(q.upperPrice,'105.0000000000000000');assert.equal(q.executionAllowed,false);});
+test('stale quote rejected',()=>assert.throws(()=>previewRiskQuote('BTCUSDT',m,16001)));
+test('duplicate batch rejected',async()=>assert.rejects(previewRiskQuoteBatch(['BTCUSDT','BTCUSDT'],async()=>m)));
+test('portfolio cap',()=>assert.deepEqual(previewAtomicRisk({exposureQuote:'90',reservedQuote:'11',maxPortfolioQuote:'100',maxOrderQuote:'20'}),{withinLimits:false,executionAllowed:false}));
