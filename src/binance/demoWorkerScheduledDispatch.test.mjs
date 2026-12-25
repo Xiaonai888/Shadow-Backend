@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createDemoWorkerScheduledDispatch} from './demoWorkerScheduledDispatch.mjs';
+import {createDemoWorkerScheduleLifecycle} from './demoWorkerScheduleLifecycle.mjs';
+const env=()=>({SHADOW_BINANCE_SCHEDULE_ENABLED:'true',SHADOW_BINANCE_WORKER_ENABLED:'true',SHADOW_BINANCE_DEMO_ENABLED:'true',SHADOW_BINANCE_WORKER_SECRET:Buffer.alloc(32,1).toString('base64')});
+test('default off',async()=>{assert.equal(await createDemoWorkerScheduledDispatch({host:()=>assert.fail(),env:{}})(),'DISABLED');});
+test('one attempt per slot, no catch-up',async()=>{let now=300001,calls=0;const run=createDemoWorkerScheduledDispatch({env:env(),clock:()=>now,host:async req=>{calls++;assert.equal(req.body.scheduledTime,Math.floor(now/300000)*300000);return {status:200,body:{executionAllowed:false,status:'RESEARCH_REPORT_READY'}};}});assert.equal(await run(),'COMPLETE');assert.equal(await run(),'ALREADY_ATTEMPTED');now+=900000;assert.equal(await run(),'COMPLETE');assert.equal(calls,2);});
+test('unsafe response blocked',async()=>{assert.equal(await createDemoWorkerScheduledDispatch({env:env(),clock:()=>300000,host:async()=>({status:200,body:{executionAllowed:true}})})(),'BLOCKED');});
+test('stop prevents queued callback',async()=>{let callback,calls=0;const life=createDemoWorkerScheduleLifecycle({dispatch:()=>calls++,setTimer:f=>{callback=f;return 1;},clearTimer:()=>{}});assert.equal(life.start(),true);assert.equal(life.start(),false);callback();await life.stop();callback();assert.equal(calls,0);assert.equal(life.status().running,false);});
