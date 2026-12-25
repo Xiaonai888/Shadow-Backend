@@ -1,0 +1,1 @@
+SELECT public.binance_bot_demo_portfolio_review(account_id) AS portfolio_review FROM public.binance_bot_active_account WHERE singleton=true;
