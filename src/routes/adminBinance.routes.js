@@ -16,6 +16,7 @@ import {createRuntimeProbe} from '../binance/demoRuntimeProbe.mjs';
 import {createRuntimeApi} from '../binance/runtimeApi.mjs';
 import {createRecoveryRuntime} from '../binance/recoveryRuntime.mjs';
 import {createRecoveryAction} from '../binance/recoveryAction.mjs';
+import {wireDemoProtectionServer} from '../binance/demoProtectionServerWiring.mjs';
 
 const router=express.Router();
 let runtime;
@@ -33,6 +34,19 @@ const recoveryGate=createSecurityGate({gateId:'binance_spot_demo_recovery',roles
 const recoveryIpLimiter=rateLimit({windowMs:60_000,limit:3,standardHeaders:'draft-7',legacyHeaders:false,
  skip:req=>req.method==='OPTIONS',message:{error:'RECOVERY_RATE_LIMITED'}});
 router.use('/runtime/reconcile',recoveryIpLimiter);
+
+// Protection preview is explicit, owner-only and defaults OFF. Bound work before JWT/DB access.
+const protectionGate=createSecurityGate({gateId:'binance_spot_demo_protection_preview',roles:['owner'],allowOwner:true,allowInSafeMode:false,methods:['POST']});
+const protectionIpLimiter=rateLimit({windowMs:60_000,limit:6,standardHeaders:'draft-7',legacyHeaders:false,
+ skip:req=>req.method==='OPTIONS',message:{error:'PROTECTION_RATE_LIMITED',researchOnly:true,executionAllowed:false}});
+const protectionOwnerLimiter=rateLimit({windowMs:60_000,limit:3,standardHeaders:'draft-7',legacyHeaders:false,
+ keyGenerator:req=>String(req.admin?.admin_id||'missing-admin'),
+ message:{error:'PROTECTION_RATE_LIMITED',researchOnly:true,executionAllowed:false}});
+router.use('/runtime/protection/preview',(req,res,next)=>{res.setHeader('Cache-Control','no-store');next();},protectionIpLimiter,(req,res,next)=>{
+ if(req.method==='POST'&&(process.env.SHADOW_BINANCE_DEMO_ENABLED!=='true'||process.env.BINANCE_DEMO_PROTECTION_PREVIEW!=='true'))
+  return res.status(503).json({error:'DISABLED',researchOnly:true,executionAllowed:false});
+ next();
+});
 router.use((req,res,next)=>{res.setHeader('Cache-Control','no-store');if(process.env.SHADOW_BINANCE_DEMO_ENABLED!=='true'||! /^[A-Za-z0-9_-]{1,80}$/.test(process.env.SHADOW_BINANCE_ACCOUNT_ID||''))return res.status(503).json({error:'BINANCE_DISABLED'});next();});
 router.use(requireAdminSession);
 router.use((req,res,next)=>req.admin?.role==='owner'?next():res.status(403).json({error:'ACCESS_DENIED'}));
@@ -49,6 +63,13 @@ router.post('/accounts',gate,accountHandler);
 router.post('/accounts/disconnect',gate,accountHandler);
 const runtimeApi=createRuntimeApi({authorize:req=>getBridge().authorize(req),runtime:getRuntime});
 router.get('/runtime/status',gate,async(req,res)=>{const result=await runtimeApi(req);return res.status(result.status).json(result.body);});
+
+// Existing verified owner session + grant + fresh PIN + active Demo account. No order execution.
+wireDemoProtectionServer({router,gate:protectionGate,limiter:protectionOwnerLimiter,client:supabase,
+ authorize:req=>getBridge().authorize(req),
+ verifyPin:(req,pin)=>verifyAdminPasskeyPin({admin:req.admin,req,pin,purpose:'binance_protection_preview'}),
+ resolveActiveAccount:()=>createActiveAccount({store:createAccountStore(supabase)}).current()
+});
 
 // One explicit owner+fresh-PIN reconciliation action. Independent switch defaults OFF.
 // No scheduler, no automatic order placement, no access from GET /runtime/status.
