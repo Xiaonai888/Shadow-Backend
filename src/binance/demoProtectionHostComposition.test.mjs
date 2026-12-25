@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoProtectionHostComposition} from './demoProtectionHostComposition.mjs';
+const scope={accountId:'12345678-1234-1234-1234-123456789abc',reservationId:'shd_'+'a'.repeat(32),symbol:'BTCUSDT'};
+const unexpected=()=>{throw Error('UNEXPECTED_IO');};
+const deps={client:{schema:unexpected},fetcher:unexpected,authorize:unexpected};
+test('default disabled without IO',async()=>{const h=createDemoProtectionHostComposition({...deps,env:{}});assert.equal((await h.inspect(scope)).status,'DISABLED');});
+test('denied authorization before IO',async()=>{const h=createDemoProtectionHostComposition({...deps,authorize:()=>false,env:{BINANCE_DEMO_PROTECTION_PREVIEW:'true'}});assert.deepEqual(await h.inspect(scope),{status:'UNAUTHORIZED',researchOnly:true,executionAllowed:false});});
+test('close prevents inspection',async()=>{const h=createDemoProtectionHostComposition({...deps,env:{BINANCE_DEMO_PROTECTION_PREVIEW:'true'}});h.close();assert.equal((await h.inspect(scope)).status,'DISABLED');});
+test('invalid dependencies rejected',()=>assert.throws(()=>createDemoProtectionHostComposition({})));
