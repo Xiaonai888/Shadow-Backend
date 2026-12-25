@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateDemoRiskPolicy} from './demoRiskPolicyValidation.mjs';
+import {checkDemoPortfolioRisk} from './demoPortfolioRisk.mjs';
+import {checkDemoRiskFilters} from './demoRiskFilterValidation.mjs';
+import {createDemoRiskFinalReview} from './demoRiskFinalReview.mjs';
+const i={accountId:'a',symbol:'BTCUSDT',side:'BUY',quantity:'0.001'};
+const p={enabled:true,symbols:['BTCUSDT'],maxOrderQuote:'60',maxExposureQuote:'100',maxPortfolioQuote:'200'};
+const e={accountId:'a',symbol:i.symbol,complete:true,mode:'SPOT_DEMO',at:1000,exposureQuote:'100',pendingBuyQuote:'50',ask:'50000'};
+const m={symbol:i.symbol,base:'BTC',quote:'USDT',step:'0.001',minQty:'0.001',maxQty:'1',bid:'49999',ask:'50000',minNotional:'5',at:1000};
+test('policy rejects missing portfolio cap and duplicate symbols',()=>{assert.equal(validateDemoRiskPolicy(p),true);assert.equal(validateDemoRiskPolicy({...p,maxPortfolioQuote:undefined}),false);assert.equal(validateDemoRiskPolicy({...p,symbols:['BTCUSDT','BTCUSDT']}),false)});
+test('portfolio exact cap and pending exposure',()=>{assert.equal(checkDemoPortfolioRisk(i,e,p,1000),true);assert.equal(checkDemoPortfolioRisk(i,{...e,pendingBuyQuote:'50.0000000000000001'},p,1000),false)});
+test('portfolio rejects stale and incomplete evidence',()=>{assert.equal(checkDemoPortfolioRisk(i,e,p,17000),false);assert.equal(checkDemoPortfolioRisk(i,{...e,complete:false},p,1000),false)});
+test('filters reject wrong quote and invalid step',()=>{assert.equal(checkDemoRiskFilters(i,m),true);assert.equal(checkDemoRiskFilters(i,{...m,quote:'BTC'}),false);assert.equal(checkDemoRiskFilters({...i,quantity:'0.0011'},m),false)});
+test('review fails closed on unavailable state',async()=>{const review=createDemoRiskFinalReview({policyFor:async()=>p,portfolioFor:async()=>e,marketFor:async()=>m,stateFor:async()=>{throw Error('offline')},clock:()=>1000});assert.equal(await review(i),false)});
