@@ -38,17 +38,19 @@ export function checkedQueuePage(result,ids){
   }
   return {enabled:result.background_enabled,jobs}
 }
-export function createAdminMediaScheduler({tick,idleMs=30000,schedule=setTimeout,cancel=clearTimeout,report=()=>{}}){
+export function createAdminMediaScheduler({tick,idleMs=30000,schedule=setTimeout,cancel=clearTimeout,report=()=>{},diagnostic=()=>{}}){
   if(typeof tick!=='function'||!Number.isFinite(idleMs)||idleMs<1000)throw new TypeError('Invalid worker scheduler')
   let started=false,running=false,pending=false,timer=null
+  const observe=event=>{try{diagnostic(event)}catch{}}
   function arm(delay){if(!started)return;if(timer!==null)cancel(timer);timer=schedule(run,delay);timer?.unref?.()}
   async function run(){
     timer=null;if(!started||running)return
     running=true;pending=false;let worked=false
-    try{worked=await tick()===true}catch{try{report('ADMIN_MEDIA_TICK_FAILED')}catch{}}
+    observe('tick')
+    try{worked=await tick()===true;observe(worked?'worked':'idle')}catch{observe('error');try{report('ADMIN_MEDIA_TICK_FAILED')}catch{}}
     finally{running=false;if(started)arm(worked||pending?0:idleMs)}
   }
-  return Object.freeze({get started(){return started},start(){if(started)return;started=true;arm(0)},
-    wake(){if(!started)return;if(running)pending=true;else arm(0)},
-    stop(){started=false;pending=false;if(timer!==null)cancel(timer);timer=null}})
+  return Object.freeze({get started(){return started},start(){if(started)return;started=true;observe('start');arm(0)},
+    wake(){if(!started)return;observe('wake');if(running)pending=true;else arm(0)},
+    stop(){if(started)observe('stop');started=false;pending=false;if(timer!==null)cancel(timer);timer=null}})
 }
