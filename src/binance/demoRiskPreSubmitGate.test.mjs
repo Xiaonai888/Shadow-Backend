@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createDemoRiskPreSubmitGate} from './demoRiskPreSubmitGate.mjs';
+import {createDemoRiskEvidenceReader} from './demoRiskEvidenceReader.mjs';
+import {createDemoRiskReservedEvidenceReader} from './demoRiskReservedEvidenceReader.mjs';
+const i={accountId:'12345678-1234-1234-1234-123456789012',id:'r',symbol:'BTCUSDT'};
+const e={accountId:i.accountId,reservationId:i.id,symbol:i.symbol,mode:'SPOT_DEMO',complete:true,enabled:true,pending:true,at:1000,portfolioIncludingReservationQuote:'50',reservedOrderQuote:'10'};
+const s={...e,maxDailyLoss:'10',dailyPnl:'-1'};
+const p={enabled:true,symbols:[i.symbol],maxOrderQuote:'20',maxExposureQuote:'50',maxPortfolioQuote:'100'};
+const gate=(over={})=>createDemoRiskPreSubmitGate({enabled:()=>true,policyFor:async()=>p,reservedEvidenceFor:async()=>e,stateFor:async()=>s,clock:()=>1000,...over});
+test('valid evidence passes read-only gate',async()=>assert.equal(await gate()(i),true));
+test('disabled or unavailable fails closed',async()=>{assert.equal(await gate({enabled:()=>false})(i),false);assert.equal(await gate({reservedEvidenceFor:async()=>{throw Error()}})(i),false)});
+test('loss and stale state blocked',async()=>{for(const patch of [{dailyPnl:'-10'},{at:1001},{pending:false}])assert.equal(await gate({stateFor:async()=>({...s,...patch})})(i),false)});
+test('wrong reservation or excess exposure blocked',async()=>{for(const patch of [{reservationId:'wrong'},{portfolioIncludingReservationQuote:'101'}])assert.equal(await gate({reservedEvidenceFor:async()=>({...e,...patch})})(i),false)});
+test('RPC errors fail closed',async()=>{const client={schema:()=>({rpc:async()=>({error:{message:'missing'}})})};await assert.rejects(createDemoRiskEvidenceReader({client})(i.accountId));await assert.rejects(createDemoRiskReservedEvidenceReader({client})(i))});
