@@ -1,0 +1,1 @@
+SELECT count(*) FILTER (WHERE d.reservation_id IS NULL OR d.account_id IS DISTINCT FROM r.account_id OR d.symbol IS DISTINCT FROM r.symbol OR d.entry_price IS DISTINCT FROM r.limit_price) AS invalid_draft_links FROM public.binance_bot_order_reservations r LEFT JOIN public.binance_bot_protective_drafts d ON d.reservation_id=r.id WHERE r.order_type='LIMIT';
