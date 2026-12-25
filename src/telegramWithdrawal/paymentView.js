@@ -126,124 +126,104 @@ export function mountWithdrawalPayment(root, {
   cancel.onclick = exit
 
   async function choose(candidate) {
-    if (busy || !candidate) return
+    if (busy || !candidate || disposed) return
+
     const current = ++ticket
     file = null
     primary.disabled = true
     error.textContent = ''
+
+    receiptPreview.hidden = true
+    receiptPreview.width = 0
+    receiptPreview.height = 0
+    removeImage.hidden = true
+
+    let bitmap = null
+
     try {
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(candidate.type)) throw Error('Use a PNG, JPEG or WebP receipt.')
-      const processed = compressImage ? await compressImage(candidate) : candidate
+      const allowedTypes = [
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+      ]
+
+      if (!allowedTypes.includes(candidate.type)) {
+        throw Error('Use a PNG, JPEG or WebP receipt.')
+      }
+
+      const processed = compressImage
+        ? await compressImage(candidate)
+        : candidate
+
       if (disposed || ticket !== current) return
-      if (!processed || !['image/png', 'image/jpeg', 'image/webp'].includes(processed.type)) throw Error('Receipt format is invalid.')
+
+      if (
+        !(processed instanceof Blob) ||
+        !allowedTypes.includes(processed.type) ||
+        processed.size === 0
+      ) {
+        throw Error('Receipt format is invalid.')
+      }
+
+      bitmap = await createImageBitmap(processed)
+
+      if (disposed || ticket !== current) return
+
+      if (!bitmap.width || !bitmap.height) {
+        throw Error('Receipt image is invalid.')
+      }
+
+      const maxDimension = 1600
+      const scale = Math.min(
+        1,
+        maxDimension / Math.max(bitmap.width, bitmap.height)
+      )
+
+      receiptPreview.width = Math.max(
+        1,
+        Math.round(bitmap.width * scale)
+      )
+
+      receiptPreview.height = Math.max(
+        1,
+        Math.round(bitmap.height * scale)
+      )
+
+      const context = receiptPreview.getContext('2d')
+
+      if (!context) {
+        throw Error('Unable to display receipt preview.')
+      }
+
+      context.drawImage(
+        bitmap,
+        0,
+        0,
+        receiptPreview.width,
+        receiptPreview.height
+      )
+
       file = processed
-      async function choose(candidate) {
-  if (busy || !candidate || disposed) return
-
-  const current = ++ticket
-  file = null
-  primary.disabled = true
-  error.textContent = ''
-
-  receiptPreview.hidden = true
-  receiptPreview.width = 0
-  receiptPreview.height = 0
-  removeImage.hidden = true
-
-  let bitmap = null
-
-  try {
-    const allowedTypes = [
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-    ]
-
-    if (!allowedTypes.includes(candidate.type)) {
-      throw Error('Use a PNG, JPEG or WebP receipt.')
-    }
-
-    const processed = compressImage
-      ? await compressImage(candidate)
-      : candidate
-
-    if (disposed || ticket !== current) return
-
-    if (
-      !(processed instanceof Blob) ||
-      !allowedTypes.includes(processed.type) ||
-      processed.size === 0
-    ) {
-      throw Error('Receipt format is invalid.')
-    }
-
-    bitmap = await createImageBitmap(processed)
-
-    if (disposed || ticket !== current) return
-
-    if (!bitmap.width || !bitmap.height) {
-      throw Error('Receipt image is invalid.')
-    }
-
-    const maxDimension = 1600
-    const scale = Math.min(
-      1,
-      maxDimension / Math.max(bitmap.width, bitmap.height)
-    )
-
-    receiptPreview.width = Math.max(
-      1,
-      Math.round(bitmap.width * scale)
-    )
-
-    receiptPreview.height = Math.max(
-      1,
-      Math.round(bitmap.height * scale)
-    )
-
-    const context = receiptPreview.getContext('2d')
-
-    if (!context) {
-      throw Error('Unable to display receipt preview.')
-    }
-
-    context.drawImage(
-      bitmap,
-      0,
-      0,
-      receiptPreview.width,
-      receiptPreview.height
-    )
-
-    file = processed
-    receiptPreview.hidden = false
-    removeImage.hidden = false
-
-  } catch (e) {
-    if (!disposed && ticket === current) {
-      file = null
-      receiptPreview.hidden = true
-      receiptPreview.width = 0
-      receiptPreview.height = 0
-      removeImage.hidden = true
-
-      error.textContent =
-        e?.message || 'Unable to read receipt.'
-    }
-  } finally {
-    if (bitmap) bitmap.close()
-
-    if (!disposed && ticket === current) {
-      primary.disabled = false
-    }
-  }
-}
       receiptPreview.hidden = false
       removeImage.hidden = false
+
     } catch (e) {
-      if (!disposed && ticket === current) error.textContent = e?.message || 'Unable to read receipt.'
+      if (!disposed && ticket === current) {
+        file = null
+        receiptPreview.hidden = true
+        receiptPreview.width = 0
+        receiptPreview.height = 0
+        removeImage.hidden = true
+
+        error.textContent =
+          e?.message || 'Unable to read receipt.'
+      }
     } finally {
-      if (!disposed && ticket === current) primary.disabled = false
+      if (bitmap) bitmap.close()
+
+      if (!disposed && ticket === current) {
+        primary.disabled = false
+      }
     }
   }
   function onPaste(e) {
@@ -276,7 +256,7 @@ export function mountWithdrawalPayment(root, {
   }
   form.onsubmit = async e => {
     e.preventDefault()
-    if (busy || disposed) return
+    if (busy || disposed || primary.disabled) return
     error.textContent = ''
     const values = new FormData(form)
     const pin = String(values.get('passkey_pin') || '')
