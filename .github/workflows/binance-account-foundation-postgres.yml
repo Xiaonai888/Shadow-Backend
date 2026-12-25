@@ -24,7 +24,6 @@ jobs:
           --health-retries 15
     env:
       PGHOST: 127.0.0.1
-      PGPORT: ${{ job.services.postgres.ports[5432] }}
       PGDATABASE: shadow_binance_account_ci
       PGUSER: postgres
       PGPASSWORD: local_ci_account_test_only
@@ -38,6 +37,8 @@ jobs:
       - name: Verify PostgreSQL client
         run: psql --version
       - name: Prove baseline and verify migration in disposable database
+        env:
+          PGPORT: ${{ job.services.postgres.ports[5432] }}
         run: bash scripts/binance-account-foundation-postgres.sh
       - name: Validate feature sync ledger
         run: node scripts/feature-sync-check.mjs
