@@ -66,6 +66,20 @@
         "src/binance/decisionEngine/runtime/quoteBoundBatchRuntime.test.mjs"
       ],
       "tests": "41/41 focused existing market/scan/preview/quote-bound tests passed on pinned 6e3fa16edce9cb02bc7b7bafa5037e2abd3a613b; 47/47 after change including 6 real-composition tests with mocked HTTP. Syntax passed. Independent baseline dependency audit reports unresolved cross-root import in reconciledOrderAuditReader.mjs; unrelated code preserved. Other broad tests require additional source/SQL dependencies not copied. No actual Binance calls, worker mounting, staging or execution performed."
+    },
+    {
+      "changeId": "BINANCE_MARKET_SCANNER_129_DURABLE_REPORT_GATE",
+      "featureId": "BINANCE_MARKET_SCANNER",
+      "kind": "bugfix",
+      "appImpact": "none",
+      "summary": "Repair concrete quote-bound scanner report compatibility with existing durable research preview. The sanitizer deliberately omits reason, whereas the durable consumer required it. Accept absent reason and preserve the existing durable output shape with neutral RESEARCH_ONLY; explicitly malformed reasons and existing execution/size checks still fail closed. Add manual verification with offline concrete runtime/claim integration tests and a bounded public Spot Testnet read probe (one BTCUSDT hourly 50-candle batch and book quote). No scheduler, HTTP change, account credentials, SQL, production mutation, execution approval or trading flags.",
+      "paths": [
+        "src/binance/decisionEngine/runtime/durableResearchPreviewTick.mjs",
+        "src/binance/decisionEngine/runtime/quoteBoundDurableIntegration.test.mjs",
+        "scripts/binance-testnet-market-check.mjs",
+        ".github/workflows/binance-market-scanner-verification.yml"
+      ],
+      "tests": "Pinned GitHub commit 561be15f21b595e9ac736b6a6d47cd3d73a11a2e. Existing 12/12 focused preview tests passed; new real-composition regression reproduced PREVIEW_FAILED before repair. 58/58 focused tests passed after repair including mocked HTTP/durable claim and bounded probe; node syntax, YAML and ledger validation passed locally. Public Testnet workflow, deployed worker, real database claim and genuine exchange-event provenance not verified. Existing unrelated dependency-audit baseline issue left unchanged."
     }
   ]
 }
