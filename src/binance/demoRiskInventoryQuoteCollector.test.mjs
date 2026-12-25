@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoRiskInventoryReader} from './demoRiskInventoryReader.mjs';
+import {createDemoRiskInventoryQuoteCollector} from './demoRiskInventoryQuoteCollector.mjs';
+const accountId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',clock=()=>1000;
+const inventory={accountId,at:1000,overflow:false,positions:[]};
+const reader=data=>createDemoRiskInventoryReader({clock,client:{schema:()=>({rpc:async()=>({data})})}});
+const marketFor=async symbol=>({symbol,at:1000,ask:'100',bid:'99',quoteSource:'TESTNET_BOOK_TICKER'});
+test('valid inventory',async()=>assert.deepEqual(await reader(inventory)(accountId),inventory));
+test('overflow denied',async()=>assert.rejects(reader({...inventory,overflow:true})(accountId)));
+test('wrong account denied',async()=>assert.rejects(reader({...inventory,accountId:'other'})(accountId)));
+test('collector never authorizes execution',async()=>{const r=await createDemoRiskInventoryQuoteCollector({inventoryFor:reader(inventory),marketFor,clock})({accountId,symbol:'BTCUSDT'});assert.equal(r.executionAllowed,false);assert.equal(r.complete,false);assert.equal(r.quotes.length,1);});
+test('changed inventory denied',async()=>{let n=0;const inventoryFor=async()=>({...inventory,positions:n++? [{symbol:'BTCUSDT'}]:[]});await assert.rejects(createDemoRiskInventoryQuoteCollector({inventoryFor,marketFor,clock})({accountId,symbol:'BTCUSDT'}));});
