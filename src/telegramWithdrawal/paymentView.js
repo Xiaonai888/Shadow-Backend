@@ -82,10 +82,13 @@ export function mountWithdrawalPayment(root, {
     drop.setAttribute('role', 'button')
     drop.append(element('br'), element('small', {}, 'PNG, JPEG, WebP · Ctrl/Cmd + V'))
     picker = element('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true })
-    // Use the actual image element rather than resolving a generic DOM node.
-    receiptPreview = document.createElement('img')
+    // Render receipt pixels without assigning a DOM URL.
+    receiptPreview = document.createElement('canvas')
     receiptPreview.className = 'wd-preview'
-    receiptPreview.alt = 'Receipt preview'
+    receiptPreview.setAttribute('role', 'img')
+    receiptPreview.setAttribute('aria-label', 'Receipt preview')
+    receiptPreview.style.maxWidth = '100%'
+    receiptPreview.style.height = 'auto'
     receiptPreview.hidden = true
     removeImage = element('button', { className: 'wd-remove', type: 'button', hidden: true }, 'Remove image')
     const note = labeled('Note (optional)', element('textarea', { name: 'note', maxLength: 500 }))
