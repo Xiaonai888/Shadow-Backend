@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {buildDemoProtectionPolicy} from './demoProtectionPolicy.mjs';
+import {evaluateDemoProtection} from './demoProtectionTrigger.mjs';
+import {createDemoProtectionCoordinator} from './demoProtectionCoordinator.mjs';
+const policy = () => buildDemoProtectionPolicy({accountId:'demo-1',symbol:'BTCUSDT',positionId:'position-1',entryPrice:'100',quantity:'1',stopLossPercent:'2',takeProfitPercent:'4'});
+const quote = (bid, at=1000000) => ({verified:true,symbol:'BTCUSDT',bid,at});
+test('policy uses exact percentage calculations',()=>{const p=policy(); assert.equal(p.stopPrice,'98');assert.equal(p.takePrice,'104');assert.equal(p.mode,'SPOT_DEMO');});
+test('stop loss and take profit trigger at boundaries',()=>{const p=policy(); assert.equal(evaluateDemoProtection(p,quote('98'),{now:1000000}).trigger,'STOP_LOSS');assert.equal(evaluateDemoProtection(p,quote('104'),{now:1000000}).trigger,'TAKE_PROFIT');assert.equal(evaluateDemoProtection(p,quote('101'),{now:1000000}).status,'WATCHING');});
+test('stale or unverified quotes fail closed',()=>{const p=policy(); assert.equal(evaluateDemoProtection(p,quote('50',1),{now:1000000}).status,'BLOCKED');assert.equal(evaluateDemoProtection(p,{...quote('50'),verified:false},{now:1000000}).status,'BLOCKED');});
+test('trailing stop moves upward but does not create an order',()=>{const p=buildDemoProtectionPolicy({accountId:'demo-1',symbol:'BTCUSDT',positionId:'position-1',entryPrice:'100',quantity:'1',stopLossPercent:'5',takeProfitPercent:'20',trailingPercent:'2'});const watching=evaluateDemoProtection(p,quote('110'),{now:1000000});assert.equal(watching.effectiveStop,'107.8');assert.equal(watching.status,'WATCHING');});
+test('coordinator reserves exit once with no execution permit',async()=>{const p=policy();let reservations=0;let claimed=false;const store={getArmed:async()=>p,compareAndSet:async()=>true,reserveExitOnce:async()=>{reservations++;if(claimed)return false;claimed=true;return true;}};const c=createDemoProtectionCoordinator({store,quoteFor:async()=>quote('97'),enabled:()=>true,now:()=>1000000});assert.equal((await c.inspect(p.positionId)).status,'EXIT_RESERVED');assert.equal((await c.inspect(p.positionId)).status,'ALREADY_RESERVED');assert.equal(reservations,2);assert.equal((await c.inspect(p.positionId)).executionAllowed,false);});
+test('disabled protection fails closed',async()=>{const c=createDemoProtectionCoordinator({store:{getArmed:async()=>policy(),compareAndSet:async()=>true,reserveExitOnce:async()=>true},quoteFor:async()=>quote('1')});assert.equal((await c.inspect('position-1')).status,'DISABLED');});
