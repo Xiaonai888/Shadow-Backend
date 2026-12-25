@@ -1,0 +1,1 @@
+SELECT r.id,public.binance_bot_demo_reserved_metadata_review(r.account_id,r.id) AS metadata,public.binance_bot_demo_reserved_protection_review(r.account_id,r.id) AS protection FROM public.binance_bot_order_reservations r JOIN public.binance_bot_active_account a ON a.account_id=r.account_id AND a.singleton=true WHERE r.state IN ('RESERVED','UNKNOWN') ORDER BY r.created_at LIMIT 2;

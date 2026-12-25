@@ -1,0 +1,1 @@
+SELECT (public.binance_bot_demo_reserved_metadata_review(NULL,NULL)->>'status')='SCOPE_BLOCKED' AS scope_blocked, (public.binance_bot_demo_reserved_protection_review(NULL,NULL)->>'status')='METADATA_BLOCKED' AS protection_blocked, (public.binance_bot_demo_reserved_protection_review(NULL,NULL)->>'executionAllowed')='false' AS execution_blocked;
