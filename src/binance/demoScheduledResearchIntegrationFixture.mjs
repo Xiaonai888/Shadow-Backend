@@ -9,7 +9,8 @@ export const slotMs = 300000;
 export const completeCalls = Object.freeze([
   'claim', 'policy', 'ledger', 'credentials', 'vault', 'balance', 'policy', 'candles', 'quote'
 ]);
-const response = value => ({ ok: true, json: async () => value });
+// Mirror the HTTP response shape used by the strict market probe transport.
+const response = value => ({ ok: true, status: 200, json: async () => value });
 export const flush = () => new Promise(resolve => setImmediate(resolve));
 
 export function scheduledResearchFixture({

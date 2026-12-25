@@ -142,7 +142,8 @@ function fullFixture({ revokeDuringBalance = false } = {}) {
     assert.equal(accountId,id); calls.push('vault');
     return { apiKey: 'offline-key', secret: 'offline-secret' };
   } };
-  const response = value => ({ ok:true, json:async()=>value });
+  // Return the same HTTP status metadata as a real successful fetch Response.
+  const response = value => ({ ok:true, status:200, json:async()=>value });
   const fetcher = async (url, opts) => {
     const u = new URL(url);
     assert.equal(u.origin,'https://testnet.binance.vision');
