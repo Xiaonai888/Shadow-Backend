@@ -16,7 +16,11 @@ const evidence=()=>({status:'ACCOUNT_EVIDENCE_READY',accountId:id,account:{...ac
   controlsAt:NOW,databaseEnabled:true,pending:false,dailyLossBasis:'UTC_REALIZED_NET_BOT_LEDGER',
   exchangeEventVerified:false,researchOnly:true,executionAllowed:false});
 const validate=p=>normalizeResearchPreviewPolicy({expectedAccountId:id,policy:p,nowMs:NOW});
-const response=value=>({ok:true,json:async()=>value});
+const response=value=>({
+  ok:true,
+  status:200,
+  json:async()=>value
+});
 function rows(){
   return Array.from({length:60},(_,i)=>{
     const close=100-(59-i)*.15+(i%2?0:-.45), end=NOW-1-(59-i)*step;
@@ -110,7 +114,10 @@ test('end-to-end existing durable claim, ledger, vault, signed balance and scann
   assert.equal(result.status,'RESEARCH_REPORT_READY');
   assert.deepEqual(result.items,[{symbol,status:'RESEARCH_CANDIDATE',reason:'RESEARCH_ONLY',researchOnly:true,executionAllowed:false}]);
   assert.equal(result.executionAllowed,false);
-  assert.deepEqual(Object.keys(f.runtime),['tick']);
+  assert.deepEqual(
+  Object.keys(f.runtime),
+  ['tick','diagnostics']
+);
   assert.deepEqual(f.calls,['claim','policy','ledger','credentials','vault','balance','policy','candles','quote']);
   assert.equal((await f.runtime.tick(NOW)).status,'THROTTLED');
   assert.equal(f.calls.filter(x=>x==='balance').length,1);
