@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoProtectionHostBridge as create} from './demoProtectionHostBridge.mjs';
+const scope={accountId:'12345678-1234-1234-1234-123456789abc',reservationId:'shd_'+'a'.repeat(32),symbol:'BTCUSDT'};
+const fail=()=>{throw Error('unexpected');};
+test('disabled by default',async()=>{assert.equal((await create({runtime:{inspect:fail},authorize:fail}).inspect(scope)).status,'DISABLED');});
+test('invalid scope rejected',async()=>{assert.equal((await create({runtime:{inspect:fail},authorize:fail,enabled:()=>true}).inspect({})).status,'INVALID_SCOPE');});
+test('authorization required',async()=>{assert.equal((await create({runtime:{inspect:fail},authorize:()=>false,enabled:()=>true}).inspect(scope)).status,'UNAUTHORIZED');});
+test('trusted mode only and status-only output',async()=>{const r=create({runtime:{inspect(s,m){assert.deepEqual(s,scope);assert.equal(m.trailingEnabled,false);return {status:'HOLD',researchOnly:true,executionAllowed:false,secret:'hidden'};}},authorize:()=>true,enabled:()=>true});assert.deepEqual(await r.inspect({...scope,trailingEnabled:true}),{status:'HOLD',researchOnly:true,executionAllowed:false});});
+test('execution result rejected',async()=>{const r=create({runtime:{inspect:()=>({status:'SELL',researchOnly:true,executionAllowed:true})},authorize:()=>true,enabled:()=>true});assert.equal((await r.inspect(scope)).status,'INVALID_RESULT');});
+test('disable during authorization',async()=>{let enabled=true;const r=create({runtime:{inspect:fail},authorize:()=>{enabled=false;return true;},enabled:()=>enabled});assert.equal((await r.inspect(scope)).status,'DISABLED');});
+test('concurrent invocation denied',async()=>{let release;const r=create({runtime:{inspect:fail},authorize:()=>new Promise(resolve=>{release=resolve;}),enabled:()=>true});const pending=r.inspect(scope);assert.equal((await r.inspect(scope)).status,'BUSY');release(false);assert.equal((await pending).status,'UNAUTHORIZED');});
