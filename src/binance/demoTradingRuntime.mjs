@@ -14,6 +14,9 @@ import {createOrderRecoveryStore} from './orderRecoveryStore.mjs';
 import {createRecoveryCredentials} from './recoveryCredentials.mjs';
 import {createActiveAccount} from './activeAccount.mjs';
 import {createAccountStore} from './accountStore.mjs';
+import {createDemoRiskRuntimeAssembly} from './demoRiskRuntimeAssembly.mjs';
+import {createDemoRiskEvidenceReader} from './demoRiskEvidenceReader.mjs';
+import {createDemoRiskPortfolioProvider} from './demoRiskPortfolioProvider.mjs';
 
 const deny = status => Object.freeze({status, executionAllowed: false});
 
@@ -84,7 +87,32 @@ export function createDemoTradingRuntime({
     positionFor: position,
     clock
   });
-  const safety = createOrderSafety({store: reservation, activeAccount: active, enabled: gate});
+  const accountEvidenceFor = createDemoRiskEvidenceReader({
+  client,
+  clock
+});
+
+const portfolioFor = createDemoRiskPortfolioProvider({
+  accountEvidenceFor,
+  marketFor: market,
+  clock
+});
+
+const riskChecks = createDemoRiskRuntimeAssembly({
+  client,
+  enabled: gate,
+  policyFor,
+  portfolioFor,
+  marketFor: market,
+  stateFor: riskState,
+  clock
+});
+
+const safety = createOrderSafety({
+  store: reservation,
+  activeAccount: active,
+  enabled: gate
+});
 
   const checkedSubmit = async (intent, secret) => {
     if (!gate()) throw Error('TRADING_STOPPED');
@@ -99,7 +127,17 @@ export function createDemoTradingRuntime({
     if (!gate() || (production && !await reviewed(intent, pendingProtection))) {
       throw Error('PROTECTION_REVIEW_REVOKED');
     }
-    return submitOrder(intent, secret);
+    if (
+  production &&
+  intent.side === 'BUY' &&
+  !await riskChecks.beforeSubmission(intent)
+) {
+  throw Error('PRE_SUBMIT_RISK_REJECTED');
+}
+
+if (!gate()) throw Error('TRADING_STOPPED');
+
+return submitOrder(intent, secret);
   };
 
   // Runtime is single-flight, so the protection belongs to only the current run.
@@ -126,7 +164,18 @@ export function createDemoTradingRuntime({
         if (production && !await reviewed(intent, input?.protection)) return deny('PROTECTION_REVIEW_REQUIRED');
         if ((await active.current())?.id !== intent.accountId) return deny('ACCOUNT_CHANGED');
         if (!gate()) return deny('DISABLED');
-        pendingProtection = input?.protection ?? null;
+
+if (
+  production &&
+  intent.side === 'BUY' &&
+  !await riskChecks.beforeReservation(intent)
+) {
+  return deny('PORTFOLIO_RISK_REJECTED');
+}
+
+if (!gate()) return deny('DISABLED');
+
+pendingProtection = input?.protection ?? null;
         const request = pendingProtection === null ? intent :
           Object.freeze({...intent, protection: pendingProtection});
         const result = await guarded.run(request);
