@@ -1,0 +1,2 @@
+# Limit wire contract (offline)
+Validates exact proposed Binance Spot Testnet LIMIT BUY parameters. Never signs, sends, or authorizes an order. No runtime registration. SQL 151 remains staging-only with service-role execution revoked; SQL 129/130 remain incomplete. Before enabling any integration, verify durable evidence, fee bounds, actual exchange filters, reservation readback, and recovery of partially filled or canceled GTC orders. Run `node --test src/binance/demoRiskLimitWire*.test.mjs`.
