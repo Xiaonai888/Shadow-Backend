@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readDemoProtectionHostConfig} from './demoProtectionHostConfig.mjs';
+import {createDemoProtectionHostLifecycle} from './demoProtectionHostLifecycle.mjs';
+const env=()=>({BINANCE_DEMO_PROTECTION_PREVIEW:'true'});
+const safe={status:'HOLD_PREVIEW',researchOnly:true,executionAllowed:false};
+test('disabled never constructs host',async()=>{const h=createDemoProtectionHostLifecycle({env:{},createHost(){throw Error('unexpected');}});assert.equal((await h.inspect({})).status,'DISABLED');});
+test('strict config',()=>{assert.throws(()=>readDemoProtectionHostConfig({BINANCE_DEMO_PROTECTION_TRAILING_BPS:'0'}));assert.equal(readDemoProtectionHostConfig({BINANCE_DEMO_PROTECTION_PREVIEW:'1'}).enabled,false);});
+test('reuses host and closes permanently',async()=>{let n=0;const h=createDemoProtectionHostLifecycle({env:env(),createHost(){n++;return {inspect:async()=>safe};}});await h.inspect({});await h.inspect({});assert.equal(n,1);h.close();assert.equal((await h.inspect({})).status,'DISABLED');});
+test('rejects unsafe result',async()=>{const h=createDemoProtectionHostLifecycle({env:env(),createHost:()=>({inspect:async()=>({...safe,executionAllowed:true})})});assert.equal((await h.inspect({})).status,'INVALID_RESULT');});
+test('concurrency and disable during call',async()=>{const e=env();let finish;const h=createDemoProtectionHostLifecycle({env:e,createHost:()=>({inspect:()=>new Promise(r=>finish=r)})});const pending=h.inspect({});assert.equal((await h.inspect({})).status,'BUSY');e.BINANCE_DEMO_PROTECTION_PREVIEW='false';finish(safe);assert.equal((await pending).status,'DISABLED');});
