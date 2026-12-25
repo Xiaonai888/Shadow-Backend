@@ -12,6 +12,7 @@ export function createDemoTradingPolicy({
   symbols = [],
   maxOrderQuote,
   maxExposureQuote,
+  maxPortfolioQuote,
   enabled = () => false
 } = {}) {
   if (typeof accountId !== 'string' || !UUID.test(accountId) ||
@@ -22,16 +23,18 @@ export function createDemoTradingPolicy({
     throw Error('INVALID_DEMO_POLICY');
   }
 
-  let order, exposure;
+  let order, exposure, portfolio;
   try {
     order = units(maxOrderQuote);
     exposure = units(maxExposureQuote);
+    if (maxPortfolioQuote !== undefined) portfolio = units(maxPortfolioQuote);
   } catch {
     throw Error('INVALID_DEMO_POLICY');
   }
   // Conservative technical ceilings for isolated Spot Testnet testing.
   if (order <= 0n || exposure < order ||
-      order > units('1000') || exposure > units('10000')) {
+      order > units('1000') || exposure > units('10000') ||
+      (portfolio !== undefined && (portfolio < exposure || portfolio > units('10000')))) {
     throw Error('INVALID_DEMO_POLICY');
   }
 
@@ -45,7 +48,11 @@ export function createDemoTradingPolicy({
       enabled: enabled() === true,
       symbols: allowed,
       maxOrderQuote,
-      maxExposureQuote
+      maxExposureQuote,
+      // Do not infer an account-wide limit from a per-symbol cap. Legacy
+      // readers keep their original shape; portfolio review fails closed
+      // until an explicit, validated account-wide limit is configured.
+      ...(portfolio === undefined ? {} : {maxPortfolioQuote})
     });
   });
 }

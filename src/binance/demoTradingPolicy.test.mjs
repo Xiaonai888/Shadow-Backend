@@ -40,3 +40,20 @@ test('returned policy and allowlist are immutable', async () => {
   assert.ok(Object.isFrozen(p.symbols));
   assert.throws(() => p.symbols.push('XRPUSDT'), TypeError);
 });
+
+test('explicit portfolio limit is preserved for both risk review stages', async () => {
+  const policyFor = createDemoTradingPolicy({
+    ...config, maxPortfolioQuote:'250', enabled:()=>true
+  });
+  const policy = await policyFor(accountId);
+  assert.equal(policy.maxPortfolioQuote, '250');
+  assert.equal(policy.enabled, true);
+  assert.ok(Object.isFrozen(policy));
+});
+
+test('explicit portfolio limit must be a valid decimal within technical ceilings', () => {
+  for (const maxPortfolioQuote of ['0','99.9999999999999999','10000.0000000000000001','1e3',null,250]) {
+    assert.throws(() => createDemoTradingPolicy({...config,maxPortfolioQuote}), /INVALID_DEMO_POLICY/);
+  }
+  assert.doesNotThrow(() => createDemoTradingPolicy({...config,maxPortfolioQuote:'100'}));
+});
