@@ -35,7 +35,7 @@ export function mountWithdrawalPayment(root, {
     label.append(control)
     return label
   }
-  let file = null, preview = '', busy = false, disposed = false, ticket = 0
+  let file = null, busy = false, disposed = false, ticket = 0
   const add = (title, value) => {
     const row = document.createElement('div')
     row.className = 'wd-row'
@@ -110,12 +110,18 @@ export function mountWithdrawalPayment(root, {
   pinLabel.append(pinField)
   fields.append(pinLabel)
   const closeForm = () => {
-    disposed = true
-    ticket++
-    document.removeEventListener('paste', onPaste)
-    if (preview) URL.revokeObjectURL(preview)
-    dialog.remove()
+  disposed = true
+  ticket++
+  document.removeEventListener('paste', onPaste)
+
+  if (receiptPreview) {
+    receiptPreview.width = 0
+    receiptPreview.height = 0
   }
+
+  file = null
+  dialog.remove()
+}
   const exit = () => { if (!busy) { closeForm(); close?.() } }
   cancel.onclick = exit
 
@@ -154,14 +160,20 @@ export function mountWithdrawalPayment(root, {
     drop.ondrop = e => { e.preventDefault(); void choose(e.dataTransfer?.files?.[0]) }
     picker.onchange = () => { void choose(picker.files?.[0]); picker.value = '' }
     removeImage.onclick = () => {
-      if (busy) return
-      ticket++
-      file = null
-      if (preview) URL.revokeObjectURL(preview)
-      preview = ''
-      receiptPreview.hidden = true
-      removeImage.hidden = true
-    }
+  if (busy || disposed) return
+
+  ticket++
+  file = null
+
+  receiptPreview.width = 0
+  receiptPreview.height = 0
+  receiptPreview.hidden = true
+  removeImage.hidden = true
+
+  picker.value = ''
+  error.textContent = ''
+  primary.disabled = false
+}
     document.addEventListener('paste', onPaste)
   }
   form.onsubmit = async e => {
