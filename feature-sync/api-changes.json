@@ -43,6 +43,17 @@
         ".github/workflows/binance-account-foundation-postgres.yml"
       ],
       "tests": "35/35 focused existing account, active read and host bridge Node 24 tests passed before and after candidate files; shell syntax and workflow YAML parsing passed locally against pinned GitHub commit 10b7eb7a6a6eb68de080a5d818b1e07a74493c12. PostgreSQL is unavailable in the local executor; new real PostgreSQL workflow, staging migration and genuine Testnet/HTTP verification remain pending. No production mutation or order execution performed."
+    },
+    {
+      "changeId": "BINANCE_ACCOUNT_FOUNDATION_127_WORKFLOW_CONTEXT",
+      "featureId": "BINANCE_ACCOUNT_FOUNDATION",
+      "kind": "bugfix",
+      "appImpact": "none",
+      "summary": "Repair the manual Account Foundation PostgreSQL verification workflow: resolve the disposable service port in the SQL verification step environment, where GitHub Actions supports the job context, instead of the unsupported job-wide env scope. Existing manual trigger, read-only repository permissions, isolated local PostgreSQL, migration, test script, account API, authentication, safeguards, and feature flags are unchanged.",
+      "paths": [
+        ".github/workflows/binance-account-foundation-postgres.yml"
+      ],
+      "tests": "GitHub run 51706649212 at fe3aa61443b588231e3dcddc9ca0c3481689c0aa failed before jobs started. Context scope verified against official GitHub Actions documentation; local YAML parsed, exact scope moved and no other workflow structure changed; 35/35 existing account/active read/host bridge tests passed before and after; shell syntax passed. Actual new GitHub workflow and PostgreSQL test remain pending."
     }
   ]
 }
