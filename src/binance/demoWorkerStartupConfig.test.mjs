@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readDemoWorkerStartupConfig as read} from './demoWorkerStartupConfig.mjs';
+const env={SHADOW_BINANCE_WORKER_ENABLED:'true',SHADOW_BINANCE_DEMO_ENABLED:'true',SHADOW_BINANCE_SCHEDULE_ENABLED:'true',SHADOW_BINANCE_PROCESS_OWNER_ENABLED:'true',SHADOW_BINANCE_RESEARCH_ACCOUNT_ID:'11111111-1111-4111-8111-111111111111',SHADOW_BINANCE_WORKER_SECRET:Buffer.alloc(32).toString('base64')};
+test('default off',()=>assert.equal(read({}).enabled,false));test('explicit configuration',()=>{assert.equal(read(env).executionAllowed,false);assert.equal(Object.hasOwn(read(env),'secret'),false);});test('bad secret fails closed',()=>assert.throws(()=>read({...env,SHADOW_BINANCE_WORKER_SECRET:'bad'})));
