@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createDemoResearchWorkerHost} from './demoResearchWorkerHost.mjs';
+const now=1700000000000, secret=Buffer.alloc(32,7).toString('base64');
+const setup=tick=>{const env={SHADOW_BINANCE_WORKER_SECRET:secret,SHADOW_BINANCE_WORKER_ENABLED:'true',SHADOW_BINANCE_DEMO_ENABLED:'true'};return {env,host:createDemoResearchWorkerHost({runtime:{tick},env,clock:()=>now})};};
+const req={method:'POST',authorization:`Bearer ${secret}`,body:{mode:'SPOT_DEMO',scheduledTime:now}};
+const safe=status=>({status,researchOnly:true,executionAllowed:false});
+test('unauthorized and disabled never call runtime',async()=>{const {host,env}=setup(()=>assert.fail());assert.equal((await host({...req,authorization:''})).status,401);env.SHADOW_BINANCE_WORKER_ENABLED='false';assert.equal((await host(req)).body.status,'DISABLED');});
+test('preserves safe status without exposing report',async()=>{const {host}=setup(async()=>({...safe('RESEARCH_REPORT_READY'),items:['private']}));const r=await host(req);assert.equal(r.status,200);assert.equal(r.body.status,'RESEARCH_REPORT_READY');assert.equal(r.body.items,undefined);});
+test('claim denial is not success',async()=>{const {host}=setup(async()=>safe('CLAIM_DENIED'));assert.equal((await host(req)).status,409);});
+test('unsafe output blocked',async()=>{const {host}=setup(async()=>({...safe('RESEARCH_REPORT_READY'),executionAllowed:true}));assert.equal((await host(req)).status,503);});
+test('concurrent request blocked and stop rechecked',async()=>{let release;const {host,env}=setup(()=>new Promise(r=>{release=r;}));const first=host(req);assert.equal((await host(req)).status,409);env.SHADOW_BINANCE_DEMO_ENABLED='false';release(safe('RESEARCH_REPORT_READY'));assert.equal((await first).body.status,'DISABLED');});
