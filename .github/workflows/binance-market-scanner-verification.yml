@@ -1,0 +1,39 @@
+name: Binance Market Scanner Verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Market and durable research integration regressions
+        run: |
+          node --test \
+            src/binance/decisionEngine/market/*.test.mjs \
+            src/binance/decisionEngine/runtime/marketScanner*.test.mjs \
+            src/binance/decisionEngine/runtime/researchRuntimeAssembly.test.mjs \
+            src/binance/decisionEngine/runtime/researchScan*.test.mjs \
+            src/binance/decisionEngine/runtime/researchBatchSafety.test.mjs \
+            src/binance/decisionEngine/runtime/quoteBoundBatchRuntime.test.mjs \
+            src/binance/decisionEngine/runtime/durableResearchPreviewTick.test.mjs \
+            src/binance/decisionEngine/runtime/quoteBoundDurableIntegration.test.mjs \
+            src/binance/decisionEngine/verification/quoteBoundResearch.test.mjs
+      - name: Validate feature sync ledger
+        run: node scripts/feature-sync-check.mjs
+  public-testnet-market:
+    needs: offline-scanner
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read one public BTCUSDT closed candle batch and book quote
+        run: node scripts/binance-testnet-market-check.mjs
