@@ -29,6 +29,20 @@
         "src/binance/decisionEngine/runtime/researchRuntimeAssembly.test.mjs"
       ],
       "tests": "14/14 focused Node 22 offline scanner, async stop-race and preview assembly tests passed locally against manually copied current GitHub dependencies; syntax checks passed. No full repository CI, actual Testnet or deployed integration performed."
+    },
+    {
+      "changeId": "BINANCE_ACCOUNT_FOUNDATION_126_DISCONNECT_SELECTION",
+      "featureId": "BINANCE_ACCOUNT_FOUNDATION",
+      "kind": "bugfix",
+      "appImpact": "review",
+      "summary": "SQL 079 previously prevented disconnecting an account with unresolved reservations but the successful ordinary disconnect left its selected account ID in binance_bot_active_account. Add an AFTER UPDATE trigger using the existing serialized account change transaction to clear only the disconnected account's active pointer. The idempotent migration repairs an already-invalid pointer only when the existing guard permits it. No account, credential, reservation or balance deletion in the migration; existing account API method, path, authorization, Passkey, rate limits, response fields, account cap, Spot Demo scope, guards and flags stay unchanged. Admin/App callers use the same API; no client change intended. A new manual workflow exercises real disposable PostgreSQL, not production Supabase or Binance.",
+      "paths": [
+        "sql/126_account_disconnect_active_guard.sql",
+        "sql/126_staging_account_disconnect_active_guard.sql",
+        "scripts/binance-account-foundation-postgres.sh",
+        ".github/workflows/binance-account-foundation-postgres.yml"
+      ],
+      "tests": "35/35 focused existing account, active read and host bridge Node 24 tests passed before and after candidate files; shell syntax and workflow YAML parsing passed locally against pinned GitHub commit 10b7eb7a6a6eb68de080a5d818b1e07a74493c12. PostgreSQL is unavailable in the local executor; new real PostgreSQL workflow, staging migration and genuine Testnet/HTTP verification remain pending. No production mutation or order execution performed."
     }
   ]
 }
