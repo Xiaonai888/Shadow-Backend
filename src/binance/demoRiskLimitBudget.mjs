@@ -1,0 +1,3 @@
+import {units,format,limitBuyBound} from './demoRiskLimitBound.mjs';
+// Diagnostic only. Fee reserve must be supplied separately in quote units.
+export function reviewLimitBudget(input){try{const order=units(limitBuyBound(input)),fee=units(input.feeReserve),existing=units(input.existingExposure),maxOrder=units(input.maxOrder),maxPortfolio=units(input.maxPortfolio);const total=order+fee;return {withinBudget:maxOrder>0n&&maxPortfolio>=maxOrder&&total<=maxOrder&&existing+total<=maxPortfolio,orderQuote:format(total),executionAllowed:false};}catch{return {withinBudget:false,executionAllowed:false};}}
