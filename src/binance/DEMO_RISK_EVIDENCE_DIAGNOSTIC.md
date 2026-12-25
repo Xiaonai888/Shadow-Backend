@@ -1,0 +1,2 @@
+# Evidence diagnostics
+Consumes the inventory quote collector output. Checks coverage, scope, freshness and decimal valuation. No writes, no RPC changes, no runtime integration. A book ticker plus a buffer is not a guaranteed execution price bound. Results always remain incomplete and cannot authorize orders. Next: independently verified execution bounds and durable position evidence, then replace existing RPC/runtime paths. Run node --test src/binance/demoRiskEvidenceDiagnostic.test.mjs.
