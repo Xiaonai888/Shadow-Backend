@@ -1,0 +1,3 @@
+# Offline release evidence
+Run `node --test src/binance/demoOfflineReleaseGate.test.mjs src/binance/demoOfflineEnvironmentAudit.test.mjs`.
+The environment audit checks the five known worker/recovery opt-ins, not every possible execution route. The evidence evaluator is an internal checklist, not authentication or a deployment authorization mechanism. Only trusted operators should supply evidence after actual checks. No automatic evidence collection or runtime wiring is included. Never interpret OFFLINE_READY as permission to trade. Follow FINAL_VERIFICATION.md for database and staging checks. No Binance account is required for these unit tests. Rollback: remove these five files.
