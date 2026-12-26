@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {executeVerification} from './binance-market-verification-cli.mjs';
+const blocked={status:'PUBLIC_TESTNET_MARKET_CHECK_FAILED',reason:'HTTP_451_REGION_RESTRICTED',httpStatus:451,stage:'CANDLES',requests:1,researchOnly:true,executionAllowed:false};
+const verified={status:'PUBLIC_TESTNET_MARKET_VERIFIED',symbol:'BTCUSDT',interval:'1h',candles:50,requests:2,researchOnly:true,executionAllowed:false,exchangeEventVerified:false};
+test('offline failure never calls probe',async()=>{let calls=0;const r=await executeVerification({offlineResult:'failure',probe:()=>{calls++;}});assert.equal(calls,0);assert.equal(r.exitCode,1);assert.equal(r.publicStatus,'NOT_RUN');});
+test('blocked is explicit and strict mode fails',async()=>{for(const strict of ['true','false']){let summary='';const r=await executeVerification({offlineResult:'success',strict,probe:()=>{throw Object.assign(Error(),{diagnostics:blocked});},writeSummary:s=>summary=s});assert.equal(r.exitCode,strict==='true'?1:0);assert.equal(r.readyForMarketVerification,false);assert.match(summary,/BLOCKED/);}});
+test('valid public evidence passes without authorization',async()=>{const r=await executeVerification({offlineResult:'success',probe:()=>verified});assert.equal(r.exitCode,0);assert.equal(r.executionAllowed,false);});
+test('invalid inputs fail closed',async()=>{await assert.rejects(executeVerification({offlineResult:'success',strict:'yes',probe:()=>verified}));});
+test('unexpected failure remains failed in optional mode',async()=>{const r=await executeVerification({offlineResult:'success',strict:'false',probe:()=>{throw Error('network');}});assert.equal(r.exitCode,1);});
