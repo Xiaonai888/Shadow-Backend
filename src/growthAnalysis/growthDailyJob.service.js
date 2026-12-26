@@ -1,0 +1,110 @@
+// Batch 09 — one bounded daily pass invoked by an EXISTING host tick.
+// Importing/constructing this service does not create a timer or touch Supabase.
+import { cambodiaDay, yesterday } from './growthConfig.js'
+import { createDailySnapshotService } from './dailySnapshot.service.js'
+import { createGrowthReportService } from './growthReport.service.js'
+import { createProblemMemory } from './problemMemory.service.js'
+import { createSnapshotCleanupService } from './snapshotCleanup.service.js'
+
+const TIME_ZONE = 'Asia/Phnom_Penh'
+const HOUR_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TIME_ZONE, hour: '2-digit', hourCycle: 'h23',
+})
+
+function localHour(now) {
+  const hour = Number(HOUR_FORMAT.format(new Date(now)))
+  if (!Number.isSafeInteger(hour) || hour < 0 || hour > 23) throw new RangeError('GROWTH_INVALID_CLOCK')
+  return hour
+}
+function safeError(error, stage) {
+  const code = /^[A-Z][A-Z0-9_]{2,64}$/.test(String(error?.code ?? ''))
+    ? error.code : 'GROWTH_DAILY_JOB_FAILED'
+  const db_code = /^[A-Z0-9]{4,8}$/.test(String(error?.dbCode ?? ''))
+    ? error.dbCode : null
+  return { status: 'failed', stage, code, ...(db_code ? { db_code } : {}) }
+}
+function ensureObservedReport(report, target) {
+  if (!report || report.end !== target || !['observed', 'partial'].includes(report.status) ||
+      !Array.isArray(report.diagnosis?.issues) || report.diagnosis.issues.length > 5) {
+    throw Object.assign(new Error('GROWTH_DAILY_INVALID_REPORT'), { code: 'GROWTH_DAILY_INVALID_REPORT' })
+  }
+}
+
+/**
+ * The caller MUST use a single designated host process (no distributed lease
+ * yet). All underlying DB operations are already bounded in Batches 03–06.
+ * No backfill, retry loop, raw activity scan, or automatic action approval.
+ */
+export function createGrowthDailyJob({db, clock=Date.now, logger=console,
+  services={}, cleanupEnabled=false, runHour=7}={}) {
+  if (!Number.isInteger(runHour) || runHour < 0 || runHour > 23) throw new RangeError('GROWTH_INVALID_RUN_HOUR')
+  const snapshots = services.snapshots ?? createDailySnapshotService({db,clock})
+  const reports = services.reports ?? createGrowthReportService({snapshots,clock})
+  const memory = services.memory ?? createProblemMemory({db})
+  const cleanup = cleanupEnabled ? (services.cleanup ?? createSnapshotCleanupService({db,clock})) : null
+  if (typeof snapshots.capture !== 'function' || typeof reports.report !== 'function' ||
+      typeof memory.observe !== 'function' || (cleanupEnabled && typeof cleanup.runDaily !== 'function')) {
+    throw new TypeError('GROWTH_DAILY_DEPENDENCIES_REQUIRED')
+  }
+  let attemptedDay = null
+  let result = null
+  let running = null
+
+  function state() {
+    return Object.freeze({attempted_day:attemptedDay, running:Boolean(running),last_result:result})
+  }
+  function runDue() {
+    if (running) return running
+    const now = clock()
+    const day = cambodiaDay(now)
+    if (localHour(now) < runHour) return Promise.resolve(Object.freeze({status:'not_due',day}))
+    if (attemptedDay === day) return Promise.resolve(Object.freeze({status:'already_attempted',day,previous:result?.status ?? null}))
+
+    // Mark attempt BEFORE asynchronous I/O. One attempt per process/day;
+    // failures are visible and are NOT retried on every hourly tick.
+    attemptedDay = day
+    const target = yesterday(now)
+    let stage = 'snapshot_capture'
+    running = (async () => {
+      try {
+        const captured = await snapshots.capture(target)
+        if (!captured || !['existing','persisted'].includes(captured.status) ||
+            captured.snapshot?.date !== target) {
+          throw Object.assign(new Error('GROWTH_DAILY_INVALID_SNAPSHOT'), {code:'GROWTH_DAILY_INVALID_SNAPSHOT'})
+        }
+        stage = 'daily_report'
+        const report = await reports.report('daily',target)
+        ensureObservedReport(report,target)
+        let observedProblems = 0
+        if (report.status === 'observed' && report.diagnosis.issues.length > 0) {
+          stage = 'problem_memory'
+          observedProblems = await memory.observe(report)
+          if (!Number.isSafeInteger(observedProblems) || observedProblems < 0 ||
+              observedProblems > report.diagnosis.issues.length) {
+            throw Object.assign(new Error('GROWTH_DAILY_INVALID_MEMORY_RESULT'), {code:'GROWTH_DAILY_INVALID_MEMORY_RESULT'})
+          }
+        }
+        let cleanupStatus = 'disabled'
+        if (cleanupEnabled) {
+          stage = 'snapshot_cleanup'
+          const cleanupResult = await cleanup.runDaily()
+          if (!['completed','busy','already_completed'].includes(cleanupResult?.status)) {
+            throw Object.assign(new Error('GROWTH_DAILY_INVALID_CLEANUP_RESULT'), {code:'GROWTH_DAILY_INVALID_CLEANUP_RESULT'})
+          }
+          cleanupStatus = cleanupResult.status
+        }
+        result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
+          issues_recorded:observedProblems,cleanup:cleanupStatus})
+        logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
+          issues_recorded:observedProblems,cleanup:cleanupStatus})
+        return result
+      } catch(error) {
+        result = Object.freeze({day,target,...safeError(error,stage)})
+        logger.error?.('[GROWTH_DAILY_JOB_FAILED]',result)
+        return result
+      }
+    })()
+    return running.finally(()=>{running=null})
+  }
+  return Object.freeze({runDue,state})
+}
