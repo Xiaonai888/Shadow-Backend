@@ -1,0 +1,2 @@
+# LIMIT execution boundary
+Inspection only. Uses the existing protected reservation matcher and LIMIT wire contract. Never route a protected LIMIT draft through the MARKET submitter. No network, signing, reservation writes or worker registration. The assembly requires existing repository modules. Unit tests use injected dependencies; actual assembly, database concurrency and Testnet submission remain unverified. Run `node --test src/binance/demoLimitExecutionBoundary.test.mjs`.

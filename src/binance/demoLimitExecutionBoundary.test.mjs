@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createDemoLimitExecutionBoundary as make} from './demoLimitExecutionBoundary.mjs';
+const d={id:'a',symbol:'BTCUSDT',quantity:'1',price:'10'};
+const wire=x=>({...x,newClientOrderId:x.id,type:'LIMIT',side:'BUY',timeInForce:'GTC'});
+const opts={enabled:()=>true,normalize:x=>x,match:()=>true,wireBuilder:wire};
+test('disabled by default',()=>assert.equal(make({...opts,enabled:undefined}).inspect(d,{}).status,'DISABLED'));
+test('verified payload remains held',()=>{const r=make(opts).inspect(d,{});assert.equal(r.status,'LIMIT_PAYLOAD_VERIFIED_HELD');assert.equal(r.executionAllowed,false);assert.equal(r.retryAllowed,false);assert.equal(r.payload.price,'10')});
+test('reject market',()=>assert.equal(make({...opts,wireBuilder:x=>({...wire(x),type:'MARKET'})}).inspect(d,{}).status,'RECONCILIATION_REQUIRED'));
+test('reject changed fields',()=>{for(const [k,v] of Object.entries({quantity:'2',price:'11',symbol:'ETHUSDT',newClientOrderId:'b',side:'SELL',timeInForce:'IOC'}))assert.equal(make({...opts,wireBuilder:x=>({...wire(x),[k]:v})}).inspect(d,{}).status,'RECONCILIATION_REQUIRED')});
+test('reservation mismatch',()=>assert.equal(make({...opts,match:()=>false}).inspect(d,{}).status,'RESERVATION_MISMATCH'));
+test('stop during review',()=>{let on=true;assert.equal(make({...opts,enabled:()=>on,match:()=>{on=false;return true}}).inspect(d,{}).status,'DISABLED')});
