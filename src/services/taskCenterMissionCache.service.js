@@ -14,6 +14,7 @@ const SMART_MODES = new Set(['manual', 'auto', 'smart_auto'])
 let modeCache = null
 let modePending = null
 const smartStateCache = new Map()
+const smartStateReads = new Map()
 const SMART_STATE_CACHE_MAX = 512
 const SMART_STATE_TTL_MS = 15 * 1000
 const assignmentRequests = new Map()
@@ -61,6 +62,7 @@ export function invalidateActiveSessionMissionsCache(audience = null) {
   modeCache = null
   modePending = null
   smartStateCache.clear()
+  smartStateReads.clear()
   assignmentRetryAt.clear()
   if (audience === null || audience === undefined) {
     missionCaches.clear()
@@ -195,11 +197,45 @@ function rememberState(userId, value, window) {
 async function readReaderState(userId, now, cached = false) {
   const window = getWindow(now)
   const item = smartStateCache.get(userId)
-  if (cached && item?.expiresAt > now) return item.value
-  const { data, error } = await supabase.from('task_center_smart_auto_state')
-    .select('revision,day_start_ms,missions,daily_assigned_ids').eq('reader_id', userId).maybeSingle()
-  if (error) throw error
-  return rememberState(userId, Number(data?.day_start_ms) === window.dayStart ? data : null, window)
+
+  if (cached && item?.expiresAt > now) {
+    return item.value
+  }
+
+  const inFlight = smartStateReads.get(userId)
+  if (inFlight) return inFlight
+
+  const request = (async () => {
+    const { data, error } = await supabase
+      .from('task_center_smart_auto_state')
+      .select('revision,day_start_ms,missions,daily_assigned_ids')
+      .eq('reader_id', userId)
+      .maybeSingle()
+
+    if (error) throw error
+
+    const value =
+      Number(data?.day_start_ms) === window.dayStart
+        ? data
+        : null
+
+    // Do not restore a cache entry after a mutation invalidated it.
+    if (smartStateReads.get(userId) === request) {
+      rememberState(userId, value, window)
+    }
+
+    return value
+  })()
+
+  smartStateReads.set(userId, request)
+
+  try {
+    return await request
+  } finally {
+    if (smartStateReads.get(userId) === request) {
+      smartStateReads.delete(userId)
+    }
+  }
 }
 
 function publicStateMissions(state, templates, audience) {
@@ -320,18 +356,66 @@ export async function getReaderSessionMissionCatalog({ userId, audience, storyLa
   let state
   let progressRows
   if (allowSelection) {
-    const key = `${userId}:${audience}:${storyLanguage}:${window.start}`
-    if (!assignmentRequests.has(key)) {
-      const pending = assignSmartMissions({ userId, audience, storyLanguage, templates, now })
-        .finally(() => assignmentRequests.delete(key))
-      assignmentRequests.set(key, pending)
-    }
-    const result = await assignmentRequests.get(key)
-const { progressRows: rows, ...stateResult } = result
-state = stateResult
-progressRows = rows
-    if (!state.groupChanged) {
-      rememberState(userId, state, window)
+    const cachedEntry = smartStateCache.get(userId)
+    const cachedState = cachedEntry?.value
+    const expectedSlots = new Set(
+      templates.map(template => String(template.id))
+    )
+
+    const missions = cachedState?.missions
+    const cachedSlots = new Set(
+      Array.isArray(missions)
+        ? missions.map(entry => String(entry.slotId))
+        : []
+    )
+
+    const canReuseSelection =
+      cachedEntry?.expiresAt > now &&
+      expectedSlots.size === templates.length &&
+      Array.isArray(missions) &&
+      missions.length === templates.length &&
+      cachedSlots.size === expectedSlots.size &&
+      [...cachedSlots].every(id => expectedSlots.has(id)) &&
+      missions.every(entry =>
+        entry.audience === audience &&
+        entry.language === storyLanguage &&
+        Number(entry.windowStart) === window.start &&
+        Number(entry.dayStart) === window.dayStart &&
+        ['assigned', 'in_progress', 'claimable', 'claimed']
+          .includes(entry.status) &&
+        UUID.test(String(entry.storyId || ''))
+      )
+
+    if (canReuseSelection) {
+      // Reuse assignment only. Mission progress is read fresh
+      // by getReaderReadingMissions after this function returns.
+      state = cachedState
+      progressRows = undefined
+    } else {
+      const key =
+        `${userId}:${audience}:${storyLanguage}:${window.start}`
+
+      if (!assignmentRequests.has(key)) {
+        const pending = assignSmartMissions({
+          userId,
+          audience,
+          storyLanguage,
+          templates,
+          now,
+        }).finally(() => assignmentRequests.delete(key))
+
+        assignmentRequests.set(key, pending)
+      }
+
+      const result = await assignmentRequests.get(key)
+      const { progressRows: rows, ...stateResult } = result
+
+      state = stateResult
+      progressRows = rows
+
+      if (!state.groupChanged) {
+        rememberState(userId, state, window)
+      }
     }
   } else {
     state = await readReaderState(userId, now, cached)
@@ -348,4 +432,5 @@ export async function recordReaderSmartAutoDelivery(userId, delivery) {
 
 export function invalidateReaderSmartAutoState(userId) {
   smartStateCache.delete(userId)
+  smartStateReads.delete(userId)
 }
