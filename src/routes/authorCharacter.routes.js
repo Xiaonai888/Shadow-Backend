@@ -6,6 +6,12 @@ import { getCharacterPurchaseInfo, purchaseCharacterSlots } from '../services/au
 import { getCharacterStoryChoices } from '../services/authorCharacterRelatedStory.service.js'
 import { decorateAuthorizedCharacterMedia } from '../services/authorCharacterPrivateMedia.service.js'
 import { wakeCharacterSeoPublisher } from '../services/authorCharacterSeoPublisher.service.js'
+import {
+  listCharacterTrash,
+  moveCharacterToTrash,
+  restoreCharacterFromTrash,
+  hideCharacterFromTrash
+} from '../services/authorCharacterTrash.service.js'
 
 const router = express.Router()
 const rateLimitMessage = { ok: false, code: 'CHARACTER_RATE_LIMITED', message: 'Too many requests. Please retry shortly.' }
@@ -63,5 +69,11 @@ router.get('/me/story-choices', preAuthIpLimiter, requireUser, userLimiter, hand
 router.post('/me/slots/purchase', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => purchaseCharacterSlots(req.user?.user_id, req.body)))
 router.post('/me', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => createCharacter(req.user?.user_id, req.body)))
 router.put('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => updateCharacter(req.user?.user_id, req.params.id, req.body)))
-router.delete('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => deleteCharacter(req.user?.user_id, req.params.id)))
+router.get('/me/trash', preAuthIpLimiter, requireUser, userLimiter, handle(req => listCharacterTrash(req.user?.user_id, req.query)))
+
+router.delete('/me/:id', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => moveCharacterToTrash(req.user?.user_id, req.params.id)))
+
+router.post('/me/trash/:id/restore', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => restoreCharacterFromTrash(req.user?.user_id, req.params.id, req.body)))
+
+router.post('/me/trash/:id/hide', preAuthIpLimiter, requireUser, userLimiter, writeLimiter, handle(req => hideCharacterFromTrash(req.user?.user_id, req.params.id, req.body)))
 export default router
