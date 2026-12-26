@@ -1,6 +1,11 @@
 name: Binance Market Scanner Verification
 on:
   workflow_dispatch:
+    inputs:
+      require_public_verification:
+        description: Fail if public Testnet is region restricted
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -35,5 +40,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Read one public BTCUSDT closed candle batch and book quote
-        run: node scripts/binance-testnet-market-check.mjs
+      - name: Read public Testnet market (report region restriction separately)
+        env:
+          REQUIRE_PUBLIC_VERIFICATION: ${{ inputs.require_public_verification }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { verifySpotTestnetMarket } from './scripts/binance-testnet-market-check.mjs';
+          const summary = (message) => appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n');
+          try {
+            const result = await verifySpotTestnetMarket();
+            if (result.status !== 'PUBLIC_TESTNET_MARKET_VERIFIED') throw Error('UNEXPECTED_PROBE_RESULT');
+            console.log(JSON.stringify(result));
+            summary('## Public Testnet: VERIFIED\nRead-only market probe passed. Trading is not authorized.');
+          } catch (error) {
+            const d = error?.diagnostics;
+            console.error(JSON.stringify(d ?? {status:'PUBLIC_TESTNET_MARKET_CHECK_FAILED', reason:'PROBE_INITIALIZATION_FAILED'}));
+            const blocked = d?.status === 'PUBLIC_TESTNET_MARKET_CHECK_FAILED' &&
+              d.httpStatus === 451 && d.reason === 'HTTP_451_REGION_RESTRICTED' &&
+              ['CANDLES','BOOK_QUOTE'].includes(d.stage);
+            if (blocked) {
+              console.log('::warning::Public Testnet BLOCKED by HTTP 451. Market verification remains pending.');
+              summary('## Public Testnet: BLOCKED (HTTP 451)\nNot verified. Offline tests passed separately. Retry only from an authorized environment.');
+              if (process.env.REQUIRE_PUBLIC_VERIFICATION === 'true') process.exitCode = 1;
+            } else {
+              summary('## Public Testnet: FAILED\nInvestigate the probe diagnostics.');
+              process.exitCode = 1;
+            }
+          }
+          JS
