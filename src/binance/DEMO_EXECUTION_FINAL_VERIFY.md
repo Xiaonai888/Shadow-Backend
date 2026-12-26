@@ -1,0 +1,4 @@
+# Section 8 offline verification
+Run `node src/binance/demoExecutionFinalVerify.mjs` from the repository root after the existing batches are available. The runner invokes the ten existing test files and fails if any are missing or the subprocess fails. Run `node --test src/binance/demoExecutionFinalVerify.test.mjs` to verify the runner's plan and report helpers.
+
+This is not production wiring. Existing staging reservation is not authorization to submit. PostgreSQL concurrency with independent connections, protected reservation to submission wiring, and Testnet reconciliation remain open. No database migrations, credentials, or exchange calls are introduced by these files; the invoked existing tests should be reviewed before running in any production environment. Prefer CI or a local checkout. No deployment is required for local testing.
