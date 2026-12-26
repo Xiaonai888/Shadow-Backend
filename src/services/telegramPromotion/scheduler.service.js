@@ -9,6 +9,7 @@ const RECOVERY_CONTINUE = 5000
 const PREPARE_RETRY = 60000
 const EMPTY_EDIT_TTL = 180000
 const SETTINGS_CACHE_MS = 60000
+const EMPTY_RUNTIME_DUE_TTL_MS = 30000
 const DAY = 86400000
 const safe = value => String(value?.message || value || 'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
 const dateMs = value => { const n = Date.parse(value || ''); return Number.isFinite(n) ? n : Infinity }
@@ -33,11 +34,42 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
   const diagnostics=createPromotionSchedulerDiagnostics({clock})
   const count=diagnostics.count
   let tickReason='idle'
-  const readDue=async(service,language,version,reason)=>{
+  // Reuse only a confirmed, entirely empty V2 due snapshot. This does not
+  // suppress reads for pending work, leases, holds or known future deadlines.
+  // Mutating stages and explicit wakes invalidate it immediately.
+  const emptyDueChecks=new Map()
+  const invalidateDue=(language,reason)=>{
+    if(emptyDueChecks.delete(language))count(language,'v2.due.invalidate_'+reason)
+  }
+  const clearDues=reason=>{
+    if(emptyDueChecks.size)count('all','v2.due.clear_'+reason)
+    emptyDueChecks.clear()
+  }
+  const isEmptyV2Due=value=>value&&typeof value==='object'&&!Array.isArray(value)&&
+    ['event_due_at','queue_due_at','priority_until','update_waiting','update_ready','scheduled_ready'].every(key=>Object.hasOwn(value,key))&&
+    value.event_due_at===null&&value.queue_due_at===null&&value.priority_until===null&&
+    value.update_waiting===false&&value.update_ready===false&&value.scheduled_ready===false
+  const readDue=async(service,language,version,reason,settings=null)=>{
+    const eligible=version==='v2'&&reason==='slot_recovery'&&settings?.enabled===true
+    if(eligible){
+      const cached=emptyDueChecks.get(language)
+      if(cached?.enabledAt===settings.enabled_at&&cached.channelId===settings.channel_id&&cached.until>clock()){
+        count(language,'v2.due.empty_cache_hit')
+        return {...cached.value}
+      }
+    }
     count(language,version+'.due.calls')
     count(language,version+'.due.after_'+reason)
-    try { const result=await service.due(language); diagnostics.due(language,version,result); return result }
-    catch(error){diagnostics.due(language,version,null,true);throw error}
+    try {
+      const result=await service.due(language)
+      diagnostics.due(language,version,result)
+      if(eligible){
+        if(isEmptyV2Due(result)){
+          emptyDueChecks.set(language,{enabledAt:settings.enabled_at,channelId:settings.channel_id,until:clock()+EMPTY_RUNTIME_DUE_TTL_MS,value:{...result}})
+        }else invalidateDue(language,'nonempty')
+      }
+      return result
+    }catch(error){invalidateDue(language,'error');diagnostics.due(language,version,null,true);throw error}
   }
   const readEditDue=async language=>{
     count(language,'edit_due.calls')
@@ -98,9 +130,10 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         return null
       }
     }
-    const refresh=async(after)=>{due=await stage('RUNTIME_DUE',()=>readDue(modernRecovery,language,v2.recovery?'v2':'v1',after))}
+    const refresh=async(after)=>{due=await stage('RUNTIME_DUE',()=>readDue(modernRecovery,language,v2.recovery?'v2':'v1',after,settings))}
     const send=async()=>{
       attemptedSend=true
+      invalidateDue(language,'send')
       invalidateEdit(language,'send')
       const result=await stage('QUEUE_SEND',()=>v2.worker.run(settings))
       if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000,'send_idle_retry')
@@ -110,12 +143,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       else count(language,'v2.due.noop_send_skipped')
     }
     const slot=await stage('SLOT_RECOVERY',()=>v2.reliability.run(settings))
-    if(slot){if(slot.state!=='idle')invalidateEdit(language,'slot_recovery');later(slot.nextAt,'slot_recovery');if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
-    else later(clock()+60000,'slot_recovery_error')
+    if(slot){if(slot.state!=='idle'){invalidateDue(language,'slot_recovery');invalidateEdit(language,'slot_recovery')}later(slot.nextAt,'slot_recovery');if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
+    else {invalidateDue(language,'slot_recovery_error');later(clock()+60000,'slot_recovery_error')}
     await refresh('slot_recovery')
     if(due?.scheduled_ready&&dateMs(due.queue_due_at)<=clock())await send()
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
-    if(restored?.more||restored?.added>0)invalidateEdit(language,'update_recovery')
+    if(restored?.more||restored?.added>0){invalidateDue(language,'update_recovery');invalidateEdit(language,'update_recovery')}
     if(restored?.more)later(clock()+RECOVERY_CONTINUE,'recovery_more')
     if(restored?.added>0||(restored?.more&&restored?.added!==0))await refresh('update_recovery')
     const eventDueAt=dateMs(due?.event_due_at)
@@ -132,6 +165,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         // Preserve a failed stage's health status without suppressing independent queue sends.
         if(retry.problem)problem=problem||retry.problem
       }else{
+        invalidateDue(language,'prepare')
         invalidateEdit(language,'prepare')
         let prepareProblem=null
         const outcome=await stage('UPDATE_PREPARE',async()=>{
@@ -161,7 +195,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       const completion=await stage('COMPLETION',()=>v2.completion.run(settings))
       const nextCheck=clock()+(completion?(completion.queued>=3?60000:IDLE):60000)
       completionChecks.set(language,nextCheck)
-      if(completion?.queued>0){invalidateEdit(language,'completion');await refresh('completion')}
+      if(completion?.queued>0){invalidateDue(language,'completion');invalidateEdit(language,'completion');await refresh('completion')}
     }
     if(v2.completion)later(completionChecks.get(language),'completion_check')
     if(!attemptedSend&&due&&!due.update_waiting&&!restored?.more&&dateMs(due.event_due_at)>clock()&&(!due.priority_until||dateMs(due.priority_until)<=clock())&&dateMs(due.queue_due_at)>clock()){
@@ -180,6 +214,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
           const editAt=dateMs(lookup.value)
           if(editAt<=clock()){
             attemptedEdit=true
+            invalidateDue(language,'edit_send')
             const editResult=await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
             later(clock()+60000,'edit_send_retry')
             if(!editResult||!['idle','disabled'].includes(editResult.state))await refresh('edit_send')
@@ -347,12 +382,12 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     let delay=IDLE
     try { delay=await tick(); failures=0 }
     catch(error) { count('all','tick.error');failures=Math.min(6,failures+1); delay=Math.min(30*60000,60000*2**(failures-1)); report(error) }
-    finally { running=false; const immediate=wakePending && failures===0; if(wakePending)clearEdits('pending_wake'); wakePending=false; schedule(immediate?MIN:delay,immediate?'pending_wake':failures?'error_backoff':'cycle') }
+    finally { running=false; const immediate=wakePending && failures===0; if(wakePending){clearDues('pending_wake');clearEdits('pending_wake')} wakePending=false; schedule(immediate?MIN:delay,immediate?'pending_wake':failures?'error_backoff':'cycle') }
   }
   return {
     tick,
     start(){if(started || !enabled()) return false; started=true;count('all','start');schedule(MIN,'start');return true},
-    wake(){if(!started || !enabled()) return false;count('all','wake');invalidateSettingsCache();clearEdits('wake');if(running) {count('all','wake.while_running');wakePending=true}else schedule(failures?60000:MIN,'wake');return true},
-    stop(){count('all','stop');started=false;wakePending=false;invalidateSettingsCache();clearEdits('stop');if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
+    wake(){if(!started || !enabled()) return false;count('all','wake');invalidateSettingsCache();clearDues('wake');clearEdits('wake');if(running) {count('all','wake.while_running');wakePending=true}else schedule(failures?60000:MIN,'wake');return true},
+    stop(){count('all','stop');started=false;wakePending=false;invalidateSettingsCache();clearDues('stop');clearEdits('stop');if(timer)clearTimeout(timer);timer=null;timerDue=Infinity},
   }
 }
