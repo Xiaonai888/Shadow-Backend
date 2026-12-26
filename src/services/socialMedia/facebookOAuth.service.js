@@ -84,7 +84,11 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
       const error=new SocialOAuthError(code,502)
       // The existing recorder merges this metadata when writing a failed provider event.
       // Preserve the original exception code for OAuth handlers and every other stage.
-      if(stage==='exchange_token'&&code==='SOCIAL_FB_EXPIRY_UNCONFIRMED'&&exchangeInfo){
+      if(
+  (stage==='exchange_token'||stage==='extend_token') &&
+  code==='SOCIAL_FB_EXPIRY_UNCONFIRMED' &&
+  exchangeInfo
+){
         try{
           const input=expiryKind(data,'expires_in')
           const expiry=expiryKind(exchangeInfo,'expires_at')
