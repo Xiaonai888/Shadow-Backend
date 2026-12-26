@@ -40,15 +40,6 @@ async function execute() {
 lastErrorCode = null
 lastSuccessAt = new Date().toISOString()
 
-// Reduce polling only when the queue is empty.
-if (
-  result.processed_jobs === 0 &&
-  result.remaining_ready === 0 &&
-  result.failed_jobs === 0
-) {
-  delay = 180_000
-}
-
 if (result.failed_jobs) {
   console.warn('PRE_ORDER_NOTIFY_WORKER_FAILED_JOBS:', result.failed_jobs)
 }
