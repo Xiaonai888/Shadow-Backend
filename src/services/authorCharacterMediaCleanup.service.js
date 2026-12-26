@@ -20,9 +20,28 @@ export async function cleanupAuthorCharacterMedia() {
   const privateBucket = String(process.env.CHARACTER_MEDIA_R2_BUCKET_NAME || '').trim()
   if (!privateBucket || privateBucket === String(process.env.R2_BUCKET_NAME || '').trim() || privateBucket === String(process.env.CHARACTER_SEO_R2_BUCKET_NAME || '').trim() || !process.env.R2_ACCOUNT_ID || !process.env.CHARACTER_MEDIA_R2_ACCESS_KEY_ID || !process.env.CHARACTER_MEDIA_R2_SECRET_ACCESS_KEY) throw new Error('CHARACTER_PRIVATE_BUCKET_REQUIRED')
   running = true
-  let deleted = 0, failed = 0
-  try {
-    const { data, error } = await supabase.rpc('author_character_claim_cleanup_v1',{p_limit:20})
+ let deleted = 0, failed = 0
+let expiredCharacters = 0, retiredImages = 0
+
+try {
+  const expiry = await supabase.rpc(
+    'author_character_trash_expire_v1',
+    { p_limit: 20 }
+  )
+
+  if (expiry.error || expiry.data?.ok !== true) {
+    console.error('[character-trash-expiry]', {
+      stage: 'EXPIRE_TRASH',
+      code: expiry.error?.code || 'INVALID_RESPONSE'
+    })
+
+    throw new Error('CHARACTER_TRASH_EXPIRY_FAILED')
+  }
+
+  expiredCharacters = Number(expiry.data.expired_characters || 0)
+  retiredImages = Number(expiry.data.retired_images || 0)
+
+  const { data, error } = await supabase.rpc('author_character_claim_cleanup_v1',{p_limit:20})
     if (error) throw error
     for (const row of data || []) {
       try {
@@ -39,7 +58,12 @@ export async function cleanupAuthorCharacterMedia() {
         deleted++
       } catch (error) { failed++; console.error('[character-media-cleanup]',error.code||error.name||'ERROR') }
     }
-    return { deleted,failed }
+    return {
+  deleted,
+  failed,
+  expiredCharacters,
+  retiredImages
+}
   } finally { running = false }
 }
 export function startAuthorCharacterMediaCleanup() {
