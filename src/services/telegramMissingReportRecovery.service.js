@@ -147,7 +147,7 @@ async function listFailedPdfReportsTogether(cutoff) {
   return { adminRows, authorRows }
 }
 
-function eligiblePdfReport(row, now) {
+async function restoreFailedReport(row, error) {
   const { error: updateError } = await supabase
     .from('telegram_payments')
     .update({
@@ -263,7 +263,7 @@ async function listFailedPdfReports(recipient, cutoff) {
     .order('created_at', { ascending: true })
     .limit(PDF_SCAN_LIMIT)
   if (error) throw error
-  return (data || []).map((row) => ({ ...row, recipient }))
+  return data
 }
 
 function eligiblePdfReport(row, now) {
