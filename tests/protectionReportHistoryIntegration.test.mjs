@@ -1,0 +1,9 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { patchObserver,patchScheduler,patchRoutes } from '../scripts/integrateProtectionHistory.mjs'
+import { createProtectionHistoryTick } from '../src/services/protectionReportHistoryTick.service.js'
+test('observer patch preserves future buckets and is idempotent',()=>{const s=patchObserver('    prune(now)\n    const from = 1');assert.ok(!s.includes('prune(now)'));assert.equal(patchObserver(s),s);assert.throws(()=>patchObserver('wrong'))})
+test('scheduler hook is once only and before early return',()=>{const s=patchScheduler('async function persistSystemUsageSnapshot() {\n    const windowEnd = alignedWindowEnd(now)\n\n    const initial = 1');assert.equal(patchScheduler(s),s);assert.ok(s.indexOf('void tickProtectionHistory(now)')<s.indexOf('const initial'))})
+test('route inherits existing permission and limiter',()=>{const s=patchRoutes("router.get('/protection-report', handler)");assert.match(s,/history', requireAdminPermission\('system_control.view'\), adminSearchReadLimit/);assert.equal(patchRoutes(s),s)})
+test('tick logs failures and still attempts cleanup',async()=>{const logs=[];let cleaned=0;const tick=createProtectionHistoryTick({flushCompleted:async()=>({status:'write_failed',last_error_code:'PROTECTION_HISTORY_WRITE'}),cleanupIfDue:async()=>{cleaned++;return {status:'pruned'}}},(...a)=>logs.push(a));await tick();assert.equal(cleaned,1);assert.equal(logs.length,1)})
+test('tick prevents concurrent work and releases after failure',async()=>{let release;const tick=createProtectionHistoryTick({flushCompleted:()=>new Promise(r=>release=r),cleanupIfDue:async()=>{throw Error('private')}},()=>{});const first=tick();assert.equal((await tick()).status,'busy');release({status:'saved'});assert.equal((await first).status,'failed')})
