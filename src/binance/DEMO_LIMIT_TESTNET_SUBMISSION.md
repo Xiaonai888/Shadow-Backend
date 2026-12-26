@@ -1,0 +1,2 @@
+# LIMIT Testnet submission primitive
+Internal only. Default disabled. No worker or HTTP mount. The preview is read-only and never authorizes submission. Do not connect preview directly to submit: a fresh durable one-time dispatch claim, trusted risk review, account-bound testnet credentials and recovery integration are required first. ACK is not a fill. Never retry ambiguous submission. No live endpoint. Tests use fake fetch only.
