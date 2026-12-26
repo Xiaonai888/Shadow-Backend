@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createTrashRuntime} from '../src/services/authorCharacterTrashRuntime.service.js';
+const setup=(response={data:{ok:true,items:[]}})=>{const calls=[],logs=[];return {calls,logs,r:createTrashRuntime({rpc:async(n,a)=>{calls.push([n,a]);return response},validateId:id=>id,grant:async()=>({url:'signed'}),log:(...a)=>logs.push(a)})}};
+test('move uses new RPC only',async()=>{const {r,calls}=setup();await r.move('owner','id');assert.equal(calls[0][1].p_action,'move');assert.equal(calls[0][1].p_expected_deleted_at,null)});
+test('restore preserves microseconds',async()=>{const {r,calls}=setup();const deleted_at='2026-12-26T12:00:00.123456+00:00';await r.restore('owner','id',{deleted_at});assert.equal(calls[0][1].p_expected_deleted_at,deleted_at)});
+test('hide requires generation',async()=>{const {r,calls}=setup();await assert.rejects(r.hide('owner','id',{}),{code:'CHARACTER_TRASH_STALE'});assert.equal(calls.length,0)});
+test('list bounds and signs trusted rows',async()=>{const {r,calls}=setup({data:{ok:true,items:[{id:'id',profile_url:'private'}]}});const result=await r.list('owner',{limit:100});assert.equal(calls[0][1].p_limit,20);assert.equal(result.items[0].profile_url,undefined);assert.equal(result.items[0].profile_media.url,'signed')});
+test('unknown database errors sanitized',async()=>{const {r,logs}=setup({error:{code:'42725',message:'secret'}});await assert.rejects(r.move('owner','id'),e=>e.statusCode===503&&!e.message.includes('secret'));assert.equal(logs[0][1].databaseCode,'42725')});
+test('quota conflict explicit',async()=>{const {r}=setup({error:{message:'CHARACTER_QUOTA_FULL'}});await assert.rejects(r.restore('owner','id',{deleted_at:'2026-12-26T12:00:00Z'}),{statusCode:409})});
