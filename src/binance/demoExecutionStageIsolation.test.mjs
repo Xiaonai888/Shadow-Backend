@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createExecutionStageAssembly as make} from './demoExecutionStageAssembly.mjs';import {fixture,draft} from './demoExecutionIntegrationFixture.mjs';
+test('both switches mandatory',async()=>{for(const [enabled,isolatedStaging] of [[true,false],[false,true]]){const x=fixture();const r=make({client:x.client,review:async()=>true,enabled:()=>enabled,isolatedStaging:()=>isolatedStaging});assert.equal((await r.run(draft)).status,'DISABLED');assert.equal(x.writes,0)}});
+test('no exchange operations exposed',()=>{const x=fixture();assert.deepEqual(Object.keys(make({client:x.client,review:async()=>true})).sort(),['inspect','run'])});

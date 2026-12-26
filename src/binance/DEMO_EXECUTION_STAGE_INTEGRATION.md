@@ -1,0 +1,3 @@
+# Batch 05 — offline integration regression
+Run `node --test src/binance/demoExecutionStageIntegration.test.mjs src/binance/demoExecutionStageUncertainty.test.mjs src/binance/demoExecutionStageIsolation.test.mjs`.
+Uses the actual Batch 03/04 assembly with a simulated atomic store. No network, credentials, migrations or production writes. Does not prove PostgreSQL concurrency or authorize submission. Before release, verify protected reservation (not legacy reservation), exact quantity/price readback, independent authorization and real database concurrency. Existing staging assembly is not a production order router.
