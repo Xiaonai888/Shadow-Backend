@@ -739,42 +739,28 @@ function buildDailyVoteRewardState({
 async function getDailyVoteRewardState(userId) {
   const todayKey = getPhnomPenhDateKey()
 
-  const [
-    user,
-    wallet,
-    checkInRow,
-    readingRewardResult,
-    readingMissions,
-    claimResult,
-  ] = await Promise.all([
-    getUserProfile(userId),
-    getOrCreateWallet(userId),
-    getCheckInRow(userId),
-    supabase
-      .from('reader_reading_rewards')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('reward_date', todayKey)
-      .maybeSingle(),
+  const [snapshot, readingMissions] = await Promise.all([
+    getTaskOverviewSnapshot({
+      userId,
+      rewardDate: todayKey,
+    }),
     getReaderReadingMissions(userId),
-    supabase
-      .from('reader_daily_vote_rewards')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('reward_date', todayKey)
-      .maybeSingle(),
   ])
 
-  if (readingRewardResult.error) throw readingRewardResult.error
-  if (claimResult.error) throw claimResult.error
+  if (!snapshot.user) {
+    throw new Error('Reader not found')
+  }
+
+  const wallet =
+    snapshot.wallet || await getOrCreateWallet(userId)
 
   return buildDailyVoteRewardState({
-    user,
+    user: snapshot.user,
     wallet,
-    checkInRow,
-    readingRewardRow: readingRewardResult.data || null,
+    checkInRow: snapshot.check_in,
+    readingRewardRow: snapshot.reading_reward,
     readingMissions,
-    claimRow: claimResult.data || null,
+    claimRow: snapshot.daily_vote_claim,
     rewardDate: todayKey,
   })
 }
