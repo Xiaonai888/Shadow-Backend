@@ -2999,16 +2999,16 @@ export async function getPublicStoryById(req, res) {
       return fail(404, 'STORY_NOT_FOUND', 'Story not found', 'CONTENT', 'NONE')
     }
 
+    if (story.is_shadow_exclusive && story.exclusive_status !== 'approved') {
+      stage = 'exclusive_not_approved'
+      return fail(404, 'STORY_NOT_FOUND', 'Story not found', 'CONTENT', 'NONE')
+    }
+
     stage = 'load_episode_access'
     const readableEpisodes = await getStoryEpisodeAccess(storyId)
 
     if (!readableEpisodes?.publishedEpisodes?.length) {
       stage = 'no_published_episodes'
-      return fail(404, 'STORY_NOT_FOUND', 'Story not found', 'CONTENT', 'NONE')
-    }
-
-    if (story.is_shadow_exclusive && story.exclusive_status !== 'approved') {
-      stage = 'exclusive_not_approved'
       return fail(404, 'STORY_NOT_FOUND', 'Story not found', 'CONTENT', 'NONE')
     }
 
