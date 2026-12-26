@@ -45,7 +45,7 @@ export const adminMediaJobScheduler=createAdminMediaScheduler({
       countAdminMediaRequest('job.scheduler.upload_disabled');return false
     }
     return adminMediaJobWorker.tick()
-  },idleMs:60000,
+  },idleMs:120000,
   diagnostic:event=>countAdminMediaRequest(`job.scheduler.${event}`),
   report:code=>console.warn('ADMIN_MEDIA_SCHEDULER',code),
 })
