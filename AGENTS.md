@@ -517,3 +517,16 @@ Never automatically modify or deploy consumer repositories.
 Do not add Render jobs or Supabase queries for source synchronization.
 
 These rules apply to every AI chat and every future Backend update.
+
+## Engineering & Error Handling Rules
+
+- Never silently swallow, suppress, or hide errors.
+- Every failed operation must provide actionable diagnostics, including the failed stage, error code, and request ID where available.
+- Show safe error messages to users and retain sanitized technical details in authorized server logs. Never expose secrets or sensitive data.
+- UI changes must not alter existing working business logic or backend flows unless explicitly requested.
+- When a regression occurs, compare against the last known working version and fix only the affected logic.
+- Verify API and database compatibility before deployment.
+- Preserve existing data, drafts, and working functionality.
+- Use bounded retries, rate limits, and short diagnostic retention periods.
+- Fix the root cause instead of hiding symptoms.
+- Never report an issue as resolved without successful verification.
