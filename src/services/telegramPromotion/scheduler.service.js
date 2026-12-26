@@ -104,7 +104,10 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
       invalidateEdit(language,'send')
       const result=await stage('QUEUE_SEND',()=>v2.worker.run(settings))
       if(!result||result.state==='idle'||result.state==='disabled')later(clock()+60000,'send_idle_retry')
-      await refresh('send')
+      // No claim means no queue mutation. Retry on the existing bounded schedule.
+      // Errors/unknown outcomes still require a fresh due read.
+      if(!result||!['idle','disabled'].includes(result.state))await refresh('send')
+      else count(language,'v2.due.noop_send_skipped')
     }
     const slot=await stage('SLOT_RECOVERY',()=>v2.reliability.run(settings))
     if(slot){if(slot.state!=='idle')invalidateEdit(language,'slot_recovery');later(slot.nextAt,'slot_recovery');if(slot.state==='error'||slot.state==='claim_lost')problem=problem||new Error(`Slot recovery ${slot.state}`)}
@@ -114,9 +117,7 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
     restored=await stage('UPDATE_RECOVERY',()=>modernRecovery.step(settings,clock()))
     if(restored?.more||restored?.added>0)invalidateEdit(language,'update_recovery')
     if(restored?.more)later(clock()+RECOVERY_CONTINUE,'recovery_more')
-    if(restored?.added>0||(
-  restored?.more && restored?.added !== 0
-))await refresh('update_recovery')
+    if(restored?.added>0||(restored?.more&&restored?.added!==0))await refresh('update_recovery')
     const eventDueAt=dateMs(due?.event_due_at)
     const matchesRetry=(retry,eventAt)=>retry&&retry.enabledAt===settings.enabled_at&&retry.channelId===settings.channel_id&&retry.eventAt===eventAt
     let retry=prepareRetries.get(language)
@@ -147,7 +148,11 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
           prepareRetries.delete(language)
           retry=null
         }
-        await refresh('prepare')
+        // A successful zero-work scan did not change the queue or event state.
+        // Failed, retried or productive scans always refresh as before.
+        if(outcome?.queued===0&&outcome?.skipped===0&&outcome?.retry===0){
+          count(language,'v2.due.noop_prepare_skipped')
+        }else await refresh('prepare')
       }
     }
     if(!attemptedSend&&due&&dateMs(due.queue_due_at)<=clock())await send()
@@ -175,9 +180,10 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
           const editAt=dateMs(lookup.value)
           if(editAt<=clock()){
             attemptedEdit=true
-            await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
+            const editResult=await stage('EDIT_SEND',()=>v2.editWorker.run(settings))
             later(clock()+60000,'edit_send_retry')
-            await refresh('edit_send')
+            if(!editResult||!['idle','disabled'].includes(editResult.state))await refresh('edit_send')
+            else count(language,'v2.due.noop_edit_skipped')
           }else later(editAt,'edit_due')
         }
       }
@@ -298,7 +304,8 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         if (!edited && queueDue<=clock() && (!(pendingEvent || restored.more) || due.update_ready)) {
           const result=await (v2?.worker || worker).run(settings)
           diagnostics.outcome(settings.language,'queue_send',result)
-          due=await readDue(recovery,settings.language,'v1','send')
+          if(!result||!['idle','disabled'].includes(result.state))due=await readDue(recovery,settings.language,'v1','send')
+          else count(settings.language,'v1.due.noop_send_skipped')
         }
         const end=clock()
         const eventDue=dateMs(due.event_due_at)
