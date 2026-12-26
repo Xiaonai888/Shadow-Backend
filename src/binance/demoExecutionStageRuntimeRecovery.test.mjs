@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createExecutionStageRuntime as make} from './demoExecutionStageRuntime.mjs';
+test('timeout never retries',async()=>{let n=0;const r=make({enabled:()=>true,review:async()=>true,fence:{stage:async()=>{n++;throw Error()}}});await r.run({});await r.run({});assert.equal(n,1)});
+test('restart inspection is read only',async()=>{const r=make({enabled:()=>true,fence:{stage:()=>assert.fail(),inspect:async()=>({status:'UNRESOLVED_RECORD_HELD',executionAllowed:false,retryAllowed:false,releaseAllowed:false})}});assert.equal((await r.inspect({})).status,'UNRESOLVED_RECORD_HELD')});

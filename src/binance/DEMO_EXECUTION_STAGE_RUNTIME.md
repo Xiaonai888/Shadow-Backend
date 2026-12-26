@@ -1,0 +1,2 @@
+# Batch 04 — isolated staging composition
+Uses Batch 03 atomic fence. Explicit trusted review callback required; no exchange submission, release, retry, route or scheduler. Do not use against production: staging reserves persistent rows. Review callback is not an execution authorization. Run the two new runtime tests and Batch 03 tests. Assembly requires existing repository dependencies; full database integration remains unverified.
