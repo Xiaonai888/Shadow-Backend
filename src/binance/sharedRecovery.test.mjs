@@ -8,7 +8,7 @@ const now=Date.UTC(2026,0,1);
 const row={id,account_id:account,symbol:'BTCUSDT',side:'BUY',state:'RESERVED',quantity:'1'};
 const trade={id:1,orderId:7,symbol:'BTCUSDT',isBuyer:true,qty:'1',quoteQty:'10',commissionAsset:'BTC',commission:'0.01',time:now};
 const fill={order:{clientOrderId:id,symbol:'BTCUSDT',side:'BUY',orderId:7,
- status:'FILLED',executedQty:'1',cummulativeQuoteQty:'10'},trades:[trade]};
+ status:'FILLED',origQty:'1',executedQty:'1',cummulativeQuoteQty:'10'},trades:[trade]};
 
 function setup({reservation=row,packet=fill,failRpc='',market={base:'BTC',quote:'USDT'},
  atomicProtectiveRelease=false,atomicResponse={data:true}}={}){
