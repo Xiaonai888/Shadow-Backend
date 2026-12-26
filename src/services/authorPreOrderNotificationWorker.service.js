@@ -37,11 +37,21 @@ async function execute() {
       limit: AUTHOR_PREORDER_NOTIFY_BATCH_LIMIT,
     })
     lastResult = result
-    lastErrorCode = null
-    lastSuccessAt = new Date().toISOString()
-    if (result.failed_jobs) {
-      console.warn('PRE_ORDER_NOTIFY_WORKER_FAILED_JOBS:', result.failed_jobs)
-    }
+lastErrorCode = null
+lastSuccessAt = new Date().toISOString()
+
+// Reduce polling only when the queue is empty.
+if (
+  result.processed_jobs === 0 &&
+  result.remaining_ready === 0 &&
+  result.failed_jobs === 0
+) {
+  delay = 180_000
+}
+
+if (result.failed_jobs) {
+  console.warn('PRE_ORDER_NOTIFY_WORKER_FAILED_JOBS:', result.failed_jobs)
+}
   } catch (error) {
     lastErrorCode = /^PRE_ORDER_[A-Z0-9_]+$/.test(String(error?.code || ''))
       ? error.code : 'PRE_ORDER_NOTIFY_WORKER_UNEXPECTED'
