@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createTimeoutStagingAssembly as make} from './demoTimeoutStagingAssembly.mjs';
+const accountId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',id='shd_'+'a'.repeat(32);
+const draft={accountId,id,status:'DRAFT_ONLY',executionAllowed:false,symbol:'BTCUSDT',side:'BUY',type:'LIMIT',timeInForce:'GTC',quantity:'1',price:'10',reservedQuote:'11',stopPrice:'9',targetPrice:'12'};
+test('pending reservation blocks coordinator and reads original scope',async()=>{const client={schema:()=>({from:()=>({select:()=>({in:()=>({limit:async()=>({data:[{id,account_id:accountId,state:'UNKNOWN'}]})})})})})};const a=make({accountId,client,enabled:()=>true,coordinator:()=>assert.fail(),query:async(s,p)=>{assert.deepEqual(p,[accountId,id]);return {rows:[]};}});const r=await a.run(draft);assert.equal(r.inspection,'ABSENT_NOT_PROVEN');assert.equal(r.retryAllowed,false);});
