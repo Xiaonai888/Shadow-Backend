@@ -7,7 +7,7 @@ const MIN = 1000
 const SLOT_RETRY = 15 * 60000
 const RECOVERY_CONTINUE = 5000
 const PREPARE_RETRY = 60000
-const EMPTY_EDIT_TTL = 60000
+const EMPTY_EDIT_TTL = 180000
 const SETTINGS_CACHE_MS = 60000
 const DAY = 86400000
 const safe = value => String(value?.message || value || 'UNKNOWN').replace(/\b\d+:[A-Za-z0-9_-]{10,}\b/g,'[redacted]').slice(0,300)
