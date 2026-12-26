@@ -2398,7 +2398,6 @@ query = applyAdultStoryVisibility(
       authorResult,
       similarMainResult,
       similarTagResult,
-      topResult,
     ] = await Promise.all([
       authorId
         ? applyStorySort(
@@ -2438,17 +2437,12 @@ query = applyAdultStoryVisibility(
             error: null,
           }),
 
-      applyStorySort(
-        buildBaseQuery(6),
-        'popular'
-      ),
     ])
 
     const queryError = [
       authorResult,
       similarMainResult,
       similarTagResult,
-      topResult,
     ].find(
       (result) => result.error
     )?.error
@@ -2519,12 +2513,31 @@ query = applyAdultStoryVisibility(
       )
     )
 
+    const eligibleSimilarIds = new Set(
+      similarMerged
+        .map(story => String(story.id || ''))
+        .filter(id => id && !authorStoryIds.has(id))
+    )
+
+    let topStories = []
+
+    if (eligibleSimilarIds.size < 3) {
+      const { data, error } = await applyStorySort(
+        buildBaseQuery(6),
+        'popular'
+      )
+
+      if (error) throw error
+
+      topStories = data || []
+    }
+
     const recommendationMap =
       new Map()
 
     for (const story of [
       ...similarMerged,
-      ...(topResult.data || []),
+      ...topStories,
     ]) {
       const id = String(story.id || '')
 
