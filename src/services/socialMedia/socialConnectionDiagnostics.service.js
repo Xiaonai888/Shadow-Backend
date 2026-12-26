@@ -119,8 +119,14 @@ export function createSocialConnectionDiagnostics({ db, clock = Date.now, makeId
       return safe('SOCIAL_DIAGNOSTICS_EVENT_FAILED', false, async () => {
         const row = { attempt_id: attemptId, stage, status, source }
         if (integerIn(durationMs, 0, 86400000)) row.duration_ms = durationMs
-        if (stage === 'exchange_token' && source === 'provider' && status === 'failed' &&
-            typeof errorCode === 'string' && errorCode.length <= 80 && exchangeExpiry.test(errorCode)) {
+        if (
+    (stage === 'exchange_token' || stage === 'extend_token') &&
+    source === 'provider' &&
+    status === 'failed' &&
+    typeof errorCode === 'string' &&
+    errorCode.length <= 80 &&
+    exchangeExpiry.test(errorCode)
+) {
           row.error_code = errorCode
         } else if (status === 'failed' || status === 'timeout') row.error_code = fallback(status, errorCode)
         else if (ERROR_CODES.has(errorCode)) row.error_code = errorCode
