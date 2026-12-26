@@ -1,6 +1,6 @@
 import {countAdminAutoPost as count,observeAdminAutoPostDelay} from './diagnostics.service.js'
 // Bound idle polling while preserving immediate API wakeups and serial execution.
-const IDLE_MS=30000, MAX_IDLE_MS=60000, ACTIVE_MS=1000
+const IDLE_MS=30000, MAX_IDLE_MS=180000, ACTIVE_MS=1000
 export function createAdminAutoPostPoller({tick,schedule=setTimeout,cancel=clearTimeout,onError=()=>{}}={}){
   if(![tick,schedule,cancel,onError].every(fn=>typeof fn==='function'))throw new TypeError('AAP_POLLER_DEPENDENCIES')
   let active=false,busy=false,timer=null,wakePending=false,idle=0,generation=0
@@ -25,7 +25,10 @@ export function createAdminAutoPostPoller({tick,schedule=setTimeout,cancel=clear
       if(active){
         if(epoch!==generation||wakePending){wakePending=false;idle=0;arm(0)}
         else if(more){idle=0;arm(ACTIVE_MS)}
-        else{idle=Math.min(2,idle+1);arm(Math.min(MAX_IDLE_MS,IDLE_MS*idle))}
+        else{
+  idle=Math.min(6,idle+1)
+  arm(Math.min(MAX_IDLE_MS,IDLE_MS*idle))
+}
       }
     }
   }
