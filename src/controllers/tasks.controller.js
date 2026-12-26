@@ -2,6 +2,7 @@ import { supabase } from '../config/supabase.js'
 import { ensureTaskCenterAutoRotation } from '../services/taskCenterAuto.service.js'
 import { ensureTaskCenterInternationalAutoRotation } from '../services/taskCenterInternationalAuto.service.js'
 import { getTaskOverviewSnapshot, recordTaskWeeklySession } from '../services/taskCenterReadRpc.service.js'
+import { assertTaskOverviewCriticalReads } from '../services/taskCenterOverviewIntegrity.service.js'
 import { getTaskCenterMissionMode, getReaderSessionMissionCatalog, recordReaderSmartAutoDelivery, invalidateReaderSmartAutoState } from '../services/taskCenterMissionCache.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 import { queueReadingRewardEvent } from '../services/readingRewardEventQueue.service.js'
@@ -855,6 +856,28 @@ export async function getTaskOverview(req, res) {
       ),
       getTaskCenterDailyStoryAssignment(),
     ])
+
+    // Failed required reads must never become a cacheable successful zero balance.
+    try {
+      assertTaskOverviewCriticalReads({
+        user: userResult,
+        wallet: walletResult,
+        check_in: checkInResult,
+        chest: rewardChestResult,
+        reading_reward: readingRewardResult,
+        daily_vote_claim: claimResult,
+      })
+    } catch (error) {
+      // Standard marker fields are consumed by the existing System Control evidence.
+      markRequestDiagnostic({
+        feature: 'task_center_overview',
+        stage: `task_overview_${error.stage || 'unknown'}`,
+        error_code: error.code || 'TASK_OVERVIEW_REQUIRED_READ_FAILED',
+        task_overview_integrity: 'required_read_failed',
+        task_overview_failed_stage: error.stage || 'unknown',
+      })
+      throw error
+    }
 
     const user =
       userResult.status === 'fulfilled' ? userResult.value : null
