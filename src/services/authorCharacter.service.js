@@ -86,7 +86,7 @@ async function action(userId, operation, args = {}) {
   if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
   // Apply the additive profile relationships SQL first. One HTTP mutation maps
   // to one transactional RPC (v5 wraps v4); never retry on an uncertain outcome.
-  const data=await invokeCharacterRpc('author_character_action_v4',{
+  const data=await invokeCharacterRpc('author_character_action_v5',{
     p_user_id:String(userId),p_action:operation,...args,
   })
   // Cross-instance reads also recheck eligibility in public_cards_v1.
