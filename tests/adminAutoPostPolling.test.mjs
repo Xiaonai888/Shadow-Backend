@@ -9,7 +9,32 @@ function fake(tick){
   const run=()=>{assert.equal(timers.size,1);const [key,item]=[...timers][0];timers.delete(key);return item.fn()}
   return {p,timers,delay,run}
 }
-test('idle intervals capped at 60s, active jobs continue at 1s',async()=>{let more=false;const f=fake(async()=>more);f.p.start();assert.equal(f.delay(),0);await f.run();assert.equal(f.delay(),30000);await f.run();assert.equal(f.delay(),60000);await f.run();assert.equal(f.delay(),60000);more=true;await f.run();assert.equal(f.delay(),1000);more=false;await f.run();assert.equal(f.delay(),30000);f.p.stop();assert.equal(f.timers.size,0)})
+test('idle intervals capped at 180s, active jobs continue at 1s',async()=>{
+  let more=false
+  const f=fake(async()=>more)
+
+  f.p.start()
+  assert.equal(f.delay(),0)
+
+  for(const expected of [
+    30000,60000,90000,
+    120000,150000,180000,180000
+  ]){
+    await f.run()
+    assert.equal(f.delay(),expected)
+  }
+
+  more=true
+  await f.run()
+  assert.equal(f.delay(),1000)
+
+  more=false
+  await f.run()
+  assert.equal(f.delay(),30000)
+
+  f.p.stop()
+  assert.equal(f.timers.size,0)
+})
 test('wake interrupts idle immediately without duplicate timers',async()=>{const f=fake(async()=>false);assert.equal(f.p.wake(),false);f.p.start();await f.run();f.p.wake();f.p.wake();assert.equal(f.delay(),0);f.p.stop()})
 test('wake during active tick is retained',async()=>{let release;const f=fake(()=>new Promise(r=>release=r));f.p.start();const pending=f.run();f.p.wake();assert.equal(f.timers.size,0);release(false);await pending;assert.equal(f.delay(),0);f.p.stop()})
 test('stop during active tick prevents rearming',async()=>{let release;const f=fake(()=>new Promise(r=>release=r));f.p.start();const pending=f.run();f.p.stop();release(true);await pending;assert.equal(f.timers.size,0)})
