@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reconcileFills} from './fillAccounting.mjs';
+const order={status:'FILLED',orderId:42,symbol:'BTCUSDT',side:'BUY',executedQty:'0.3',cummulativeQuoteQty:'30'};
+const a={id:11,orderId:42,symbol:'BTCUSDT',isBuyer:true,qty:'0.1',quoteQty:'10',commissionAsset:'BTC',commission:'0.001'};
+const b={...a,id:12,qty:'0.2',quoteQty:'20',commissionAsset:'USDT',commission:'0.02'};
+const run=(o=order,trades=[a,b])=>reconcileFills(o,trades);
+test('cross-asset fees sum exactly and deterministically',()=>{const r=run();assert.deepEqual(r.fees,{BTC:'0.001000000000000000',USDT:'0.020000000000000000'});assert.equal(r.quantity,'0.300000000000000000');assert.equal(r.quoteQuantity,'30.000000000000000000');assert.deepEqual(r.tradeIds,['11','12']);});
+test('duplicate exchange trade ID rejected',()=>assert.throws(()=>run(order,[a,{...b,id:11}]),/INVALID_FILL/));
+test('mismatched order, symbol or side rejected',()=>{for(const patch of [{orderId:43},{symbol:'ETHUSDT'},{isBuyer:false}])assert.throws(()=>run(order,[a,{...b,...patch}]),/INVALID_FILL/);});
+test('exchange quantity and quote totals cannot be forged',()=>{assert.throws(()=>run({...order,executedQty:'0.4'}),/FILL_TOTAL_MISMATCH/);assert.throws(()=>run({...order,cummulativeQuoteQty:'31'}),/FILL_TOTAL_MISMATCH/);});
+test('open order cannot be reconciled',()=>{for(const status of ['NEW','PARTIALLY_FILLED','PENDING_NEW'])assert.throws(()=>run({...order,status}),/INCOMPLETE_ORDER/);});
+test('negative fee, zero quantity and scientific notation rejected',()=>{for(const patch of [{qty:'0'},{quoteQty:'0'},{commission:'-0.1'},{qty:'1e5'}])assert.throws(()=>run(order,[a,{...b,...patch}]));});
+test('nonzero exchange totals require trades',()=>assert.throws(()=>run(order,[]),/FILL_TOTAL_MISMATCH/));
+test('fill summary never claims execution or release authority',()=>{const r=run();assert.equal(Object.hasOwn(r,'executionAllowed'),false);assert.equal(Object.hasOwn(r,'safeToRelease'),false);});
+test('more than 1000 raw trades denied',()=>assert.throws(()=>run(order,Array.from({length:1001},()=>a)),/INCOMPLETE_ORDER/));

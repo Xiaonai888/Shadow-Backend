@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {applyFill} from './positionAccounting.mjs';
+const market={base:'BTC',quote:'USDT'};
+const fill=(quantity,quoteQuantity,fees={})=>({status:'FILLED',quantity,quoteQuantity,fees});
+const buy=f=>applyFill({quantity:'0',cost:'0'},f,{...market,side:'BUY'});
+const sell=(position,f)=>applyFill(position,f,{...market,side:'SELL'});
+test('BUY BTC fee reduces acquired base, not quote cost',()=>{const p=buy(fill('2','100',{BTC:'0.1'}));assert.equal(p.quantity,'1.900000000000000000');assert.equal(p.cost,'100.000000000000000000');});
+test('BUY USDT fee increases cost, not acquired base',()=>{const p=buy(fill('2','100',{USDT:'1.25'}));assert.equal(p.quantity,'2.000000000000000000');assert.equal(p.cost,'101.250000000000000000');});
+test('BUY mixed fees apply to correct assets',()=>{const p=buy(fill('2','100',{BTC:'0.125',USDT:'1.5'}));assert.equal(p.quantity,'1.875000000000000000');assert.equal(p.cost,'101.500000000000000000');});
+test('SELL quote fee reduces PnL',()=>{const p=sell(buy(fill('2','100')),fill('1','70',{USDT:'2'}));assert.equal(p.quantity,'1.000000000000000000');assert.equal(p.realizedPnl,'18.000000000000000000');});
+test('SELL base fee consumes additional base inventory',()=>{const p=sell(buy(fill('2','100')),fill('1','70',{BTC:'0.1'}));assert.equal(p.quantity,'0.900000000000000000');assert.equal(p.cost,'45.000000000000000000');assert.equal(p.realizedPnl,'15.000000000000000000');});
+test('SELL mixed fees reduce both base and quote PnL',()=>{const p=sell(buy(fill('2','100')),fill('1','70',{BTC:'0.1',USDT:'2'}));assert.equal(p.quantity,'0.900000000000000000');assert.equal(p.realizedPnl,'13.000000000000000000');});
+test('unknown fee asset fails closed',()=>{assert.throws(()=>buy(fill('1','10',{BNB:'0.01'})),/FEE_VALUATION_REQUIRED/);assert.throws(()=>sell({quantity:'1',cost:'10'},fill('0.5','8',{BNB:'0.01'})),/FEE_VALUATION_REQUIRED/);});
+test('fee equal to all acquired BTC rejected',()=>assert.throws(()=>buy(fill('1','10',{BTC:'1'})),/INVALID_FEE/));
+test('SELL fee cannot exceed inventory',()=>assert.throws(()=>sell({quantity:'1',cost:'10'},fill('1','12',{BTC:'0.01'})),/INSUFFICIENT_POSITION/));

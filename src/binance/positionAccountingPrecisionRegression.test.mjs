@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {applyFill} from './positionAccounting.mjs';
+import {units,decimal} from './positionDecimal.mjs';
+const m={base:'BTC',quote:'USDT'},empty={quantity:'0',cost:'0'};
+const f=(quantity,quoteQuantity,fees={})=>({status:'FILLED',quantity,quoteQuantity,fees});
+const apply=(p,side,qty,quote,fees)=>applyFill(p,f(qty,quote,fees),{...m,side});
+test('18-decimal exact precision without floats',()=>{const p=apply(empty,'BUY','0.000000000000000003','0.000000000000000007');assert.equal(p.quantity,'0.000000000000000003');assert.equal(p.cost,'0.000000000000000007');});
+test('units decimal full precision round trip',()=>{for(const v of ['0','1','123456789.123456789012345678','0.000000000000000001'])assert.equal(units(decimal(units(v))),units(v));});
+test('full SELL clears all base and cost and records negative PnL',()=>{const p=apply(empty,'BUY','3','100');const s=apply(p,'SELL','3','99');assert.equal(s.quantity,'0.000000000000000000');assert.equal(s.cost,'0.000000000000000000');assert.equal(s.realizedPnl,'-1.000000000000000000');});
+test('multiple BUY costs include cumulative quote fees',()=>{const a=apply(empty,'BUY','1.25','50.125',{USDT:'0.125'});const b=apply(a,'BUY','0.75','30.25',{USDT:'0.25'});assert.equal(b.quantity,'2.000000000000000000');assert.equal(b.cost,'80.750000000000000000');});
+test('SELL quote fee above proceeds denied',()=>{const p=apply(empty,'BUY','1','10');assert.throws(()=>apply(p,'SELL','0.5','5',{USDT:'5.000000000000000001'}),/INSUFFICIENT_POSITION/);});
+test('scientific notation negative quantities and overflow precision rejected',()=>{for(const v of ['1e-5','NaN','-0.1','1.0000000000000000001','0x10'])assert.throws(()=>apply(empty,'BUY',v,'10'),/INVALID_DECIMAL/);});
+test('nonzero cost on empty position rejected',()=>assert.throws(()=>apply({quantity:'0',cost:'0.01'},'BUY','1','2'),/INVALID_POSITION/));
+test('zero base with positive quote rejected',()=>assert.throws(()=>apply(empty,'BUY','0','0.01'),/INVALID_EMPTY_FILL/));
+test('invalid market and side denied',()=>{assert.throws(()=>applyFill(empty,f('1','2'),{base:'BTC',quote:'BTC',side:'BUY'}),/INVALID_MARKET/);assert.throws(()=>applyFill(empty,f('1','2'),{base:'BTC',quote:'USDT',side:'HOLD'}),/INVALID_MARKET/);});

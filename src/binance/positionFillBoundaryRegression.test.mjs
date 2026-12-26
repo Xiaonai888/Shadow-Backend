@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {reconcileFills} from './fillAccounting.mjs';
+import {applyFill} from './positionAccounting.mjs';
+import {replayPosition} from './positionReplay.mjs';
+import {comparePositionSnapshot} from './positionLedgerChecks.mjs';
+const m={accountId:'account-a',symbol:'BTCUSDT',base:'BTC',quote:'USDT'};
+const order={status:'FILLED',orderId:70,symbol:'BTCUSDT',side:'BUY',executedQty:'2',cummulativeQuoteQty:'100'};
+const trade={id:1,orderId:70,symbol:'BTCUSDT',isBuyer:true,qty:'2',quoteQty:'100',commission:'0.1',commissionAsset:'BTC'};
+const buy=()=>reconcileFills(order,[trade]);
+test('reconciled full BUY accounts for base commission exactly',()=>{const p=applyFill({quantity:'0',cost:'0'},buy(),{...m,side:'BUY'});assert.equal(p.quantity,'1.900000000000000000');assert.equal(p.cost,'100.000000000000000000');});
+test('BUY then SELL replay retains inventory and weighted cost',()=>{const rows=[{id:'b',sequence:1,accountId:m.accountId,symbol:m.symbol,side:'BUY',summary:buy()},{id:'s',sequence:2,accountId:m.accountId,symbol:m.symbol,side:'SELL',summary:{status:'FILLED',quantity:'0.9',quoteQuantity:'60',fees:{USDT:'1'}}}];const r=replayPosition(rows,m);assert.equal(r.position.quantity,'1.000000000000000000');assert.equal(r.position.cost,'52.631578947368421053');assert.equal(r.results[1].realizedPnl,'11.631578947368421053');});
+test('snapshot accepts equivalent 18-place decimals',()=>{const a={accountId:m.accountId,symbol:m.symbol,quantity:'1.9',cost:'100.000'};assert.deepEqual(comparePositionSnapshot(a,{...a,quantity:'1.900000000000000000',cost:'100'}),{ok:true,reason:null});});
+test('snapshot rejects account, quantity and cost mismatches',()=>{const a={accountId:m.accountId,symbol:m.symbol,quantity:'1.9',cost:'100'};assert.equal(comparePositionSnapshot(a,{...a,accountId:'other'}).reason,'SCOPE_MISMATCH');assert.equal(comparePositionSnapshot(a,{...a,quantity:'1.8'}).reason,'QUANTITY_MISMATCH');assert.equal(comparePositionSnapshot(a,{...a,cost:'99'}).reason,'COST_MISMATCH');});
+test('malformed snapshot decimals rejected',()=>{const a={accountId:m.accountId,symbol:m.symbol,quantity:'1',cost:'2'};assert.equal(comparePositionSnapshot(a,{...a,quantity:'NaN'}).reason,'INVALID_SNAPSHOT');});
+test('terminal partial CANCELED is not full-fill release evidence',()=>{const summary=reconcileFills({...order,status:'CANCELED',executedQty:'1',cummulativeQuoteQty:'50'},[{...trade,qty:'1',quoteQty:'50'}]);assert.equal(summary.status,'CANCELED');assert.equal(Object.hasOwn(summary,'safeToRelease'),false);});
+test('exchange accounting never authorizes execution or release',()=>{const f=buy();const p=applyFill({quantity:'0',cost:'0'},f,{...m,side:'BUY'});assert.equal(Object.hasOwn(f,'safeToRelease'),false);assert.equal(Object.hasOwn(p,'safeToRelease'),false);assert.equal(Object.hasOwn(p,'executionAllowed'),false);});
+test('SELL cannot synthesize nonexistent inventory',()=>assert.throws(()=>applyFill({quantity:'0',cost:'0'},{status:'FILLED',quantity:'1',quoteQuantity:'100',fees:{}},{...m,side:'SELL'}),/INSUFFICIENT_POSITION/));

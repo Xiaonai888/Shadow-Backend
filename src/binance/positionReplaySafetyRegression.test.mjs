@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {replayPosition} from './positionReplay.mjs';
+const m={accountId:'account-a',symbol:'BTCUSDT',base:'BTC',quote:'USDT'};
+const fill=(quantity,quoteQuantity,fees={})=>({status:'FILLED',quantity,quoteQuantity,fees});
+const row=(id,sequence,side,summary,accountId=m.accountId,symbol=m.symbol)=>({id,sequence,side,summary,accountId,symbol});
+const buy=row('b1',1,'BUY',fill('2','100',{USDT:'1'}));
+const sell=row('s1',2,'SELL',fill('1','65',{USDT:'1'}));
+test('weighted cost and PnL follow chronological replay',()=>{const r=replayPosition([buy,sell],m);assert.equal(r.position.quantity,'1.000000000000000000');assert.equal(r.position.cost,'50.500000000000000000');assert.equal(r.results[1].realizedPnl,'13.500000000000000000');});
+test('replay deterministic with frozen inputs',()=>{const rows=Object.freeze([Object.freeze(buy),Object.freeze(sell)]);assert.deepEqual(replayPosition(rows,m),replayPosition(rows,m));});
+test('duplicate trade event prevents double count',()=>assert.throws(()=>replayPosition([buy,{...sell,id:'b1'}],m),/INVALID_HISTORY/));
+test('nonincreasing or repeated sequence rejected',()=>{for(const sequence of [1,0,-1])assert.throws(()=>replayPosition([buy,{...sell,sequence}],m),/INVALID_HISTORY/);});
+test('other account and symbol rejected',()=>{assert.throws(()=>replayPosition([buy,{...sell,accountId:'account-b'}],m),/INVALID_HISTORY/);assert.throws(()=>replayPosition([buy,{...sell,symbol:'ETHUSDT'}],m),/INVALID_HISTORY/);});
+test('oversell rejected before negative position',()=>assert.throws(()=>replayPosition([buy,{...sell,summary:fill('3','200')}],m),/INSUFFICIENT_POSITION/));
+test('third asset fee halts replay',()=>assert.throws(()=>replayPosition([buy,{...sell,summary:fill('1','65',{BNB:'0.01'})}],m),/FEE_VALUATION_REQUIRED/));
+test('empty history is zero position without requests',()=>assert.deepEqual(replayPosition([],m),{position:{quantity:'0',cost:'0'},results:[]}));
+test('more than 1000 events blocked',()=>assert.throws(()=>replayPosition(Array.from({length:1001},(_,i)=>({...buy,id:String(i),sequence:i+1})),m),/REPLAY_LIMIT/));
+test('unsafe or missing sequence invalid',()=>{for(const sequence of [null,1.2,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>replayPosition([{...buy,sequence}],m),/INVALID_HISTORY/);});
