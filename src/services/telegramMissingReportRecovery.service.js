@@ -77,10 +77,77 @@ async function claimFailedReport(row) {
     .maybeSingle()
 
   if (error) throw error
-  return data
+  return (data || []).map((row) => ({ ...row, recipient }))
 }
 
-async function restoreFailedReport(row, error) {
+// Combine the two PDF recovery scans when the result is bounded.
+// Fall back to the existing queries when the combined page is full.
+let combinedPdfScanSupported = true
+
+const PDF_FAILED_RECIPIENT_FILTER = [
+  'request_payload.cs.{"pdf_telegram_reports":{"admin":{"status":"failed"}}}',
+  'request_payload.cs.{"pdf_telegram_reports":{"author":{"status":"failed"}}}',
+].join(',')
+
+async function listFailedPdfReportsTogether(cutoff) {
+  if (combinedPdfScanSupported) {
+    const { data, error } = await supabase
+      .from('author_store_orders')
+      .select('id,order_id,order_number,author_page_id,buyer_id,buyer_profile,buyer_name,buyer_phone,total_usd,total_amount,author_income_usd,aba_transaction_id,request_payload,payment_status,pdf_unlock_status,status,created_at,updated_at,items:author_store_order_items(*)')
+      .eq('payment_status', 'paid')
+      .eq('pdf_unlock_status', 'unlocked')
+      .gte('created_at', cutoff)
+      .or(PDF_FAILED_RECIPIENT_FILTER)
+      .order('created_at', { ascending: true })
+      .limit(PDF_SCAN_LIMIT * 2)
+
+    if (error) {
+      // Only fall back permanently for unsupported filter syntax.
+      if (!['PGRST100', 'PGRST102'].includes(String(error.code || ''))) {
+        throw error
+      }
+
+      combinedPdfScanSupported = false
+
+      console.warn(
+        'AUTHOR_PDF_RECOVERY_COMBINED_FILTER_UNSUPPORTED',
+        String(error.code)
+      )
+    } else {
+      if (!Array.isArray(data)) {
+        throw new Error('Invalid combined PDF report scan result')
+      }
+
+      if (data.length < PDF_SCAN_LIMIT * 2) {
+        return {
+          adminRows: data
+            .filter(row =>
+              row.request_payload?.pdf_telegram_reports?.admin?.status === 'failed'
+            )
+            .slice(0, PDF_SCAN_LIMIT)
+            .map(row => ({ ...row, recipient: 'admin' })),
+
+          authorRows: data
+            .filter(row =>
+              row.request_payload?.pdf_telegram_reports?.author?.status === 'failed'
+            )
+            .slice(0, PDF_SCAN_LIMIT)
+            .map(row => ({ ...row, recipient: 'author' })),
+        }
+      }
+    }
+  }
+
+  // Preserve the original per-recipient limits for a large backlog.
+  const [adminRows, authorRows] = await Promise.all([
+    listFailedPdfReports('admin', cutoff),
+    listFailedPdfReports('author', cutoff),
+  ])
+
+  return { adminRows, authorRows }
+}
+
+function eligiblePdfReport(row, now) {
   const { error: updateError } = await supabase
     .from('telegram_payments')
     .update({
@@ -407,10 +474,8 @@ async function recoverFailedAuthorPdfReports() {
   lastPdfScanAt = Date.now()
   const cutoff = new Date(Date.now() - PDF_LOOKBACK_MS).toISOString()
   try {
-    const [adminRows, authorRows] = await Promise.all([
-      listFailedPdfReports('admin', cutoff),
-      listFailedPdfReports('author', cutoff),
-    ])
+    const { adminRows, authorRows } =
+      await listFailedPdfReportsTogether(cutoff)
     const candidates = [...adminRows, ...authorRows]
     const eligible = candidates.filter((row) => eligiblePdfReport(row, Date.now()))
     if (candidates.length) {
