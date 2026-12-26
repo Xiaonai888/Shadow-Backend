@@ -6,6 +6,8 @@ import {createVerifiedOrderRelease} from './verifiedOrderRelease.mjs';
 import {createOrderRecoveryStore} from './orderRecoveryStore.mjs';
 import {assessRecoveryEvidence} from './recoveryEvidenceGate.mjs';
 import {assertRecoveryReleaseInvariant} from './recoveryReleaseInvariant.mjs';
+import {reviewRecoveryIdentity} from './recoveryIdentityPreflight.mjs';
+import {reviewRecoveryFullQuantity} from './recoveryFullQuantityPreflight.mjs';
 
 // One explicit central recovery attempt, using one exchange snapshot and one
 // account-scoped credential lookup. No independent retry, worker or submitter.
@@ -50,9 +52,34 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
      sharedProbe({order:row,credentials}),sharedMarket(row.symbol)
    ]);
    if(!marketRules||marketRules.base+marketRules.quote!==row.symbol)
-    throw Error('INVALID_MARKET');
-   const evidence=assessRecoveryEvidence({reservation:row,order:packet?.order,
-     trades:packet?.trades,baseAsset:marketRules.base});
+ throw Error('INVALID_MARKET');
+
+const identity = reviewRecoveryIdentity(
+ row,
+ packet?.order
+);
+
+if(identity.status !== 'IDENTITY_MATCH_ONLY'){
+ return {
+  status:'RECONCILIATION_REQUIRED',
+  executionAllowed:false
+ };
+}
+
+const quantity = reviewRecoveryFullQuantity(
+ row,
+ packet?.order
+);
+
+if(quantity.status !== 'FULL_QUANTITY_MATCH_ONLY'){
+ return {
+  status:'RECONCILIATION_REQUIRED',
+  executionAllowed:false
+ };
+}
+
+const evidence=assessRecoveryEvidence({reservation:row,order:packet?.order,
+ trades:packet?.trades,baseAsset:marketRules.base});
    if(evidence.status!=='EVIDENCE_COMPLETE_REQUIRES_LEDGER_VERIFICATION')
     return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
    proof={scope:key(row),accountId:row.account_id,reservationId:row.id,
