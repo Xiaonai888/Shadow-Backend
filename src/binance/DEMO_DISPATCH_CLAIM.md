@@ -1,0 +1,2 @@
+# Staging dispatch claim
+Apply SQL only to isolated staging after review. Claim is permanent even on timeout or crash. It does not authorize submission, validate protected price, or prove provider acceptance. No runtime wiring in this batch. Before integration require trusted protected payload, active account, fresh risk approval and recovery; never retry an ambiguous claim. SQL catalog checks are not concurrency tests. No production or live trading.
