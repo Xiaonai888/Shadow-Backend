@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createDraftJournalAdapter} from './demoDraftJournalAdapter.mjs';
+test('parameterized save and read',async()=>{const d={accountId:'a',id:'b'};let calls=0;const j=createDraftJournalAdapter({query:async(s,p)=>{calls++;assert.match(s,/\$1::uuid,\$2::text/);assert.deepEqual(p.slice(0,2),['a','b']);return {rows:[{value:calls===1?true:null}]};}});assert.equal(await j.save(d),true);assert.equal(await j.read('a','b'),null);});
+test('ambiguous response rejects',async()=>{const j=createDraftJournalAdapter({query:async()=>({rows:[]})});await assert.rejects(j.save({}));});
