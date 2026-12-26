@@ -19,12 +19,12 @@ function fixture({languages=['km'],lookup=()=>null}={}){
   const scheduler=createPromotionScheduler({queue:{settings:async()=>settings},source:{},candidates:{},worker:{},recovery:{},enabled:()=>true,token:()=> '123:abc',clock:()=>now,v2,monitor:{heartbeat:async(l,ok)=>health.push([l,ok])}})
   return {scheduler,settings,checks,edits,health,states,advance:ms=>{now+=ms},setSlot:s=>{slotState=s},setRestored:r=>{restored=r}}
 }
-test('empty lookups are reused per language for at most 60 seconds',async()=>{
+test('empty lookups are reused per language for at most 180 seconds',async()=>{
   const f=fixture({languages:['km','en']})
   assert.equal(await f.scheduler.tick(),600000)
-  f.advance(5000);assert.equal(await f.scheduler.tick(),55000)
+  f.advance(5000);assert.equal(await f.scheduler.tick(),175000)
   assert.deepEqual(f.checks,['km','en'])
-  f.advance(55000);await f.scheduler.tick();assert.deepEqual(f.checks,['km','en','km','en'])
+  f.advance(175000);await f.scheduler.tick();assert.deepEqual(f.checks,['km','en','km','en'])
 })
 test('settings changes invalidate only the corresponding language',async()=>{
   const f=fixture({languages:['km','en']});await f.scheduler.tick();f.advance(5000)
