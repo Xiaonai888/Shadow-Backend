@@ -1,0 +1,15 @@
+name: Binance Market Evidence Integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test src/binance/decisionEngine/market/marketVerification*.test.mjs scripts/binance-market-verification-cli.test.mjs
