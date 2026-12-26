@@ -1,0 +1,2 @@
+# Isolated protected execution staging
+Uses existing owner-only LIMIT staging writer and exact reservation/protection readback. Never mount in production or expose via HTTP. No exchange submission, retry or release. Requires trusted server draft and review. Database numeric fields must be returned as strings; otherwise fail closed. Run node --test src/binance/demoProtectedExecutionRuntime.test.mjs. Unit tests use injected dependencies; assembly and actual PostgreSQL remain unverified. No migration required by this batch.

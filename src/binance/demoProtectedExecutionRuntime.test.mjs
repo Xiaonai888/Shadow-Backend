@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectedExecutionRuntime as make} from './demoProtectedExecutionRuntime.mjs';import {equalDecimal} from './demoProtectedExecutionReview.mjs';
+const d={accountId:'a',id:'b',symbol:'BTCUSDT',quantity:'1',price:'10',reservedQuote:'11',stopPrice:'9',targetPrice:'12'};
+const row={account_id:'a',id:'b',symbol:'BTCUSDT',side:'BUY',order_type:'LIMIT',state:'RESERVED',protection_id:'b',protection_account_id:'a',protection_symbol:'BTCUSDT',quantity:'1.0',limit_price:'10',reserved_quote:'11',entry_price:'10',stop_price:'9',target_price:'12'};
+const opts={enabled:()=>true,normalize:x=>x,review:async()=>true,write:async()=>({status:'WRITE_REPORTED',executionAllowed:false}),read:async()=>row};
+test('exact decimals',()=>{assert.ok(equalDecimal('1','1.00'));assert.ok(!equalDecimal('1',1));assert.ok(!equalDecimal('1.000000000000000001','1'))});
+test('held only once',async()=>{const r=make(opts);assert.equal((await r.run(d)).status,'PROTECTED_RESERVATION_HELD');assert.equal((await r.run(d)).status,'RECONCILIATION_REQUIRED')});
+test('all economic fields checked',async()=>{for(const k of ['quantity','limit_price','reserved_quote','entry_price','stop_price','target_price'])assert.equal((await make({...opts,read:async()=>({...row,[k]:'99'})}).run(d)).status,'RECONCILIATION_REQUIRED')});
+test('disabled no writes',async()=>assert.equal((await make({...opts,enabled:()=>false,write:()=>assert.fail()}).run(d)).status,'DISABLED'));
+test('uncertain write never retried',async()=>{let n=0;const r=make({...opts,write:async()=>{n++;throw Error()}});await r.run(d);await r.run(d);assert.equal(n,1)});
+test('stop after write',async()=>{let on=true;assert.equal((await make({...opts,enabled:()=>on,write:async()=>{on=false;return {status:'WRITE_REPORTED',executionAllowed:false}},read:()=>assert.fail()}).run(d)).status,'RECONCILIATION_REQUIRED')});
