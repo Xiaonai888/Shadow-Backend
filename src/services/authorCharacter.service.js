@@ -55,17 +55,38 @@ async function invokeCharacterRpc(rpc, args) {
   if (error) {
     const known = Object.hasOwn(errors, error.message) ? errors[error.message] : null
     if (known) throw characterError(error.message, known[1], known[0])
-    console.error('[author-character]', error.code || 'UNKNOWN')
+    console.error('[author-character-rpc-failed]', {
+  rpc,
+  operation: args?.p_action || 'unknown',
+  code: error.code || 'UNKNOWN',
+  message: error.message || 'Unknown database error',
+  details: error.details || null,
+  hint: error.hint || null
+})
     throw characterError('CHARACTER_SERVICE_ERROR', 'Character Registration is unavailable. Please retry.', 503)
   }
-  if (data?.ok !== true) throw characterError('CHARACTER_SERVICE_ERROR', 'Invalid server response.', 503)
+  if (data?.ok !== true) {
+  console.error('[author-character-invalid-response]', {
+    rpc,
+    operation: args?.p_action || 'unknown',
+    responseType: typeof data,
+    hasData: data != null,
+    ok: data?.ok === true
+  })
+
+  throw characterError(
+    'CHARACTER_SERVICE_ERROR',
+    'Invalid server response.',
+    503
+  )
+}
   return data
 }
 async function action(userId, operation, args = {}) {
   if (!userId) throw characterError('LOGIN_REQUIRED', 'Please sign in.', 401)
   // Apply the additive profile relationships SQL first. One HTTP mutation maps
   // to one transactional RPC (v5 wraps v4); never retry on an uncertain outcome.
-  const data=await invokeCharacterRpc('author_character_action_v5',{
+  const data=await invokeCharacterRpc('author_character_action_v4',{
     p_user_id:String(userId),p_action:operation,...args,
   })
   // Cross-instance reads also recheck eligibility in public_cards_v1.
