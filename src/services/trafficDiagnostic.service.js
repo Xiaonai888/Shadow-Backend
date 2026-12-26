@@ -4,6 +4,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import jwt from 'jsonwebtoken'
 import { recordSystemUsage } from './systemUsageMonitor.service.js'
 import { observePassiveRequest } from './passiveRequestMonitor.service.js'
+import { observeProtectionReport } from './protectionReport.service.js'
+import { protectionRuleFor, inspectProtectionPayload, readerAuthEvidence } from './protectionReportRules.service.js'
 import { observeResourceOptimizationHttp, observeResourceOptimizationSupabaseRead } from './resourceOptimizationEvidence.service.js'
 import { enableDatabaseIoTrafficEvidence, recordDatabaseIoTraffic } from './databaseIoTrafficEvidence.service.js'
 
@@ -1725,9 +1727,17 @@ export function trafficDiagnosticMiddleware(req, res, next) {
     response_error_message: '',
   }
 
+  const protectionRule = protectionRuleFor(method, req.originalUrl || req.url || req.path)
+  const protectionMemberEnabled = process.env.SHADOW_MEMBER_CONTENT_PROTECTION_ENABLED === 'true'
+  let protectionPayload = 'not_observed'
+
   const originalJson = res.json.bind(res)
   res.json = (body) => {
     const status = Number(res.statusCode || 0)
+    // Inspect only the selected response shape. Do not retain or serialize content.
+    if (protectionRule) {
+      try { protectionPayload = inspectProtectionPayload(protectionRule, body, status) } catch {}
+    }
     if (status >= 400 && status < 600) {
       if (typeof body?.stage === 'string' && /^[a-zA-Z0-9_:-]{1,64}$/.test(body.stage)) {
         context.response_error_stage = body.stage
@@ -1854,6 +1864,22 @@ export function trafficDiagnosticMiddleware(req, res, next) {
     trackGuestRequest(req, res, context, elapsedMs, responseBytes)
     trackPageRequest(req, res, context, elapsedMs, responseBytes)
     try { observePassiveRequest(req, res, context, { responseBytes }) } catch {}
+    if (protectionRule) {
+      try {
+        const status = Number(res.statusCode || 0)
+        // No extra JWT verification on ordinary catalogue/metadata requests.
+        const verifyReader = protectionPayload === 'content_field_present' || protectionRule.policy === 'reader_required'
+          ? token => process.env.JWT_SECRET ? jwt.verify(token, process.env.JWT_SECRET) : null
+          : undefined
+        const auth = closeReason === 'finish'
+          ? readerAuthEvidence(req, status, verifyReader) : 'credential_unverified'
+        observeProtectionReport({
+          rule: protectionRule, status, auth, payload: protectionPayload,
+          memberEnabled: protectionMemberEnabled, supabaseCalls: context.supabase_calls,
+          responseBytes, closeReason,
+        })
+      } catch {} // Monitoring must never alter the reader response.
+    }
     try {
   const cacheState = String(
     res.getHeader('X-Shadow-Public-Stories-Cache') ||
