@@ -9,6 +9,9 @@ import {
 } from '../controllers/adminSearchInsights.controller.js'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { getEpisodeViewReport } from '../services/episodeViewReport.service.js'
+import { getProtectionReport } from '../services/protectionReport.service.js'
+import { getPassiveRequestSnapshot } from '../services/passiveRequestMonitor.service.js'
+import { getResourceOptimizationEvidenceSnapshot } from '../services/resourceOptimizationEvidence.service.js'
 
 const router = express.Router()
 
@@ -44,6 +47,29 @@ const adminSearchWriteLimit = rateLimit({
 
 router.get('/', viewSearchInsights, adminSearchReadLimit, getAdminSearchInsights)
 router.get('/view-integrity', viewSearchInsights, adminSearchReadLimit, getEpisodeViewReport)
+// Separate report permission; use existing read guard and report cache.
+// No probe requests or database queries are made to build this report.
+router.get('/protection-report', requireAdminPermission('system_control.view'), adminSearchReadLimit, (req, res) => {
+  res.set('Cache-Control', 'private, no-store')
+  const raw = req.query.minutes ?? '60'
+  if (typeof raw !== 'string' || !['15','60'].includes(raw)) return res.status(400).json({ ok: false, message: 'Choose 15 or 60 minutes.' })
+  try {
+    const report = getProtectionReport(Number(raw), {
+      diagnosticEnabled: String(process.env.TRAFFIC_DIAGNOSTIC_ENABLED ?? 'true').trim().toLowerCase() !== 'false',
+      memberEnabled: process.env.SHADOW_MEMBER_CONTENT_PROTECTION_ENABLED === 'true',
+      readExisting: (now, minutes) => {
+        const from = Math.floor(now / 60_000) * 60_000 - (minutes - 1) * 60_000
+        return {
+          passive: getPassiveRequestSnapshot({ now, minutes, from, to: now + 1, limit: 60 }),
+          optimization: getResourceOptimizationEvidenceSnapshot({ now, from, to: now + 1, limit: 120 }),
+        }
+      },
+    })
+    return res.json({ ok: true, report })
+  } catch {
+    return res.status(500).json({ ok: false, message: 'Protection report unavailable.' })
+  }
+})
 router.patch(
   '/groups/:groupId/rename',
   viewSearchInsights,
