@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {reviewRecoveryFullQuantity as review} from './recoveryFullQuantityPreflight.mjs';
+const r={quantity:'0.123456789012345678'};const o={status:'FILLED',origQty:r.quantity,executedQty:r.quantity,cummulativeQuoteQty:'10'};
+test('exact full quantity',()=>assert.equal(review(r,o).status,'FULL_QUANTITY_MATCH_ONLY'));
+test('partial and unknown never match',()=>{for(const status of ['CANCELED','PARTIALLY_FILLED','UNKNOWN','EXPIRED','NEW'])assert.equal(review(r,{...o,status}).status,'NOT_FULL_FILL')});
+test('one atomic unit mismatch denied',()=>assert.equal(review(r,{...o,executedQty:'0.123456789012345677'}).status,'QUANTITY_MISMATCH'));
+test('original quantity mismatch denied',()=>assert.equal(review(r,{...o,origQty:'1'}).status,'QUANTITY_MISMATCH'));
+test('missing reservation quantity denied',()=>assert.equal(review({},o).status,'INVALID_QUANTITY_EVIDENCE'));
+test('zero quote denied',()=>assert.equal(review(r,{...o,cummulativeQuoteQty:'0'}).status,'QUANTITY_MISMATCH'));
+test('numeric and exponent values denied',()=>{for(const quantity of [0.1,'1e-3'])assert.equal(review({quantity},o).status,'INVALID_QUANTITY_EVIDENCE')});
+test('positive match is not release authority',()=>assert.deepEqual(review(r,o),{status:'FULL_QUANTITY_MATCH_ONLY',executionAllowed:false,safeToRelease:false}));
