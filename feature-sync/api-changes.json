@@ -160,6 +160,22 @@
         "feature-sync/api-changes.json"
       ],
       "tests": "Pinned main 3da6f4e4fa0ba47c7c6b4f67240d6b37628fa8b8 (controller blob b3001bdbd5f37c1a2e54e6f64a63cdd3e873e3d2). Existing integrity tests 14/14 passed; uploaded route-contract tests 2/3 failed before wiring. Real full controller and read RPC service with mocked boundary dependencies and actual route cache middleware (registration captured without real Express): 5/14 baseline runtime checks passed, nine failed on original HTTP 200, after fix 31/31 total focused tests passed (14 guard, 3 contract, 14 runtime). Snapshot and fallback same mocked query counts (2 and 8), all six failure stages, transport rejection, missing user, error not retained in cache, recovery/warm cache, auth and optional mission/assignment behavior checked. Web TaskCenterPage.jsx existing non-2xx handling reviewed; App search inconclusive. Syntax and ledger validation checked. No live Supabase, full backend build, actual HTTP middleware/auth/rate-limit integration, CodeQL, staging or production deploy; request-volume impact not established. Stage 4 incident attribution remains pending actual post-deployment evidence."
+    },
+    {
+      "changeId": "AUTHOR_CHARACTER_TRASH_SQL_FOUNDATION_01",
+      "featureId": "AUTHOR_CHARACTER_TRASH",
+      "kind": "feature",
+      "appImpact": "review",
+      "summary": "Add isolated SQL foundation for Author Character Registration Trash, no HTTP routes or active workflow changes yet. Owner-only service-role RPCs list (20 max), move, hide and restore; 90 x 24-hour DB retention, immediate removal from active/public views on move, author-only visibility removal on hide with unchanged expiry and preserved attachments. Restore requires original deletion timestamp and available existing slot; SEO image consent is not restored. Bounded expiry RPC retires attached media for existing lease-based cleanup after deadline and clears retained payload/profile edges while retaining original tombstone identity. No v1-v5 replacement, storage migration, wallet mutation, new grants on existing tables, scheduler or activation. Existing HTTP Delete still uses old behavior until later integration; do not activate until old Delete callers are migrated, rolling deployment compatibility and storage lifecycle are verified. Admin Trash reporting and Web/App integration pending; reconcile feature ID. Before activation, existing owner media-grant endpoint must deny hidden/expired archived refs while preserving active/staged access.",
+      "paths": [
+        "sql/author_character_registration_16_trash_schema.sql",
+        "sql/author_character_registration_17_trash_owner.sql",
+        "sql/author_character_registration_18_trash_expiry.sql",
+        "sql/author_character_registration_19_trash_check.sql",
+        "feature-sync/api-changes.json"
+      ],
+      "tests": "Pinned backend main b8f82cacb76b625b7fe4e11202bce07c048da7a3. Existing CRUD, public visibility filters (repository v1), SEO consent trigger, media cleanup and Web delete consumer source inspected. Current runtime discovery calls v3; its full live SQL definition was not available from the repository and the staging check targets v3. Ledger validation and static SQL contract checks performed locally; PostgreSQL/Supabase and R2 not available in the workspace. Staging rollback test included but not executed; deployment/activation, real SQL execution, live media and CodeQL verification pending. Do not reapply historical migration 15 (live v4 repair must remain intact)."
     }
   ]
 }
+
