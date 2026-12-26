@@ -146,6 +146,20 @@
         "feature-sync/api-changes.json"
       ],
       "tests": "Latest pinned main 15a1b360fa6558f6a42871b0ea50e2e62689ace7 (rollback source for worker/poller). Node 24.24.0 baseline 34/34 existing Auto Post tests; after change 77/77 focused tests (34 existing Auto Post, 11 new diagnostics including actual store with mocked RPC, 15 report bundle, 12 Telegram scheduler diagnostics, 5 Admin Media diagnostics). Syntax and ledger validation checked; actual persistence/report source wiring inspected and stored/live history dedup tested. No actual Supabase, provider publish, authenticated HTTP, full backend build, CI/CodeQL, Render resource comparison, or deployment performed; controlled runtime evidence and before/after request comparison pending."
+    },
+    {
+      "changeId": "TASK_CENTER_OVERVIEW_REQUIRED_READ_INTEGRITY_STAGE4",
+      "featureId": "TASK_CENTER_OVERVIEW",
+      "kind": "bugfix",
+      "appImpact": "review",
+      "summary": "Activate the already-uploaded required-read integrity guard in GET /api/tasks/overview. Six required failure stages now use the existing HTTP 500 response instead of misleading success (including false zero wallet or unclaimed reward) that could be cached for two seconds. Legitimate null check-in and daily vote claim remain valid. Set standard existing System Control diagnostic stage/feature/error_code plus bounded Task Center markers with no raw error details and no additional database call. Successful API envelope, RPC and fallback sequence, mission selection, assignment handling, cache TTL/invalidation/authentication/rate limits and reward/payment rules are unchanged. Existing guard and patch script are not replaced; script is idempotent once this controller and ledger are installed. No new deployment configuration or SQL.",
+      "paths": [
+        "src/controllers/tasks.controller.js",
+        "tests/fixtures/taskOverviewRuntimeFixture.mjs",
+        "tests/taskOverviewRuntime.integration.test.mjs",
+        "feature-sync/api-changes.json"
+      ],
+      "tests": "Pinned main 3da6f4e4fa0ba47c7c6b4f67240d6b37628fa8b8 (controller blob b3001bdbd5f37c1a2e54e6f64a63cdd3e873e3d2). Existing integrity tests 14/14 passed; uploaded route-contract tests 2/3 failed before wiring. Real full controller and read RPC service with mocked boundary dependencies and actual route cache middleware (registration captured without real Express): 5/14 baseline runtime checks passed, nine failed on original HTTP 200, after fix 31/31 total focused tests passed (14 guard, 3 contract, 14 runtime). Snapshot and fallback same mocked query counts (2 and 8), all six failure stages, transport rejection, missing user, error not retained in cache, recovery/warm cache, auth and optional mission/assignment behavior checked. Web TaskCenterPage.jsx existing non-2xx handling reviewed; App search inconclusive. Syntax and ledger validation checked. No live Supabase, full backend build, actual HTTP middleware/auth/rate-limit integration, CodeQL, staging or production deploy; request-volume impact not established. Stage 4 incident attribution remains pending actual post-deployment evidence."
     }
   ]
 }
