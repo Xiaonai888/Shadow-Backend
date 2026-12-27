@@ -30,7 +30,9 @@ export function assertTaskOverviewCriticalReads(reads) {
   if (!chest.value || typeof chest.value !== 'object') {
     throw new TaskOverviewIntegrityError('chest')
   }
-  if (!reward.value || typeof reward.value !== 'object') {
+  // A successful read with no daily reward row is a valid zero-progress state.
+  // Rejected reads, undefined values and malformed rows still fail closed.
+  if (reward.value !== null && (!reward.value || typeof reward.value !== 'object' || Array.isArray(reward.value))) {
     throw new TaskOverviewIntegrityError('reading_reward')
   }
   if (!claim.value || typeof claim.value !== 'object' || claim.value.error) {

@@ -32,11 +32,25 @@ for (const field of ['user','wallet','check_in','chest','reading_reward','daily_
   })
 }
 
-for (const field of ['user','wallet','chest','reading_reward']) {
+for (const field of ['user','wallet','chest']) {
   test(`rejects ${field} absent result while allowing nullable check-in`, () => {
     const data=healthy()
     data[field].value=null
     assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:field})
+  })
+}
+
+test('allows a successful reading reward read with no daily row', () => {
+  const data=healthy()
+  data.reading_reward.value=null
+  assert.equal(assertTaskOverviewCriticalReads(data),true)
+})
+
+for (const value of [undefined, false, 0, '', []]) {
+  test(`rejects malformed reading reward: ${String(value)} (${typeof value})`, () => {
+    const data=healthy()
+    data.reading_reward.value=value
+    assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:'reading_reward'})
   })
 }
 
