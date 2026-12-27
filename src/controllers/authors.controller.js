@@ -556,11 +556,13 @@ export async function getTopAuthorPages(req, res) {
     )
 
     const offset = (page - 1) * limit
+    const remaining = maxResults - offset
+    const pageLimit = Math.min(limit, remaining)
     const canHaveMore =
-      offset + limit < maxResults
+      offset + pageLimit < maxResults
     const rangeEnd = canHaveMore
-      ? offset + limit
-      : offset + limit - 1
+      ? offset + pageLimit
+      : offset + pageLimit - 1
 
     const userId = getOptionalUserId(req)
     const ageAccess = await getReaderAgeAccess(req)
@@ -584,7 +586,7 @@ export async function getTopAuthorPages(req, res) {
 
     const pages = (pageRows || []).slice(
       0,
-      limit
+      pageLimit
     )
 
     const authorPageIds = pages
