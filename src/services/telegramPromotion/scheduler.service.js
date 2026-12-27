@@ -339,8 +339,13 @@ export function createPromotionScheduler({queue,source,candidates,worker,recover
         if (!edited && queueDue<=clock() && (!(pendingEvent || restored.more) || due.update_ready)) {
           const result=await (v2?.worker || worker).run(settings)
           diagnostics.outcome(settings.language,'queue_send',result)
-          if(!result||!['idle','disabled'].includes(result.state))due=await readDue(recovery,settings.language,'v1','send')
-          else count(settings.language,'v1.due.noop_send_skipped')
+
+          due=await readDue(
+            recovery,
+            settings.language,
+            'v1',
+            'send'
+          )
         }
         const end=clock()
         const eventDue=dateMs(due.event_due_at)
