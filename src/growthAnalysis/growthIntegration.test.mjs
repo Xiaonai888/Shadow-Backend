@@ -100,12 +100,3 @@ test('server mounts growth integration and reuses existing hourly tick', async (
     /const characterViewPruneTimer\s*=\s*setInterval\(async\s*\(\)\s*=>\s*\{\s*tickGrowth\(\)/
   )
 })
-  const {readFile}=await import('node:fs/promises')
-  const patch=await readFile(new URL('../../patches/Shadow-Growth-Batch09-server-integration.patch',import.meta.url),'utf8')
-  assert.match(patch,/\+import \{ createGrowthIntegration \}/)
-  assert.match(patch,/\+if \(growthIntegration\.router\) \{/)
-  assert.match(patch,/\+  app\.use\('\/api\/admin\/growth-analysis'/)
-  assert.match(patch,/\+    tickGrowth\(\)/)
-  assert.doesNotMatch(patch,/^\+.*setInterval/m)
-  assert.doesNotMatch(patch,/^[-+].*getPublicStoryById/m)
-})
