@@ -68,9 +68,12 @@ if (paid.error) throw paid.error
       : recoveryScanOffset + RECOVERY_SCAN_PAGE_SIZE
   const missingGrantIds = (missingGrantResult.data || []).map((row) => row.id).filter(Boolean)
   const missingGrantOrders = missingGrantIds.length
-    ? await supabase.from('author_store_orders').select(fields).in('id', missingGrantIds)
-    : { data: [], error: null }
-  if (missingGrantOrders.error) throw missingGrantOrders.error
+  const missingGrantIds = new Set(
+    (missingGrantResult.data || [])
+      .map(row => row.id)
+      .filter(Boolean)
+  )
+
   const overdueResult = await supabase
     .from('author_store_pdf_recovery_jobs')
     .select('order_id')
@@ -78,17 +81,45 @@ if (paid.error) throw paid.error
     .lte('next_attempt_at', new Date().toISOString())
     .order('next_attempt_at', { ascending: true })
     .limit(12)
+
   if (overdueResult.error) throw overdueResult.error
-  const overdueIds = (overdueResult.data || []).map((row) => row.order_id).filter(Boolean)
-  const overdue = overdueIds.length
-    ? await supabase.from('author_store_orders').select(fields).in('id', overdueIds)
+
+  const overdueIds = new Set(
+    (overdueResult.data || [])
+      .map(row => row.order_id)
+      .filter(Boolean)
+  )
+
+  const recoveryIds = [
+    ...new Set([
+      ...missingGrantIds,
+      ...overdueIds,
+    ]),
+  ]
+
+  const recoveryOrders = recoveryIds.length
+    ? await supabase
+        .from('author_store_orders')
+        .select(fields)
+        .in('id', recoveryIds)
     : { data: [], error: null }
-  if (overdue.error) throw overdue.error
+
+  if (recoveryOrders.error) throw recoveryOrders.error
+
+  const recoveryRows = recoveryOrders.data || []
+
   const all = [
-  ...(overdue.data || []),
-  ...(paid.data || []),
-  ...(missingGrantOrders.data || []).map((order) => ({ ...order, missingGrant: true })),
-]
+    ...recoveryRows.filter(order =>
+      overdueIds.has(order.id)
+    ),
+    ...(paid.data || []),
+    ...recoveryRows
+      .filter(order => missingGrantIds.has(order.id))
+      .map(order => ({
+        ...order,
+        missingGrant: true,
+      })),
+  ]
   const unique = new Map(all.filter(validPdfOnlyOrder).filter(isSafelyEligible)
     .map((order) => [String(order.id), order]))
   return [...unique.values()].sort((a, b) => {
