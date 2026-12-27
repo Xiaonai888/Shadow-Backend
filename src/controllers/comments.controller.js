@@ -3699,9 +3699,25 @@ if (needsOwnedStories) {
             item.story_id
         )
       )
+    const authorCommentStories = activities
+      .map((item) => {
+        const story = storyMap.get(item.story_id)
+
+        if (
+          !story?.user_id ||
+          !item.user_id ||
+          String(story.user_id) !== String(item.user_id)
+        ) {
+          return null
+        }
+
+        return story
+      })
+      .filter(Boolean)
+
     const authorProfileMap =
       await fetchAuthorCommentProfileMap(
-        [...storyMap.values()]
+        authorCommentStories
       )
     const activityType =
       filter === 'mine'
