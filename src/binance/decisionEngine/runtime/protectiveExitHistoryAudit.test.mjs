@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {auditExitHistory} from './protectiveExitHistoryAudit.mjs';
+export const fixture=()=>{const s={accountId:'12345678-1234-1234-1234-123456789abc',entryReservationId:'shd_'+'a'.repeat(32),exitReservationId:'shd_'+'b'.repeat(32),symbol:'BTCUSDT'};const c={account_id:s.accountId,entry_reservation_id:s.entryReservationId,exit_reservation_id:s.exitReservationId,symbol:s.symbol};return [s,{...c,claim_snapshot:c,remaining_quantity:'0'},{id:s.exitReservationId,account_id:s.accountId,symbol:s.symbol,side:'SELL',state:'RECONCILED',quantity:'1'}]};
+test('closed historical record',()=>assert.equal(auditExitHistory(...fixture()).status,'CLOSED_HISTORY_RECORDED'));
+test('partial never rearms',()=>{const f=fixture();f[1].remaining_quantity='0.5';const r=auditExitHistory(...f);assert.equal(r.status,'PARTIAL_HISTORY_RECORDED_REARM_REVIEW_REQUIRED');assert.equal(r.rearmAllowed,false)});
+test('wrong claim',()=>{const f=fixture();f[1].claim_snapshot.symbol='ETHUSDT';assert.equal(auditExitHistory(...f).status,'HISTORY_MISMATCH')});
+test('zero fill and numeric coercion rejected',()=>{for(const q of ['1',0]){const f=fixture();f[1].remaining_quantity=q;assert.equal(auditExitHistory(...f).status,q===0?'INVALID_EVIDENCE':'QUANTITY_MISMATCH')}});

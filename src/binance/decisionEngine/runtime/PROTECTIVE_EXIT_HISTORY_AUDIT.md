@@ -1,0 +1,2 @@
+# Batch 03 — historical exit audit
+Add only, backend-only, two bounded reads, no writes or scheduler. Uses existing SQL 113 history. Historical evidence is not proof of current position, current claim, trailing peak or arming. SQL 119 stale arm audit remains necessary; never automatically rearm. Numeric columns cast to text. No execution authorization. Tests use mock database; actual PostgreSQL and Testnet remain unverified. Run node --test src/binance/decisionEngine/runtime/protectiveExitHistory*.test.mjs. Install from repository root. No deploy.

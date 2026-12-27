@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectiveExitHistoryReader} from './protectiveExitHistoryReader.mjs';
+const s={accountId:'12345678-1234-1234-1234-123456789abc',entryReservationId:'shd_'+'a'.repeat(32),exitReservationId:'shd_'+'b'.repeat(32),symbol:'BTCUSDT'};
+test('missing history stops after one read',async()=>{let n=0;const q={select:()=>q,eq:()=>q,limit:()=>q,maybeSingle:async()=>({data:null})};const r=createProtectiveExitHistoryReader({schema:()=>({from:()=>{n++;return q}})});assert.equal((await r.inspect(s)).status,'HISTORY_MISSING');assert.equal(n,1)});
+test('invalid scope no database',async()=>{const r=createProtectiveExitHistoryReader({schema:()=>{throw Error('unexpected')}});assert.equal((await r.inspect({})).status,'INVALID_SCOPE')});
