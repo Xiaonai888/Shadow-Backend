@@ -834,9 +834,22 @@ export async function getTaskOverview(req, res) {
       snapshotPromise.then(snapshot =>
         snapshot?.chest || getOrCreateRewardChest(userId)
       ),
-      snapshotPromise.then(snapshot =>
-        snapshot?.reading_reward || getOrCreateReadingReward(userId)
-      ),
+            snapshotPromise.then(async snapshot => {
+        if (snapshot) {
+          return snapshot.reading_reward || null
+        }
+
+        const { data, error } = await supabase
+          .from('reader_reading_rewards')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('reward_date', todayKey)
+          .maybeSingle()
+
+        if (error) throw error
+
+        return data || null
+      }),
       getReaderReadingMissions(userId, true),
       snapshotPromise.then(snapshot =>
         snapshot
