@@ -77,7 +77,7 @@ async function claimFailedReport(row) {
     .maybeSingle()
 
   if (error) throw error
-  return (data || []).map((row) => ({ ...row, recipient }))
+  return data || null
 }
 
 // Combine the two PDF recovery scans when the result is bounded.
