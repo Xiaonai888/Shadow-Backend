@@ -351,6 +351,17 @@ export async function getReaderSessionMissionCatalog({ userId, audience, storyLa
   const templates = await getActiveSessionMissions(audience)
   if (mode !== 'smart_auto') return { mode, missions: templates, requiredCount: templates.length }
   if (!UUID.test(String(userId || ''))) throw new Error('Invalid Smart Auto reader')
+
+  if (!allowSelection && templates.length === 0) {
+    return {
+      mode,
+      missions: [],
+      requiredCount: 0,
+      delivery: null,
+      progressRows: undefined,
+    }
+  }
+
   const now = Date.now()
   const window = getWindow(now)
   let state
