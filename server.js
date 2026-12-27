@@ -172,6 +172,7 @@ import { adminSupportBlockRoutes, readerSupportBlockRoutes } from './src/routes/
 import { adminSupportImagesRoutes, readerSupportImagesRoutes } from './src/routes/supportChatImages.routes.js'
 import { readerSupportPinsRoutes, adminSupportPinsRoutes } from './src/routes/supportChatPins.routes.js'
 import adminSearchInsightsRoutes from './src/routes/adminSearchInsights.routes.js'
+import { createGrowthIntegration } from './src/growthAnalysis/growthIntegration.service.js'
 import adminBoostInsightsRoutes from './src/routes/adminBoostInsights.routes.js'
 import adminAuthorAdsRoutes from './src/routes/adminAuthorAds.routes.js'
 import { startBoostAnalyticsRetention } from './src/services/boostAnalyticsTracking.service.js'
@@ -1355,6 +1356,29 @@ app.use('/api/reader/support-chat', readerSupportBlockRoutes)
 app.use('/api/reader/support-chat', readerSupportImagesRoutes)
 app.use('/api/reader/support-chat', readerSupportPinsRoutes)
 app.use('/api/admin/search-insights', adminSearchInsightsRoutes)
+
+const growthIntegration = createGrowthIntegration({
+  express,
+  rateLimit,
+  authenticate: requireAdminSession,
+  db: lifecycleSupabase,
+  env: process.env,
+  logger: console
+})
+
+if (growthIntegration.router) {
+  app.use('/api/admin/growth-analysis', growthIntegration.router)
+}
+
+function tickGrowth() {
+  if (!growthIntegration.job_enabled) return
+
+  void Promise.resolve()
+    .then(() => growthIntegration.tick())
+    .catch(() => {
+      console.error('[GROWTH_RUNTIME]', 'GROWTH_TICK_FAILED')
+    })
+}
 app.use('/api/admin/boost', adminBoostInsightsRoutes)
 app.use('/api/admin/author-ads', adminAuthorAdsRoutes)
 app.use('/api/admin/telegram-promotion/destinations', adminTelegramPromotionDestinationsRoutes)
@@ -1484,8 +1508,10 @@ app.listen(PORT, () => {
   startCharacterSeoPublisher()
   startStorySeoScheduler()
   startDistributionLifecycleScheduler()
+  tickGrowth()
   let characterViewPruneRunning = false
   const characterViewPruneTimer = setInterval(async () => {
+    tickGrowth()
     if (characterViewPruneRunning) return
     characterViewPruneRunning = true
     try {
