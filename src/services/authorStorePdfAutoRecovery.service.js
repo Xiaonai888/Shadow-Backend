@@ -66,8 +66,6 @@ if (paid.error) throw paid.error
     (missingGrantResult.data || []).length < RECOVERY_SCAN_PAGE_SIZE
       ? 0
       : recoveryScanOffset + RECOVERY_SCAN_PAGE_SIZE
-  const missingGrantIds = (missingGrantResult.data || []).map((row) => row.id).filter(Boolean)
-  const missingGrantOrders = missingGrantIds.length
   const missingGrantIds = new Set(
     (missingGrantResult.data || [])
       .map(row => row.id)
