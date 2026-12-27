@@ -24,12 +24,22 @@ export function createProtectiveExitTrustedScopeHookAssembly({client,reader,acco
     isolatedStaging,activeAccount:source.activeAccount,clock,maxDurationMs});
   const hook=createProtectiveExitWorkerHook({driver,
     scopeForTick:source.read,enabled,isolatedStaging,trailingEnabled:()=>false});
-  let closing=null;
+  let closing=null,closed=false;
   return Object.freeze({
     hook,
-    close(){if(!closing){hook.revoke();closing=Promise.all([hook.drain(),source.close()])
-      .then(()=>deny('DRAINED'));}return closing;},
+    close(){
+      if(!closing){
+        closed=true;
+        // Revoke both the observation hook and driver before awaiting.
+        hook.revoke();
+        closing=Promise.allSettled([hook.drain(),source.close()]).then(outcomes=>{
+          if(outcomes.some(x=>x.status==='rejected'))return deny('DRAIN_FAILED');
+          return deny('DRAINED');
+        });
+      }
+      return closing;
+    },
     diagnostics(){return Object.freeze({scope:source.diagnostics(),hook:hook.diagnostics(),
-      driver:driver.diagnostics(),researchOnly:true,executionAllowed:false});}
+      driver:driver.diagnostics(),closed,researchOnly:true,executionAllowed:false});}
   });
 }

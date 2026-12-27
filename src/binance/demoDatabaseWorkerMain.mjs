@@ -46,7 +46,8 @@ export async function main({signals = process} = {}) {
         observe: assembly.hook.observe,
         revoke() { if (!revoked) { revoked = true; assembly.hook.revoke(); } },
         drain() {
-          revoked = true;
+          // Revoke synchronously, before any awaited drain begins.
+          if (!revoked) { revoked = true; assembly.hook.revoke(); }
           if (!draining) draining = Promise.resolve().then(() => assembly.close());
           return draining;
         },
@@ -59,13 +60,13 @@ export async function main({signals = process} = {}) {
         return Object.freeze({
           ...service,
           async start() {
-            if (closing) return false;
+            if (closing || revoked) return false;
             try {
               const started = await service.start();
               if (started !== true) await protectiveHook.drain();
               return started;
             } catch (error) {
-              await protectiveHook.drain();
+              await protectiveHook.drain().catch(() => {});
               throw error;
             }
           },
@@ -81,7 +82,7 @@ export async function main({signals = process} = {}) {
           }
         });
       } catch (error) {
-        await protectiveHook.drain();
+        await protectiveHook.drain().catch(() => {});
         throw error;
       }
     }

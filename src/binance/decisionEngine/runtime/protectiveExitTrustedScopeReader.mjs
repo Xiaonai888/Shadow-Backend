@@ -27,10 +27,10 @@ export function createProtectiveExitTrustedScopeReader({client,reader,accountId,
       if(!allowed())return null;
       const active=await table('binance_bot_active_account')
         .select('account_id').eq('singleton',true).limit(1).maybeSingle();
-      if(!allowed()||active?.error||active?.data?.account_id!==account)return null;
+      if(!allowed()||active?.error||active?.data?.account_id?.toLowerCase?.()!==account)return null;
       const owner=await table('binance_bot_accounts')
         .select('id,connected').eq('id',account).limit(1).maybeSingle();
-      if(!allowed()||owner?.error||owner?.data?.id!==account||owner.data.connected!==true)return null;
+      if(!allowed()||owner?.error||owner?.data?.id?.toLowerCase?.()!==account||owner.data.connected!==true)return null;
       return account;
     }catch{return null;}
   }
@@ -64,13 +64,18 @@ export function createProtectiveExitTrustedScopeReader({client,reader,accountId,
         const finished=now();
         if(finished<started||finished-started>maxReadMs||
            scheduledSlot(finished)!==scheduledTime)return null;
+        // Exactly one final active check after any asynchronous dependency.
+        // The driver checks it again around its own monitor reads.
+        if(!allowed())return null;
         return scope;
       }catch{return null;}
     })();
-    pending=op;
-    return op.then(x=>{
+    const settled=op.then(x=>{
       lastStatus=x?'SCOPE_VERIFIED':'SCOPE_UNAVAILABLE';return x;
-    },()=>{lastStatus='SCOPE_UNAVAILABLE';return null;}).finally(()=>{if(pending===op)pending=null;});
+    },()=>{lastStatus='SCOPE_UNAVAILABLE';return null;});
+    pending=settled;
+    void settled.finally(()=>{if(pending===settled)pending=null;});
+    return settled;
   }
   return Object.freeze({
     read,

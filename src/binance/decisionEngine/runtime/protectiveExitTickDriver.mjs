@@ -31,7 +31,7 @@ export function createProtectiveExitTickDriver({fixed,trailing,enabled=()=>false
         const start=clock();if(!validTime(start))return deny('CLOCK_UNAVAILABLE');
         const fixedEvidence=await fixed.inspect(scope);
         if(!active()||await activeAccount()!==scope.accountId)return deny('ACCOUNT_CHANGED');
-        const fixedStop=clock();if(!validTime(fixedStop)||fixedStop<start||fixedStop-start>maxDurationMs)
+        const fixedStop=clock();if(!active()||!validTime(fixedStop)||fixedStop<start||fixedStop-start>maxDurationMs)
           return deny('EVIDENCE_EXPIRED');
         let trailEvidence;
         if(trailingEnabled){
@@ -39,8 +39,11 @@ export function createProtectiveExitTickDriver({fixed,trailing,enabled=()=>false
           if(!active()||await activeAccount()!==scope.accountId)return deny('ACCOUNT_CHANGED');
         }
         const end=clock();
+        if(!active())return deny('DISABLED');
         if(!validTime(end)||end<start||end-start>maxDurationMs)return deny('EVIDENCE_EXPIRED');
-        return classifyProtectiveTick({scope,fixed:fixedEvidence,trailing:trailEvidence,trailingEnabled});
+        const decision=classifyProtectiveTick({scope,fixed:fixedEvidence,trailing:trailEvidence,trailingEnabled});
+        // A final in-flight stop cannot publish a signal. Never authorize trading.
+        return active()?decision:deny('DISABLED');
       }catch{return deny('MONITOR_UNAVAILABLE');}
       finally{completed++;busy=false;}
     },
