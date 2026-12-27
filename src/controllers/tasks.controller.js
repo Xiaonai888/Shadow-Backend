@@ -665,18 +665,26 @@ markRequestDiagnostic({ task_mission_progress_source: reuseProgress ? 'reused' :
     return withRequiredCount(missionList.map(mission => publicReadingMissionProgress(mission, smartAutoCurrentProgress(progressByMission.get(String(mission.id))))))
   }
 
-  return Promise.all(
-    missionList.map(async (mission) => {
-      const progress = await getOrCreateReadingMissionProgress(
-        userId,
-        mission,
-        null,
-        progressByMission.get(String(mission.id)) || null
-      )
+  // Reading mission lists are read-only.
+  // Progress creation/reset remains in the existing write path.
+  return missionList.map((mission) => {
+    const progress =
+      progressByMission.get(String(mission.id)) || null
 
-      return publicReadingMissionProgress(mission, progress)
-    })
-  )
+    const updated = progress?.updated_at
+      ? new Date(progress.updated_at)
+      : null
+
+    const isToday =
+      updated &&
+      !Number.isNaN(updated.getTime()) &&
+      getPhnomPenhDateKey(updated) === getPhnomPenhDateKey()
+
+    return publicReadingMissionProgress(
+      mission,
+      isToday ? progress : null
+    )
+  })
 }
 
 function recordSmartAutoAfterResponse(res, userId, missions) {
@@ -886,7 +894,10 @@ export async function getTaskOverview(req, res) {
         ? readingRewardResult.value
         : null
 
-    if (readingMissionsResult.status === 'rejected' && await getTaskCenterMissionMode(await getReaderMissionAudience(userId)) === 'smart_auto') {
+    if (readingMissionsResult.status === 'rejected') {
+      markRequestDiagnostic({
+        task_overview_failed_stage: 'reading_missions',
+      })
       throw readingMissionsResult.reason
     }
 
