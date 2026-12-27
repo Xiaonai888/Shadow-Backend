@@ -40,11 +40,40 @@ test('heartbeat throttles normal cycles but records changes immediately',async()
   now+=600000;assert.equal(await m.heartbeat('km',true),true)
   assert.equal(calls.length,4)
 })
-test('failed heartbeat does not break worker and does not mark write as successful',async()=>{
-  let n=0;const errors=[];const db={rpc:async()=>++n===1?{error:{message:'123456:secret_token'}}:{data:true}}
-  const m=createPromotionMonitor(db,{clock:()=>0,onError:e=>errors.push(e)})
+test('failed heartbeat does not break worker and retries after bounded cooldown',async()=>{
+  let now=0
+  let n=0
+  const errors=[]
+
+  const db={
+    rpc:async()=>++n===1
+      ?{error:{message:'123456:secret_token'}}
+      :{data:true}
+  }
+
+  const m=createPromotionMonitor(db,{
+    clock:()=>now,
+    onError:e=>errors.push(e)
+  })
+
   assert.equal(await m.heartbeat('km',true),false)
+  assert.equal(n,1)
+
+  assert.equal(await m.heartbeat('km',true),false)
+  assert.equal(n,1)
+
+  now=59999
+  assert.equal(await m.heartbeat('km',true),false)
+  assert.equal(n,1)
+
+  now=60000
   assert.equal(await m.heartbeat('km',true),true)
+  assert.equal(n,2)
+
+  assert.equal(await m.heartbeat('km',true),false)
+  assert.equal(n,2)
+
+  assert.equal(errors.length,1)
   assert.equal(errors[0].message,'[redacted]')
 })
 test('heartbeat has one in-flight write per language',async()=>{
