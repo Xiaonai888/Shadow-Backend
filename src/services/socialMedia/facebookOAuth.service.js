@@ -120,7 +120,10 @@ export function createFacebookOAuth({env=process.env,fetchImpl=globalThis.fetch,
       if(info.type!=='USER'||!idValid(info.user_id))fail('SOCIAL_FB_USER_TOKEN_REQUIRED')
       const expiry=seconds(info.expires_at)
 
-if(expiry===0 && stage==='exchange_token'){
+if(
+  expiry === 0 &&
+  (stage === 'exchange_token' || stage === 'extend_token')
+){
   const accessExpiry=seconds(info.data_access_expires_at)
 
   if(
