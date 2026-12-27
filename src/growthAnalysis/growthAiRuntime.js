@@ -1,3 +1,4 @@
+import {createGrowthVerifiedLearningReader} from './growthVerifiedLearningRead.js'
 import {growthAiPolicy} from './growthAiPolicy.js'
 import {createGrowthAiAdvisor} from './growthAiAdvisor.service.js'
 import {createGrowthAiReportStorage} from './growthAiReportStorage.js'
@@ -11,7 +12,7 @@ export function createGrowthAiRuntime({db,clock=Date.now,env=process.env,fetcher
   const policy=growthAiPolicy(env)
   if(!policy.enabled) return Object.freeze({run:async()=>({status:'disabled'})})
   const storage=services.storage??createGrowthAiReportStorage({db,clock})
-  const advisor=services.advisor??createGrowthAiAdvisor({env,clock,fetcher})
+  const advisor=services.advisor??createGrowthAiAdvisor({env,clock,fetcher,learningReader:services.learningReader??(db?.from?createGrowthVerifiedLearningReader({db,clock}):undefined)})
   if(typeof storage.claim!=='function'||typeof storage.finish!=='function'||typeof advisor!=='function')
     throw new TypeError('GROWTH_AI_RUNTIME_DEPENDENCIES_REQUIRED')
   let running=null
