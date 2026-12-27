@@ -1,3 +1,4 @@
+import {createGrowthAiRuntime} from './growthAiRuntime.js'
 import {createGrowthJobCheckpoint} from './growthJobCheckpoint.js'
 import {runScheduledReports} from './growthScheduledReports.js'
 // Batch 09 — one bounded daily pass invoked by an EXISTING host tick.
@@ -39,7 +40,7 @@ function ensureObservedReport(report, target) {
  * No backfill, retry loop, raw activity scan, or automatic action approval.
  */
 export function createGrowthDailyJob({db, clock=Date.now, logger=console,
-  services={}, cleanupEnabled=false, retentionEnabled=Boolean(db), runHour=7}={}) {
+  services={}, cleanupEnabled=false, retentionEnabled=Boolean(db), runHour=7, env=process.env}={}) {
   if (!Number.isInteger(runHour) || runHour < 0 || runHour > 23) throw new RangeError('GROWTH_INVALID_RUN_HOUR')
   const snapshots = services.snapshots ?? createDailySnapshotService({db,clock})
   const reports = services.reports ?? createGrowthReportService({snapshots,clock})
@@ -51,6 +52,10 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
     throw new TypeError('GROWTH_DAILY_DEPENDENCIES_REQUIRED')
   }
   const checkpoint = services.checkpoint ?? (db ? createGrowthJobCheckpoint({db,clock}) : null)
+  // AI is strictly opt-in. A disabled flag creates no AI service or database work.
+  const ai = env.SHADOW_GROWTH_AI_ENABLED === 'true'
+    ? (services.aiRuntime ?? createGrowthAiRuntime({db,clock,env})) : null
+  if (ai && typeof ai.run !== 'function') throw new TypeError('GROWTH_AI_RUNTIME_REQUIRED')
   let attemptedDay = null
   let result = null
   let running = null
@@ -105,6 +110,19 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
         }
         stage = 'scheduled_reports'
         const scheduledReports = await runScheduledReports({day,target,reports,memory})
+        let aiStatus = 'disabled'
+        if (ai) {
+          stage = 'ai_advisor'
+          try {
+            const aiResult = await ai.run(report)
+            aiStatus = ['skipped','already_claimed','completed','failed'].includes(aiResult?.status)
+              ? aiResult.status : 'failed'
+          } catch (error) {
+            // AI failure never blocks a valid daily snapshot or checkpoint finish.
+            aiStatus = 'failed'
+            logger.error?.('[GROWTH_AI_DAILY_FAILED]',{day,code:'GROWTH_AI_RUNTIME_FAILED'})
+          }
+        }
         let cleanupStatus = 'disabled' 
         if (cleanupEnabled) {
           stage = 'snapshot_cleanup'
@@ -115,11 +133,11 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
           cleanupStatus = cleanupResult.status
         }
         result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
-          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus})
         stage = 'job_checkpoint_finish'
         if (token) await checkpoint.finish(day,token,result.status)
         logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
-          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus})
         return result
       } catch(error) {
         result = Object.freeze({day,target,...safeError(error,stage)})
