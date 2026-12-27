@@ -1,0 +1,74 @@
+name: Fix Binance File Paths
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix-paths:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Move misplaced files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          OLD="src/binance/src/binance/decisionEngine/runtime"
+          NEW="src/binance/decisionEngine/runtime"
+
+          FILES=(
+            "PROTECTIVE_EXIT_STAGING_BRIDGE.md"
+            "protectiveExitReadbackGate.test.mjs"
+            "protectiveExitStagingBridge.mjs"
+            "protectiveExitStagingBridge.test.mjs"
+          )
+
+          # Check for conflicts before moving anything
+          for FILE in "${FILES[@]}"; do
+            if [[ -e "$OLD/$FILE" && -e "$NEW/$FILE" ]]; then
+              echo "::error::File conflict: $FILE"
+              exit 1
+            fi
+
+            if [[ ! -f "$OLD/$FILE" && ! -f "$NEW/$FILE" ]]; then
+              echo "::error::Missing file: $FILE"
+              exit 1
+            fi
+          done
+
+          mkdir -p "$NEW"
+
+          for FILE in "${FILES[@]}"; do
+            if [[ -f "$OLD/$FILE" ]]; then
+              git mv "$OLD/$FILE" "$NEW/$FILE"
+              echo "Moved: $FILE"
+            else
+              echo "Already correct: $FILE"
+            fi
+          done
+
+          git diff --cached --stat
+
+      - name: Commit and push
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if git diff --cached --quiet; then
+            echo "All files already correct."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git commit -m "fix: correct misplaced Binance protection files"
+          git push origin HEAD:main
