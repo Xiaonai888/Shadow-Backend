@@ -1,0 +1,9 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createGrowthJobCheckpoint} from './growthJobCheckpoint.js'
+import {createGrowthDailyJob} from './growthDailyJob.service.js'
+const day='2026-12-27', target='2026-12-26', clock=()=>Date.parse(day+'T01:00:00Z')
+function fake(){let token=null,status=null;return {rpc:async(name,p)=>{if(name.startsWith('claim')){if(token)return {data:false};token=p.p_token;status='running';return {data:true}}if(token!==p.p_token||status!=='running')return {data:false};status=p.p_status;return {data:true}},status:()=>status}}
+test('two instances only one claim; owner finishes',async()=>{const db=fake(),a=createGrowthJobCheckpoint({db}),b=createGrowthJobCheckpoint({db});const [x,y]=await Promise.all([a.claim(day),b.claim(day)]);assert.equal(Boolean(x)+Boolean(y),1);await (x?a:b).finish(day,x||y,'observed');assert.equal(db.status(),'observed');assert.equal(await b.claim(day),null)})
+test('restart skips actual work',async()=>{const db=fake();let calls=0;const services={snapshots:{capture:async()=>{calls++;return {status:'existing',snapshot:{date:target}}}},reports:{report:async(period)=>({period,end:target,status:'partial',diagnosis:{issues:[]}})},memory:{observe:async()=>0}};const opts={db,clock,services,retentionEnabled:false,logger:{}};assert.equal((await createGrowthDailyJob(opts).runDue()).status,'partial');assert.equal((await createGrowthDailyJob(opts).runDue()).status,'already_claimed');assert.equal(calls,1)})
+test('database failure prevents work',async()=>{const db={rpc:async()=>({error:{code:'42501'}})};const job=createGrowthDailyJob({db,clock,retentionEnabled:false,logger:{},services:{snapshots:{capture:()=>assert.fail()},reports:{report:()=>assert.fail()},memory:{observe:()=>assert.fail()}}});assert.equal((await job.runDue()).stage,'job_checkpoint')})

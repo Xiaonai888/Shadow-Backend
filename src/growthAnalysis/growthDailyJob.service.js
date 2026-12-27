@@ -1,3 +1,4 @@
+import {createGrowthJobCheckpoint} from './growthJobCheckpoint.js'
 import {runScheduledReports} from './growthScheduledReports.js'
 // Batch 09 — one bounded daily pass invoked by an EXISTING host tick.
 // Importing/constructing this service does not create a timer or touch Supabase.
@@ -49,6 +50,7 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
       typeof memory.observe !== 'function' || (cleanupEnabled && typeof cleanup.runDaily !== 'function')) {
     throw new TypeError('GROWTH_DAILY_DEPENDENCIES_REQUIRED')
   }
+  const checkpoint = services.checkpoint ?? (db ? createGrowthJobCheckpoint({db,clock}) : null)
   let attemptedDay = null
   let result = null
   let running = null
@@ -67,9 +69,15 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
     // failures are visible and are NOT retried on every hourly tick.
     attemptedDay = day
     const target = yesterday(now)
-    let stage = 'snapshot_capture'
+    let stage = 'job_checkpoint'
+    let token = null
     running = (async () => {
       try {
+        if (checkpoint) {
+          token = await checkpoint.claim(day)
+          if (!token) return (result=Object.freeze({status:'already_claimed',day,target}))
+        }
+        stage = 'snapshot_capture'
         const captured = await snapshots.capture(target)
         if (!captured || !['existing','persisted'].includes(captured.status) ||
             captured.snapshot?.date !== target) {
@@ -108,11 +116,16 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
         }
         result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
           issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
+        stage = 'job_checkpoint_finish'
+        if (token) await checkpoint.finish(day,token,result.status)
         logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
           issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
         return result
       } catch(error) {
         result = Object.freeze({day,target,...safeError(error,stage)})
+        if (token && stage !== 'job_checkpoint_finish') {
+          try { await checkpoint.finish(day,token,'failed') } catch { logger.error?.('[GROWTH_CHECKPOINT_FINISH_FAILED]',{day}) }
+        }
         logger.error?.('[GROWTH_DAILY_JOB_FAILED]',result)
         return result
       }
