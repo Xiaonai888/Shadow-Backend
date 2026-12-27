@@ -1862,14 +1862,20 @@ function buildMissionProgressRow({
 
   const shouldWrite =
     !existing ||
-    (existing &&
+    (
+      Boolean(existing) &&
       (
         String(base.updated_at || '') === now ||
         (
           actualSecondsAdded > 0 &&
           !base.claimed_at
         )
-      ))
+      ) &&
+      (
+        actualSecondsAdded > 0 ||
+        String(base.updated_at || '') === now
+      )
+    )
 
   const row =
     actualSecondsAdded > 0 &&
