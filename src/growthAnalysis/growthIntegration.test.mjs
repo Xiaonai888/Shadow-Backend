@@ -52,7 +52,54 @@ test('no automatic tasks or calls at integration construction',()=>{
   assert.equal(ran,0)
 })
 
-test('server patch only mounts behind explicit flags and reuses existing hourly tick',async()=>{
+test('server mounts growth integration and reuses existing hourly tick', async () => {
+  const { readFile } = await import('node:fs/promises')
+
+  const server = await readFile(
+    new URL('../../server.js', import.meta.url),
+    'utf8'
+  )
+
+  assert.match(
+    server,
+    /import\s+\{\s*createGrowthIntegration\s*\}/
+  )
+
+  assert.match(
+    server,
+    /const growthIntegration\s*=\s*createGrowthIntegration\(/
+  )
+
+  assert.match(
+    server,
+    /authenticate:\s*requireAdminSession/
+  )
+
+  assert.match(
+    server,
+    /db:\s*lifecycleSupabase/
+  )
+
+  assert.match(
+    server,
+    /if\s*\(growthIntegration\.router\)\s*\{\s*app\.use\('\/api\/admin\/growth-analysis',\s*growthIntegration\.router\)/
+  )
+
+  assert.match(
+    server,
+    /if\s*\(!growthIntegration\.job_enabled\)\s*return/
+  )
+
+  assert.match(
+    server,
+    /startDistributionLifecycleScheduler\(\)\s*tickGrowth\(\)/
+  )
+
+  assert.match(
+    server,
+    /const characterViewPruneTimer\s*=\s*setInterval\(async\s*\(\)\s*=>\s*\{\s*tickGrowth\(\)/
+  )
+})
   const {readFile}=await import('node:fs/promises')
   const patch=await readFile(new URL('../../patches/Shadow-Growth-Batch09-server-integration.patch',import.meta.url),'utf8')
   assert.match(patch,/\+import \{ createGrowthIntegration \}/)
