@@ -29,7 +29,7 @@ test('reading claim uses trusted milestones, does not permit duplicate credit', 
 })
 
 test('chest claim validates reward, refill period and availability', () => {
-  assert.match(chest, /p_reward_coins NOT IN \(500,600,800,1000\)/)
+  assert.match(chest, /p_reward_coins NOT IN \(30,50,80,100\)/)
   assert.match(chest, /v_elapsed_seconds \/ 14400/)
   assert.match(chest, /v_available < 1/)
   assert.match(chest, /WHERE user_id = p_user_id FOR UPDATE/)
