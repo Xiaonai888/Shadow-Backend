@@ -1,0 +1,48 @@
+name: Protection History Activation Files
+
+on:
+  workflow_dispatch:
+
+# This workflow NEVER commits, deploys, calls a live API or runs production SQL.
+# It only generates and tests replacement files inside an ephemeral checkout.
+permissions:
+  contents: read
+
+jobs:
+  build-reviewed-replacements:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SHADOW_PROTECTION_HISTORY_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate existing history foundation
+        run: node scripts/activateProtectionHistory.mjs --check
+      - name: Generate local integration replacements
+        run: node scripts/activateProtectionHistory.mjs --apply
+      - name: Verify repeatability (must not modify existing targets again)
+        run: node scripts/activateProtectionHistory.mjs --check
+      - name: Test activation and history regression
+        run: |
+          node --test \
+            tests/protectionHistoryActivation.test.mjs \
+            tests/protectionHistoryActivationRuntime.test.mjs \
+            tests/protectionReport.test.mjs \
+            tests/protectionReportHistory.test.mjs \
+            tests/protectionReportHistoryIntegration.test.mjs \
+            tests/protectionHistoryFinalPatch.test.mjs \
+            tests/protectionHistoryClosedWindow.test.mjs \
+            tests/protectionHistoryRouteContract.test.mjs \
+            tests/protectionHistorySqlContract.test.mjs
+      - name: Create reviewable three-file ZIP
+        run: node scripts/packageProtectionHistoryActivation.mjs
+      - name: Upload exact three Replace files
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shadow-Protection-Report-Backend-08-Replace3
+          path: artifacts/Shadow-Protection-Report-Backend-08-Replace3.zip
+          retention-days: 7
+          if-no-files-found: error
