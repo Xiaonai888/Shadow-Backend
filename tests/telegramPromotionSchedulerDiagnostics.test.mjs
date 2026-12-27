@@ -38,10 +38,12 @@ function fixture({states=[{}],more=false,added=0,editDue=null,prepare={queued:0,
 test('idle, repeated due state, successful NULL edit lookup, cache hits and expiry',async()=>{
   const f=fixture()
   assert.equal(await f.scheduler.tick(),600000)
-  assert.equal(await f.scheduler.tick(),60000)
+  assert.equal(await f.scheduler.tick(),180000)
   assert.deepEqual(f.calls,['settings','slot','due','recover','edit_due','slot','due','recover'])
-  f.advance(60000)
+
+  f.advance(180000)
   await f.scheduler.tick()
+
   const c=f.row().counts
   assert.equal(c['all.tick.calls'],3)
   assert.equal(c['all.settings.calls'],2)
