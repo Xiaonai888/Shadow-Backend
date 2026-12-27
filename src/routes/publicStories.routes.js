@@ -405,6 +405,31 @@ function invalidatePublicStoriesAfterCountedView(req, res, next) {
   next()
 }
 
+let publicAppsReadPending = null
+
+async function readPublicAppsSettings(client) {
+  if (publicAppsReadPending) {
+    return publicAppsReadPending
+  }
+
+  const pending = Promise.resolve().then(() =>
+    client
+      .from('app_settings')
+      .select('app_key,name,profile_url,hidden,disabled')
+      .in('app_key', APP_REGISTRY.map(({ appKey }) => appKey))
+  )
+
+  publicAppsReadPending = pending
+
+  try {
+    return await pending
+  } finally {
+    if (publicAppsReadPending === pending) {
+      publicAppsReadPending = null
+    }
+  }
+}
+
 router.get('/apps', async (req, res) => {
   try {
     const client = getSupabaseClient()
@@ -412,10 +437,8 @@ router.get('/apps', async (req, res) => {
       return res.status(503).json({ ok: false, message: 'App settings unavailable' })
     }
 
-    const { data, error } = await client
-      .from('app_settings')
-      .select('app_key,name,profile_url,hidden,disabled')
-      .in('app_key', APP_REGISTRY.map(({ appKey }) => appKey))
+    const { data, error } =
+      await readPublicAppsSettings(client)
 
     if (error) throw error
 
