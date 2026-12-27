@@ -1,3 +1,4 @@
+import {createGrowthStorageCleanup} from './growthStorageCleanup.js'
 import {createGrowthAiRuntime} from './growthAiRuntime.js'
 import {createGrowthJobCheckpoint} from './growthJobCheckpoint.js'
 import {runScheduledReports} from './growthScheduledReports.js'
@@ -56,6 +57,7 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
   const ai = env.SHADOW_GROWTH_AI_ENABLED === 'true'
     ? (services.aiRuntime ?? createGrowthAiRuntime({db,clock,env})) : null
   if (ai && typeof ai.run !== 'function') throw new TypeError('GROWTH_AI_RUNTIME_REQUIRED')
+  const storageCleanup = cleanupEnabled && db ? (services.storageCleanup ?? createGrowthStorageCleanup({db,clock})) : null
   let attemptedDay = null
   let result = null
   let running = null
@@ -132,12 +134,23 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
           }
           cleanupStatus = cleanupResult.status
         }
+        let storageCleanupStatus = 'disabled'
+        if (storageCleanup && token) {
+          try {
+            const storageResult = await storageCleanup.runDaily()
+            storageCleanupStatus = storageResult.status
+            logger.info?.('[GROWTH_STORAGE_CLEANUP]',storageResult)
+          } catch {
+            storageCleanupStatus = 'failed'
+            logger.error?.('[GROWTH_STORAGE_CLEANUP_FAILED]',{day,code:'GROWTH_STORAGE_CLEANUP_FAILED'})
+          }
+        }
         result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
-          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus,storage_cleanup:storageCleanupStatus})
         stage = 'job_checkpoint_finish'
         if (token) await checkpoint.finish(day,token,result.status)
         logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
-          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,ai:aiStatus,cleanup:cleanupStatus,storage_cleanup:storageCleanupStatus})
         return result
       } catch(error) {
         result = Object.freeze({day,target,...safeError(error,stage)})
