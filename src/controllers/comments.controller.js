@@ -3463,7 +3463,7 @@ export async function getMyCommentActivities(
 let ownedStories = []
 
 const needsUser = filter === 'mentions'
-const needsOwnedStories = filter === 'story'
+const needsOwnedStories = !['replies', 'mentions'].includes(filter)
 
 markRequestDiagnostic({
   feature: 'comment_activities',
@@ -3497,6 +3497,7 @@ if (needsOwnedStories) {
       (ownedStories || [])
         .map((item) => item.id)
         .filter(Boolean)
+    const ownedStoryIdSet = new Set(ownedStoryIds.map(String))
 
 
     let activities = []
@@ -3674,7 +3675,9 @@ if (needsOwnedStories) {
 
       if (error) throw error
 
-           activities = data || []
+           activities = (data || [])
+        .filter((item) => !ownedStoryIdSet.has(String(item.story_id)))
+        .slice(0, 80)
     }
 
     const storyMap =
@@ -3685,21 +3688,6 @@ if (needsOwnedStories) {
         )
       )
 
-        if (
-      filter !== 'story' &&
-      filter !== 'replies' &&
-      filter !== 'mentions'
-    ) {
-      activities = activities
-        .filter((item) => {
-          const story = storyMap.get(item.story_id)
-
-          return !story?.user_id ||
-            String(story.user_id) !== String(userId)
-        })
-        .slice(0, 80)
-    }
-    
     const authorCommentStories = activities
       .map((item) => {
         const story = storyMap.get(item.story_id)
