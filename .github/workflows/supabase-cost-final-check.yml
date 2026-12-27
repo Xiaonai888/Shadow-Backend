@@ -1,4 +1,3 @@
-
 name: Supabase Cost Final Check
 
 on:
@@ -34,6 +33,9 @@ jobs:
         run: |
           node --check server.js
           find src -type f \( -name "*.js" -o -name "*.mjs" \) -print0 | xargs -0 -r -n 1 node --check
+
+      - name: Reading Session and Event Queue Regression
+        run: node --test tests/taskCenterOverviewRouteContract.test.mjs
 
       - name: Character SEO Test
         run: node --test tests/authorCharacterSeoPublisher.test.mjs
