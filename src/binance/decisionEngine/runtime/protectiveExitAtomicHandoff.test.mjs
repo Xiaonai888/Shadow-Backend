@@ -14,6 +14,7 @@ function fixture({enabled=()=>false,isolatedStaging=()=>false,approved=()=>false
  return {handoff:createProtectiveExitAtomicHandoff({client,preflight,enabled,isolatedStaging,approved}),calls};
 }
 const on={enabled:()=>true,isolatedStaging:()=>true,approved:async()=>true};
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
 test('default disabled no preflight or DB work',async()=>{
  const f=fixture();assert.equal((await f.handoff.run(scope)).status,'DISABLED');assert.equal(f.calls.length,0);
 });
@@ -62,9 +63,27 @@ test('concurrency rejects duplicate while preflight pending',async()=>{
  const f=fixture({...on,prePromise:latch.then(()=>({...scope,
   status:'PROTECTIVE_EXIT_RECOVERY_PRECHECK_VERIFIED',executionAllowed:false}))});
  const p=f.handoff.run(scope);
- // preflight is entered on microtask after awaiting approved
  await Promise.resolve();await Promise.resolve();await Promise.resolve();
  assert.equal((await f.handoff.run(scope)).status,'HANDOFF_BUSY');
  release();assert.equal((await p).status,'ATOMIC_CONTINUATION_REPORTED_AUDIT_REQUIRED');
  assert.equal(f.calls.filter(x=>x.method).length,1);
+});
+test('worker stop while first async approval is pending prevents preflight and RPC',async()=>{
+ const gate=deferred();let enabled=true;
+ const f=fixture({...on,enabled:()=>enabled,approved:()=>gate.promise});
+ const pending=f.handoff.run(scope);enabled=false;gate.resolve(true);
+ assert.equal((await pending).status,'DISABLED');assert.equal(f.calls.length,0);
+});
+test('isolation revocation during second async approval prevents RPC',async()=>{
+ const gate=deferred();let staging=true,approvals=0;
+ const f=fixture({...on,isolatedStaging:()=>staging,
+  approved:()=>++approvals===1?Promise.resolve(true):gate.promise});
+ const pending=f.handoff.run(scope);
+ // Let first approval and preflight finish before resolving the second approval.
+ for(let n=0;n<12&&approvals<2;n++)await Promise.resolve();
+ assert.equal(approvals,2);
+ staging=false;gate.resolve(true);
+ assert.equal((await pending).status,'DISABLED');
+ assert.equal(f.calls.filter(x=>x.method).length,0);
+ assert.equal(f.calls.filter(x=>x.pre).length,1);
 });

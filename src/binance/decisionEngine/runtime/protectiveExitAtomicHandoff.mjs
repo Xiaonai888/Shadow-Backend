@@ -1,5 +1,5 @@
 // Explicit isolated-staging recovery handoff to existing SQL 118 atomic RPC.
-// Mutates only the verified recovery/accounting state; NEVER submits an order.
+// Mutates only verified recovery/accounting state; NEVER submits an order.
 // This module is NOT mounted, scheduled or enabled by default.
 const ID=/^shd_[a-f0-9]{32}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -8,9 +8,8 @@ const deny=status=>Object.freeze({status,executionAllowed:false,submitAllowed:fa
   retryAllowed:false,releaseAllowed:false});
 
 /** All three switches MUST be trusted server-side functions, not request flags.
- * `approved` must verify an explicit operator/account-scoped staging authorization.
- * On ambiguous RPC outcome, hold forever in this instance: investigate SQL
- * state before manually deciding whether a subsequent call is safe.
+ * `approved` must verify explicit operator/account-scoped staging authorization.
+ * No acknowledgement of a mutating RPC is automatically retried.
  */
 export function createProtectiveExitAtomicHandoff({client,preflight,
   enabled=()=>false,isolatedStaging=()=>false,approved=()=>false}={}){
@@ -18,9 +17,15 @@ export function createProtectiveExitAtomicHandoff({client,preflight,
     typeof enabled!=='function'||typeof isolatedStaging!=='function'||
     typeof approved!=='function')throw Error('INVALID_ATOMIC_HANDOFF_DEPENDENCIES');
   let busy=false,attempted=false;
+  const switches=()=>enabled()===true&&isolatedStaging()===true;
   const allowed=async scope=>{
-    try{return enabled()===true&&isolatedStaging()===true&&
-      (await approved(scope))===true;}catch{return false;}
+    try {
+      if(!switches())return false;
+      if((await approved(scope))!==true)return false;
+      // An approval can be asynchronous. Re-read the switches *after* it resolves:
+      // a stop or isolation revocation during approval must block the RPC.
+      return switches();
+    } catch {return false;}
   };
   return Object.freeze({async run(input={}){
     const {accountId,entryReservationId,exitReservationId,symbol}=input??{};
@@ -40,7 +45,7 @@ export function createProtectiveExitAtomicHandoff({client,preflight,
          pre.exitReservationId!==scope.exitReservationId||pre.symbol!==scope.symbol)
          return deny('PREFLIGHT_REJECTED');
       if(!await allowed(scope))return deny('DISABLED');
-      attempted=true; // Before RPC: a lost response is never auto-retried.
+      attempted=true; // Before RPC: a lost response must never be auto-retried.
       const {data,error}=await client.schema('public').rpc('binance_bot_release_and_continue_protective',{
         p_account:scope.accountId,p_reservation:scope.exitReservationId,
       });
