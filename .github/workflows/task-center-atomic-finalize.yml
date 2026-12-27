@@ -1,0 +1,182 @@
+name: Task Center - Apply Atomic Claims
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_changes:
+        description: "Commit the verified controller change to main (otherwise preview only)"
+        type: boolean
+        default: false
+        required: true
+      sql_installed:
+        description: "I confirm all 4 Task Center atomic SQL functions are installed in Supabase"
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: task-center-atomic-finalize-main
+  cancel-in-progress: false
+
+jobs:
+  verify-and-apply:
+    name: Verify and optionally commit Task Center
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check required files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            src/controllers/tasks.controller.js \
+            scripts/applyTaskCenterManualClaimAtomic.mjs \
+            scripts/applyTaskCenterRemainingAtomicClaims.mjs \
+            scripts/applyTaskCenterCheckinAtomic.mjs \
+            src/sql/task_center_manual_claim_atomic_v1.sql \
+            src/sql/task_center_reading_reward_claim_atomic_v1.sql \
+            src/sql/task_center_reward_chest_claim_atomic_v1.sql \
+            src/sql/task_center_checkin_atomic_v1.sql; do
+            test -f "$file" || { echo "::error::Missing $file"; exit 1; }
+          done
+
+      - name: Guard production integration
+        if: ${{ inputs.apply_changes }}
+        shell: bash
+        env:
+          SQL_INSTALLED: ${{ inputs.sql_installed }}
+          SUPABASE_DATABASE_URL: ${{ secrets.SUPABASE_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [[ "$SQL_INSTALLED" != "true" ]]; then
+            echo "::error::Before committing, install the 4 SQL functions in Supabase, then select sql_installed."
+            exit 1
+          fi
+          if [[ -n "$SUPABASE_DATABASE_URL" ]]; then
+            if ! command -v psql >/dev/null 2>&1; then
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq postgresql-client
+            fi
+            count=$(psql "$SUPABASE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT count(*) FROM (
+            VALUES
+              ('public.claim_task_center_manual_reading_mission_v1(uuid,uuid)'),
+              ('public.claim_task_center_reading_reward_v1(uuid)'),
+              ('public.claim_task_center_reward_chest_v1(uuid,integer)'),
+              ('public.claim_task_center_checkin_v1(uuid)')
+          ) AS expected(signature)
+          WHERE to_regprocedure(expected.signature) IS NOT NULL
+            AND has_function_privilege('service_role',to_regprocedure(expected.signature),'EXECUTE')
+            AND NOT has_function_privilege('anon',to_regprocedure(expected.signature),'EXECUTE')
+            AND NOT has_function_privilege('authenticated',to_regprocedure(expected.signature),'EXECUTE');
+          SQL
+            )
+            if [[ "$count" != "4" ]]; then
+              echo "::error::Supabase RPC preflight failed: $count of 4 functions passed."
+              exit 1
+            fi
+            echo "Supabase RPC preflight: 4/4 PASS"
+          else
+            echo "::warning::SUPABASE_DATABASE_URL not configured. Relying on explicit sql_installed confirmation; database verification NOT performed."
+          fi
+
+      - name: Apply all four claims in memory and write controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/applyTaskCenterRemainingAtomicClaims.mjs
+          node --check src/controllers/tasks.controller.js
+          git diff --check
+
+      - name: Verify all four RPCs and idempotency
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          import { applyAllTaskCenterAtomicClaims } from './scripts/applyTaskCenterRemainingAtomicClaims.mjs'
+
+          const source = readFileSync('src/controllers/tasks.controller.js', 'utf8')
+          const expected = [
+            'claim_task_center_manual_reading_mission_v1',
+            'claim_task_center_reading_reward_v1',
+            'claim_task_center_reward_chest_v1',
+            'claim_task_center_checkin_v1',
+          ]
+          for (const name of expected) {
+            assert.ok(source.includes(`'${name}'`), `Missing RPC: ${name}`)
+          }
+          const again = applyAllTaskCenterAtomicClaims(source)
+          assert.equal(again.changed, false, 'Second patch must be idempotent')
+          assert.equal(again.code, source, 'Second patch must preserve source')
+          const chestSql = readFileSync('src/sql/task_center_reward_chest_claim_atomic_v1.sql', 'utf8')
+          assert.match(chestSql, /p_reward_coins\s+NOT IN\s*\(30,50,80,100\)/)
+          assert.match(source, /function getRandomChestCoins\(\)/)
+          console.log('PASS: 4 atomic RPCs, idempotency, chest coin policy')
+          NODE
+
+      - name: Run Task Center tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test \
+            tests/taskCenterCheckinPatch.test.mjs \
+            tests/taskCenterCheckinSqlContract.test.mjs \
+            tests/taskCenterManualClaimAtomicPatch.test.mjs \
+            tests/taskCenterManualClaimSqlContract.test.mjs \
+            tests/taskCenterOverviewIntegrity.test.mjs \
+            tests/taskCenterOverviewRouteContract.test.mjs \
+            tests/taskCenterRemainingAtomicClaimPatch.test.mjs \
+            tests/taskCenterRemainingAtomicClaimSqlContract.test.mjs
+
+      - name: Show change summary
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "## Task Center Atomic Integration" >> "$GITHUB_STEP_SUMMARY"
+          if git diff --quiet -- src/controllers/tasks.controller.js; then
+            echo "- Controller already integrated; no changes required." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Controller patch tested and ready." >> "$GITHUB_STEP_SUMMARY"
+            git diff --stat -- src/controllers/tasks.controller.js | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "- Smart Auto was not modified." >> "$GITHUB_STEP_SUMMARY"
+          echo "- SQL is **not** installed by this workflow." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ inputs.apply_changes }}" == "true" ]]; then
+            echo "- Requested mode: commit changes" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Requested mode: preview only (no commit)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Commit and push the verified controller
+        if: ${{ inputs.apply_changes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- src/controllers/tasks.controller.js
+          if git diff --cached --quiet; then
+            echo "No controller changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "fix(task-center): integrate four atomic claim RPCs"
+          git push origin HEAD:main
+          echo "- Controller commit pushed to main." >> "$GITHUB_STEP_SUMMARY"
