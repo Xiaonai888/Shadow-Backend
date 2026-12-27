@@ -531,6 +531,8 @@ export async function recoverMissingTelegramReports() {
       .is('report_message_id', null)
       .not('matched_payment_id', 'is', null)
       .not('report_text', 'is', null)
+      .not('telegram_chat_id', 'is', null)
+      .not('telegram_message_id', 'is', null)
       .order('report_last_attempt_at', { ascending: true, nullsFirst: true })
       .limit(SCAN_LIMIT)
 
