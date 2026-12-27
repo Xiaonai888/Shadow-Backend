@@ -22,7 +22,7 @@ test('all three source rewrites are repeatable, guarded and syntactically valid'
 test('closed-window validation rejects a destructive historical snapshot', () => {
   const before = readFileSync(new URL('../src/services/protectionReport.service.js',import.meta.url),'utf8')
   const activated = targets[0][1](before)
-  const broken = activated.replace('  function snapshot(', '  function snapshot(').replace('    const from = Math.floor(now / MINUTE)', '    prune(now)\n    const from = Math.floor(now / MINUTE)')
+  const broken = activated.replace('    const from = Math.floor(now / MINUTE)', '    prune(now)\n    const from = Math.floor(now / MINUTE)')
   assert.throws(()=>verifyIntegrationOutput(ACTIVATION_TARGETS[0],before,broken), /historical snapshot would discard future data/)
 })
 
