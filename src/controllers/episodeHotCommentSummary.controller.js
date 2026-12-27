@@ -22,9 +22,20 @@ export async function getEpisodeHotCommentSummary(req, res) {
 
        if (error) throw error
 
-    stage = 'hot_summary_response'
+        stage = 'hot_summary_response'
 
-    if (!data?.episode_found) {
+    if (
+      !data ||
+      typeof data.episode_found !== 'boolean'
+    ) {
+      const failure = new Error(
+        'Invalid hot comment summary RPC response'
+      )
+      failure.code = 'INVALID_HOT_SUMMARY_RESPONSE'
+      throw failure
+    }
+
+    if (!data.episode_found) {
       return res.status(404).json({
         ok: false,
         code: 'EPISODE_NOT_FOUND',
