@@ -52,4 +52,7 @@ router.post('/account/tool/:id',edge,requireAdminSession,requireOwner,toolCalls,
     return res.json({ok:true,result})
   } catch(e) {return sendFailure(res,e)}
 })
+router.post('/account/song/:id',edge,requireAdminSession,requireOwner,toolCalls,async(req,res)=>{
+  try { const result=await flow.downloadSong(String(req.admin.admin_id),req.params.id,req.body?.link); return res.json({ok:true,result}) } catch(e){return sendFailure(res,e)}
+})
 export default router

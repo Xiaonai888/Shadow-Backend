@@ -240,5 +240,6 @@ export function createSunoMcpConnection({fetchImpl=globalThis.fetch,now=Date.now
       throw e
     }
   }
-  return {start,status,cancel,complete,accountStatus,disconnectAccount,invokeAccount}
+  async function downloadSong(owner,id,link) { return invokeAccount(owner,id,'audio-download',accountSessions.prepareSong(owner,id,link)) }
+  return {start,status,cancel,complete,accountStatus,disconnectAccount,invokeAccount,downloadSong}
 }

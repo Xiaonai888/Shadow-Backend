@@ -1,3 +1,4 @@
+import { songArguments } from './sunoMcpSongArguments.js'
 import { randomBytes } from 'node:crypto'
 import { SunoAccountError, listAllowedSunoTools, validateSunoToolCall } from './sunoMcpToolPolicy.js'
 
@@ -57,7 +58,8 @@ export function createSunoMcpAccountSessions({now=Date.now, ttlMs=DEFAULT_TTL, m
     const validated=validateSunoToolCall(s.tools,name,args)
     return runner({accessToken:s.accessToken,protocolVersion:s.protocolVersion,sessionId:s.sessionId,name,args:validated})
   }
+  function prepareSong(owner,id,link) { return songArguments(lookup(owner,id).tools,link) }
   function revoke(owner,id) { lookup(owner,id);remove(id);return {ok:true,status:'disconnected'} }
   function revokeOwner(owner) { const id=byOwner.get(owner);if(id)remove(id) }
-  return {create,describe,invoke,revoke,revokeOwner}
+  return {create,describe,invoke,revoke,revokeOwner,prepareSong}
 }
