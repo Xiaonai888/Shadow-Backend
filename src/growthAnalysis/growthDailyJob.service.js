@@ -4,6 +4,7 @@ import { cambodiaDay, yesterday } from './growthConfig.js'
 import { createDailySnapshotService } from './dailySnapshot.service.js'
 import { createGrowthReportService } from './growthReport.service.js'
 import { createProblemMemory } from './problemMemory.service.js'
+import { createReaderRetentionService } from './readerRetention.service.js'
 import { createSnapshotCleanupService } from './snapshotCleanup.service.js'
 
 const TIME_ZONE = 'Asia/Phnom_Penh'
@@ -36,11 +37,12 @@ function ensureObservedReport(report, target) {
  * No backfill, retry loop, raw activity scan, or automatic action approval.
  */
 export function createGrowthDailyJob({db, clock=Date.now, logger=console,
-  services={}, cleanupEnabled=false, runHour=7}={}) {
+  services={}, cleanupEnabled=false, retentionEnabled=Boolean(db), runHour=7}={}) {
   if (!Number.isInteger(runHour) || runHour < 0 || runHour > 23) throw new RangeError('GROWTH_INVALID_RUN_HOUR')
   const snapshots = services.snapshots ?? createDailySnapshotService({db,clock})
   const reports = services.reports ?? createGrowthReportService({snapshots,clock})
   const memory = services.memory ?? createProblemMemory({db})
+  const retention = retentionEnabled ? (services.retention ?? createReaderRetentionService({db,clock})) : null
   const cleanup = cleanupEnabled ? (services.cleanup ?? createSnapshotCleanupService({db,clock})) : null
   if (typeof snapshots.capture !== 'function' || typeof reports.report !== 'function' ||
       typeof memory.observe !== 'function' || (cleanupEnabled && typeof cleanup.runDaily !== 'function')) {
@@ -84,7 +86,15 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
             throw Object.assign(new Error('GROWTH_DAILY_INVALID_MEMORY_RESULT'), {code:'GROWTH_DAILY_INVALID_MEMORY_RESULT'})
           }
         }
-        let cleanupStatus = 'disabled'
+        let retentionStatus = 'disabled'
+        if (retention) {
+          stage = 'reader_retention'
+          const measured = await retention.measure(target)
+          if (measured?.target_date !== target || !Array.isArray(measured.results) || measured.results.length !== 3)
+            throw Object.assign(Error('GROWTH_INVALID_RETENTION'),{code:'GROWTH_INVALID_RETENTION'})
+          retentionStatus = measured.results.every(r=>r.status==='observed') ? 'observed' : 'partial'
+        }
+        let cleanupStatus = 'disabled' 
         if (cleanupEnabled) {
           stage = 'snapshot_cleanup'
           const cleanupResult = await cleanup.runDaily()
@@ -94,9 +104,9 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
           cleanupStatus = cleanupResult.status
         }
         result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
-          issues_recorded:observedProblems,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,retention:retentionStatus,cleanup:cleanupStatus})
         logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
-          issues_recorded:observedProblems,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,retention:retentionStatus,cleanup:cleanupStatus})
         return result
       } catch(error) {
         result = Object.freeze({day,target,...safeError(error,stage)})

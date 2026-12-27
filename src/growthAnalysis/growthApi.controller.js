@@ -31,7 +31,7 @@ export function createGrowthApiHandlers({runtime,clock=Date.now,logger=console}=
     if(typeof json!=='string'||json.length>100_000) throw Error('GROWTH_EXPORT_INVALID')
     return JSON.parse(json)
   })
-  const readerRetention=handle(req=>runtime.retention.measure(parseDayQuery(req.query,clock)))
+  const readerRetention=handle(req=>runtime.retention.read(parseDayQuery(req.query,clock)))
   const memory=handle(req=>runtime.memory(parseLimitQuery(req.query)))
   const listActions=handle(req=>runtime.actions.list({admin:req.admin,limit:parseLimitQuery(req.query)}))
   const getAction=handle(req=>runtime.actions.get({id:parseActionId(req.params),admin:req.admin}))

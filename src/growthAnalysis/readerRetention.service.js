@@ -1,7 +1,7 @@
 import { GROWTH_POLICY, validateCompletedDay, yesterday, shiftDay } from './growthConfig.js'
 import { checkedGrowthQuery, createGrowthTask, growthError } from './dailySnapshot.service.js'
 export const RETENTION_HORIZONS=Object.freeze([1,7,30])
-const REASONS=new Set(['ACTIVITY_INDEX_REQUIRED','TARGET_SNAPSHOT_MISSING','TARGET_LIMIT','COHORT_EXPIRED','COHORT_SNAPSHOT_MISSING','COHORT_LIMIT','ACTIVITY_COUNT_CHANGED'])
+const REASONS=new Set(['ACTIVITY_INDEX_REQUIRED','TARGET_SNAPSHOT_MISSING','TARGET_LIMIT','COHORT_EXPIRED','COHORT_SNAPSHOT_MISSING','COHORT_LIMIT','ACTIVITY_COUNT_CHANGED','NOT_MEASURED'])
 const count=v=>Number.isSafeInteger(v)&&v>=0&&v<=GROWTH_POLICY.activeCohortLimit
 
 export function normalizeRetention(raw,target) {
@@ -33,5 +33,25 @@ export function createReaderRetentionService({db,clock=Date.now}={}) {
       return Object.freeze({target_date:target,definition:'observed_active_exact_day',results:normalizeRetention(raw,target)})
     })
   }
-  return Object.freeze({measure})
+  const readTask=createGrowthTask('retention_read',clock)
+  let cache=null
+  function read(target=yesterday(clock())) {
+    validateCompletedDay(target,clock())
+    if(cache?.target===target && clock()<cache.expires) return Promise.resolve(cache.value)
+    return readTask(target,async signal=>{
+      const rows=await checkedGrowthQuery(db.from('shadow_growth_reader_retention')
+        .select('horizon,cohort_date,target_date,cohort_count,returned_count')
+        .eq('target_date',target).limit(4),'retention_read',signal)
+      if(!Array.isArray(rows)||rows.length>3||new Set(rows.map(r=>r.horizon)).size!==rows.length||rows.some(r=>!RETENTION_HORIZONS.includes(r.horizon)))
+        throw growthError('GROWTH_INVALID_RETENTION','retention_read')
+      const raw=RETENTION_HORIZONS.map(horizon=>{
+        const row=rows.find(r=>r.horizon===horizon)
+        return row?{...row,status:'observed',reason:null}:{horizon,cohort_date:shiftDay(target,-horizon),target_date:target,status:'unavailable',reason:'NOT_MEASURED',cohort_count:null,returned_count:null}
+      })
+      const value=Object.freeze({target_date:target,definition:'observed_active_exact_day',results:normalizeRetention(raw,target)})
+      cache={target,value,expires:clock()+GROWTH_POLICY.cacheTtlMs}
+      return value
+    })
+  }
+  return Object.freeze({measure,read})
 }
