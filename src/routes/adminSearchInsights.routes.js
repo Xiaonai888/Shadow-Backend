@@ -1,3 +1,4 @@
+import { getAdminProtectionHistory } from '../controllers/adminProtectionHistory.controller.js'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 import {
@@ -49,6 +50,7 @@ router.get('/', viewSearchInsights, adminSearchReadLimit, getAdminSearchInsights
 router.get('/view-integrity', viewSearchInsights, adminSearchReadLimit, getEpisodeViewReport)
 // Separate report permission; use existing read guard and report cache.
 // No probe requests or database queries are made to build this report.
+router.get('/protection-report/history', requireAdminPermission('system_control.view'), adminSearchReadLimit, getAdminProtectionHistory)
 router.get('/protection-report', requireAdminPermission('system_control.view'), adminSearchReadLimit, (req, res) => {
   res.set('Cache-Control', 'private, no-store')
   const raw = req.query.minutes ?? '60'

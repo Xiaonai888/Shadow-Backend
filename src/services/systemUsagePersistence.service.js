@@ -1,3 +1,5 @@
+import { protectionHistory } from './protectionReportHistoryIntegration.service.js'
+import { createProtectionHistoryTick } from './protectionReportHistoryTick.service.js'
 import {
   createSystemUsageArchiveRecoveryGate,
   scanRecentSystemUsageArchives,
@@ -2397,6 +2399,8 @@ async function recoverRecentSystemUsageArchivesSafely(now) {
 
 
 
+const tickProtectionHistory = createProtectionHistoryTick(protectionHistory)
+
 export async function persistSystemUsageSnapshot() {
   if (writing) return
 
@@ -2405,6 +2409,7 @@ export async function persistSystemUsageSnapshot() {
   try {
     const now = Date.now()
     const windowEnd = alignedWindowEnd(now)
+    void tickProtectionHistory(now)
 
     const initial = {
       totals: summarizeMinutes(

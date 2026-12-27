@@ -56,7 +56,7 @@ export function createProtectionReportMonitor({ clock = Date.now } = {}) {
 
   function snapshot({ minutes: selected = 60, now = clock(), diagnosticEnabled = true, memberEnabled = false, passive, optimization } = {}) {
     if (![15,60].includes(selected)) throw new RangeError('Unsupported report range')
-    prune(now)
+    // Historical reads must not prune newer buckets.
     const from = Math.floor(now / MINUTE) * MINUTE - (selected - 1) * MINUTE
     const totals = empty()
     const groups = new Map()
@@ -156,3 +156,9 @@ export function createProtectionReportMonitor({ clock = Date.now } = {}) {
 const monitor = createProtectionReportMonitor()
 export const observeProtectionReport = monitor.observe
 export const getProtectionReport = monitor.report
+
+export function getClosedProtectionReport({from,to}) {
+  const start=Date.parse(from), end=Date.parse(to)
+  if (!Number.isFinite(start)||end-start!==15*MINUTE||start%(15*MINUTE)!==0||end>Date.now()) throw new RangeError('Invalid closed window')
+  return monitor.snapshot({minutes:15,now:end-1,diagnosticEnabled:String(process.env.TRAFFIC_DIAGNOSTIC_ENABLED ?? 'true').trim().toLowerCase()!=='false',memberEnabled:process.env.SHADOW_MEMBER_CONTENT_PROTECTION_ENABLED==='true'})
+}
