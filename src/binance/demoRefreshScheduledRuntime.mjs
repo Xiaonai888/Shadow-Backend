@@ -4,10 +4,19 @@ import {scheduledSlot,workerScheduleEnabled} from './demoWorkerSchedulePolicy.mj
 import {createWorkerTick} from './workerTick.mjs';
 import {workerEnabled} from './demoWorkerPolicy.mjs';
 
-// Opt-in observation is a decorator on the EXISTING authenticated host. No
-// second scheduler, process, listener, order action, SQL write, or trading API.
+// One EXISTING authenticated research tick. Protective signal is diagnostic only.
 const safeStatus=value=>typeof value==='string'&&/^[A-Z_]{1,48}$/.test(value)
  ?value:'INVALID_MONITOR_RESULT';
+const safeSignal=(value,status)=>{
+ if(!value||typeof value!=='object'||!['STOP_LOSS','TAKE_PROFIT'].includes(value.kind)||
+   !['FIXED','TRAILING'].includes(value.origin)||
+   status!==(value.origin==='FIXED'?'FIXED_SIGNAL_MANUAL_REVIEW':'TRAILING_SIGNAL_MANUAL_REVIEW')||
+   value.researchOnly!==true||value.executionAllowed!==false||
+   value.reservationAllowed!==false||value.submitAllowed!==false||
+   value.releaseAllowed!==false||value.retryAllowed!==false)return null;
+ // Scope stays inside the worker. Only non-executable signal type is reported.
+ return Object.freeze({kind:value.kind,origin:value.origin,researchOnly:true,executionAllowed:false});
+};
 export function createDemoRefreshScheduledRuntime({
  runtime,env=process.env,clock=Date.now,setTimer,clearTimer,
  enabled=()=>false,protectiveHook=null,protectiveEnabled=()=>false,
@@ -19,15 +28,17 @@ export function createDemoRefreshScheduledRuntime({
       k=>typeof protectiveHook?.[k]==='function')))
    throw Error('INVALID_PROTECTIVE_RUNTIME_DEPENDENCIES');
  const tick=createDemoPolicyRefreshTick({runtime,authenticate:createWorkerTick({env,clock}),enabled:()=>workerEnabled(env)});
- let closed=false,closing=null,observationPending=null,observed=0,lastProtective='NOT_RUN';
+ let closed=false,closing=null,observationPending=null,observed=0,lastProtective='NOT_RUN',lastSignal=null;
  const allowed=()=>{
   try{return !closed&&protectiveHook!==null&&enabled()===true&&
    protectiveEnabled()===true&&isolatedStaging()===true&&workerScheduleEnabled(env)===true;}
   catch{return false;}
  };
- function revokeObservation(){if(protectiveHook!==null){try{protectiveHook.revoke();}catch{/* Never grant access on failure. */}}}
+ function revokeObservation(){
+  lastSignal=null;
+  if(protectiveHook!==null){try{protectiveHook.revoke();}catch{}}
+ }
  async function host(request){
-  // Exactly the preexisting, authenticated policy-refresh + research host.
   const primary=await tick.handle(request);
   if(!allowed()||primary?.status!==200||
      primary.body?.status!=='RESEARCH_REPORT_READY'||
@@ -36,9 +47,8 @@ export function createDemoRefreshScheduledRuntime({
   if(observationPending!==null){lastProtective='BUSY';return primary;}
   let slot;
   try{slot=scheduledSlot(clock());}catch{lastProtective='INVALID_CLOCK';return primary;}
-  // The request's time is NOT authority for monitoring; it must exactly match
-  // the trusted, local scheduled slot (and the primary request was authenticated).
   if(request?.body?.scheduledTime!==slot){lastProtective='SLOT_MISMATCH';return primary;}
+  let candidateSignal=null;
   const operation=(async()=>{
    try{
     if(!allowed())return 'DISABLED';
@@ -48,13 +58,17 @@ export function createDemoRefreshScheduledRuntime({
        diagnostic.reservationAllowed!==false||diagnostic.submitAllowed!==false||
        diagnostic.releaseAllowed!==false||diagnostic.retryAllowed!==false)
       return 'INVALID_MONITOR_RESULT';
-    return safeStatus(diagnostic.status);
+    const status=safeStatus(diagnostic.status);
+    candidateSignal=safeSignal(diagnostic.signal,status);
+    return status;
    }catch{return 'MONITOR_UNAVAILABLE';}
   })();
   observationPending=operation;
-  try{lastProtective=await operation;if(observed<Number.MAX_SAFE_INTEGER)observed++;}
-  finally{if(observationPending===operation)observationPending=null;}
-  // Diagnostic values never change the primary research response.
+  try{
+   lastProtective=await operation;
+   lastSignal=allowed()?candidateSignal:null;
+   if(observed<Number.MAX_SAFE_INTEGER)observed++;
+  }finally{if(observationPending===operation)observationPending=null;}
   return primary;
  }
  const scheduler=createDemoScheduledResearchRuntime({host,env,clock,setTimer,clearTimer});
@@ -64,14 +78,13 @@ export function createDemoRefreshScheduledRuntime({
   stop(){revokeObservation();return scheduler.stop();},
   status:scheduler.status,
   protectiveStatus(){return Object.freeze({observed,lastProtective,inFlight:observationPending!==null,
-    enabled:allowed(),researchOnly:true,executionAllowed:false});},
+    enabled:allowed(),lastSignal:allowed()?lastSignal:null,researchOnly:true,executionAllowed:false});},
   close(){
    if(!closing){
     closed=true;
     revokeObservation();
     closing=Promise.all([
-      tick.close(),scheduler.stop(),
-      Promise.resolve(observationPending).then(()=>undefined),
+      tick.close(),scheduler.stop(),Promise.resolve(observationPending).then(()=>undefined),
       protectiveHook===null?Promise.resolve():Promise.resolve().then(()=>protectiveHook.drain())
     ]).then(()=>undefined);
    }

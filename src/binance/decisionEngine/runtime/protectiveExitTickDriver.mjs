@@ -1,9 +1,6 @@
-/**
- * Opt-in, single-flight monitoring adapter for an EXISTING worker lifecycle.
- * No timers, no new worker, no submitter, no durable reserve, no polling.
- * The caller owns authentication, active-account resolution and scheduling.
- */
-import {normalizeProtectiveTickScope,classifyProtectiveTick} from './protectiveExitTickBoundary.mjs';
+/** One non-executing monitoring tick; no timer, reserve, submit or retry. */
+import {normalizeProtectiveTickScope,classifyProtectiveTick,
+  describeProtectiveExitSignal} from './protectiveExitTickBoundary.mjs';
 const deny = status => Object.freeze({status,researchOnly:true,executionAllowed:false,
   reservationAllowed:false,submitAllowed:false,releaseAllowed:false,retryAllowed:false});
 
@@ -15,8 +12,8 @@ export function createProtectiveExitTickDriver({fixed,trailing,enabled=()=>false
      !Number.isSafeInteger(maxDurationMs)||maxDurationMs<1||maxDurationMs>5000)
     throw Error('INVALID_PROTECTIVE_TICK_DEPENDENCIES');
   let busy=false,stopped=false,started=0,completed=0;
-  const active = () => {try{return !stopped&&enabled()===true&&isolatedStaging()===true;}catch{return false;}};
-  const validTime = x => Number.isSafeInteger(x)&&x>=0;
+  const active=()=>{try{return !stopped&&enabled()===true&&isolatedStaging()===true;}catch{return false;}};
+  const validTime=x=>Number.isSafeInteger(x)&&x>=0;
   return Object.freeze({
     async inspect(input,{trailingEnabled=false}={}) {
       if(!active())return deny('DISABLED');
@@ -41,9 +38,13 @@ export function createProtectiveExitTickDriver({fixed,trailing,enabled=()=>false
         const end=clock();
         if(!active())return deny('DISABLED');
         if(!validTime(end)||end<start||end-start>maxDurationMs)return deny('EVIDENCE_EXPIRED');
-        const decision=classifyProtectiveTick({scope,fixed:fixedEvidence,trailing:trailEvidence,trailingEnabled});
-        // A final in-flight stop cannot publish a signal. Never authorize trading.
-        return active()?decision:deny('DISABLED');
+        const decision=classifyProtectiveTick({scope,fixed:fixedEvidence,
+          trailing:trailEvidence,trailingEnabled});
+        const signal=describeProtectiveExitSignal({scope,fixed:fixedEvidence,
+          trailing:trailEvidence,trailingEnabled});
+        // Do not publish a stale signal after a final account switch or revoke.
+        if(!active()||await activeAccount()!==scope.accountId)return deny('ACCOUNT_CHANGED');
+        return signal?Object.freeze({...decision,signal}):decision;
       }catch{return deny('MONITOR_UNAVAILABLE');}
       finally{completed++;busy=false;}
     },
