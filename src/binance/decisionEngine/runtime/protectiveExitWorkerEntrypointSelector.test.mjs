@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createProtectiveExitWorkerEntrypointSelector as create} from './protectiveExitWorkerEntrypointSelector.mjs';
+const config=Object.freeze({mode:'SPOT_DEMO',executionAllowed:false,accountId:'12345678-1234-1234-1234-123456789abc'});
+const runtime=()=>({start(){return true;},close(){},status(){return {};},revokePolicy(){}});
+const setup=(changes={})=>{const calls=[];const selector=create({primaryAssembly:()=>{calls.push('primary');return runtime();},protectiveAssembly:()=>{calls.push('protective');return runtime();},...changes});return {selector,calls};};
+test('default selects existing research runtime once and does not start it',()=>{const a=setup();const result=a.selector.assemble(config);assert.equal(typeof result.start,'function');assert.deepEqual(a.calls,['primary']);assert.equal(a.selector.status().status,'RESEARCH_ONLY');assert.equal(a.selector.status().executionAllowed,false);});
+test('all three trusted switches required for opt-in',()=>{for(const flag of ['enabled','isolatedStaging','verify']){const settings={enabled:()=>true,isolatedStaging:()=>true,verify:()=>true};settings[flag]=()=>false;const a=setup(settings);a.selector.assemble(config);assert.deepEqual(a.calls,['primary']);}});
+test('explicit isolated opt-in builds exactly one alternate runtime',()=>{const a=setup({enabled:()=>true,isolatedStaging:()=>true,verify:()=>true});a.selector.assemble(config);assert.deepEqual(a.calls,['protective']);assert.equal(a.selector.status().status,'PROTECTIVE_STAGING');});
+test('bad mode/execution fails closed before calling either assembly',()=>{const a=setup({enabled:()=>true,isolatedStaging:()=>true,verify:()=>true});assert.throws(()=>a.selector.assemble({...config,executionAllowed:true}),/UNSAFE_RUNTIME_CONFIG/);assert.deepEqual(a.calls,[]);assert.throws(()=>a.selector.assemble(config),/WORKER_ALREADY_ASSEMBLED/);});
+test('failed opt-in never falls back to another scheduled runtime',()=>{let second=0;const s=create({primaryAssembly:()=>{second++;return runtime();},protectiveAssembly:()=>{throw Error('UNAVAILABLE');},enabled:()=>true,isolatedStaging:()=>true,verify:()=>true});assert.throws(()=>s.assemble(config),/UNAVAILABLE/);assert.equal(second,0);});
+test('invalid dependencies or runtime are blocked',()=>{assert.throws(()=>create({}),/INVALID_WORKER_SELECTOR_DEPENDENCIES/);const a=setup({primaryAssembly:()=>({start(){}})});assert.throws(()=>a.selector.assemble(config),/INVALID_WORKER_RUNTIME/);});
+test('switch failures default to safe research runtime',()=>{const a=setup({enabled:()=>{throw Error('secret');}});a.selector.assemble(config);assert.deepEqual(a.calls,['primary']);});

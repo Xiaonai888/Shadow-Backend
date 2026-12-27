@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {verifyProtectiveExitWorkerEntrypoint as verify} from './protectiveExitWorkerEntrypointVerifier.mjs';
+const fixtures=()=>({mode:'SPOT_DEMO',executionAllowed:false,entrypoint:{start(){},close(){},status(){return {executionAllowed:false};}},owner:{start(){},close(){},revoke(){},status(){return {executionAllowed:false};}},hook:{observe(){},revoke(){},drain(){},diagnostics(){return {executionAllowed:false,researchOnly:true};}},monitor:{inspect(){},stop(){},diagnostics(){return {executionAllowed:false,researchOnly:true};}}});
+test('healthy, read-only shape is not proof of actual runtime integration',()=>{const r=verify(fixtures());assert.equal(r.status,'MANUAL_WIRING_REVIEW_REQUIRED');assert.equal(r.executionAllowed,false);assert.equal(r.submitAllowed,false);});
+test('reject enabled execution or untrusted mode',()=>{assert.equal(verify({...fixtures(),executionAllowed:true}).status,'UNSAFE_WORKER_MODE');assert.equal(verify({...fixtures(),mode:'LIVE'}).status,'UNSAFE_WORKER_MODE');});
+test('reject missing entrypoint',()=>{assert.equal(verify({...fixtures(),entrypoint:{}}).status,'ENTRYPOINT_NOT_READY');});
+test('reject missing process owner',()=>{assert.equal(verify({...fixtures(),owner:{}}).status,'OWNER_NOT_READY');});
+test('reject missing hook and monitor methods',()=>{assert.equal(verify({...fixtures(),hook:{}}).status,'HOOK_NOT_READY');assert.equal(verify({...fixtures(),monitor:{}}).status,'MONITOR_NOT_READY');});
+test('reject any accidental trade capability on any part',()=>{for(const key of ['entrypoint','owner','hook','monitor']){const f=fixtures();f[key]={...f[key],submit(){}};assert.equal(verify(f).status,'EXECUTION_CAPABILITY_PRESENT',key);}});
+test('reject unsafe diagnostics from hook and monitor',()=>{const f=fixtures();f.hook.diagnostics=()=>({executionAllowed:true,researchOnly:true});assert.equal(verify(f).status,'DIAGNOSTICS_UNSAFE');});
+test('provider throws never leak and deny compatibility',()=>{const f=fixtures();f.owner.status=()=>{throw Error('SECRET');};assert.equal(verify(f).status,'DIAGNOSTICS_UNAVAILABLE');});
