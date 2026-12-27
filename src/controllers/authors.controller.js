@@ -526,6 +526,82 @@ export async function getAuthorPageWorksPaginated(req, res) {
 }
 
 
+const TOP_AUTHOR_COUNT_TTL_MS = 15_000
+const TOP_AUTHOR_COUNT_CACHE_LIMIT = 64
+const topAuthorCountCache = new Map()
+
+async function getTopAuthorStoryCounts(authorPageIds, ageAccess) {
+  if (!authorPageIds.length) return new Map()
+
+  const key = JSON.stringify([
+    ageAccess?.can_view_adult_stories === true,
+    authorPageIds,
+  ])
+
+  const now = Date.now()
+  const cached = topAuthorCountCache.get(key)
+
+  if (cached?.counts && cached.expiresAt > now) {
+    return new Map(cached.counts)
+  }
+
+  if (cached?.pending) {
+    return new Map(await cached.pending)
+  }
+
+  const pending = (async () => {
+    let query = supabase
+      .from('stories')
+      .select('author_id')
+      .in('author_id', authorPageIds)
+      .eq('status', 'published')
+      .is('deleted_at', null)
+
+    query = applyAdultStoryVisibility(query, ageAccess)
+
+    const { data, error } = await query
+    if (error) throw error
+
+    const counts = new Map()
+
+    for (const story of data || []) {
+      counts.set(
+        story.author_id,
+        (counts.get(story.author_id) || 0) + 1
+      )
+    }
+
+    return counts
+  })()
+
+  if (topAuthorCountCache.size >= TOP_AUTHOR_COUNT_CACHE_LIMIT) {
+    topAuthorCountCache.delete(
+      topAuthorCountCache.keys().next().value
+    )
+  }
+
+  const entry = { pending, counts: null, expiresAt: 0 }
+  topAuthorCountCache.set(key, entry)
+
+  try {
+    const counts = await pending
+
+    if (topAuthorCountCache.get(key) === entry) {
+      entry.counts = counts
+      entry.expiresAt = Date.now() + TOP_AUTHOR_COUNT_TTL_MS
+      entry.pending = null
+    }
+
+    return new Map(counts)
+  } catch (error) {
+    if (topAuthorCountCache.get(key) === entry) {
+      topAuthorCountCache.delete(key)
+    }
+    throw error
+  }
+}
+
+
 export async function getTopAuthorPages(req, res) {
   try {
     const rawLimit = Number(req.query.limit || 20)
@@ -593,59 +669,27 @@ export async function getTopAuthorPages(req, res) {
       .map((authorPage) => authorPage.id)
       .filter(Boolean)
 
-    const storyCountByAuthorId = new Map()
+  
+    const storyCountByAuthorId =
+      await getTopAuthorStoryCounts(authorPageIds, ageAccess)
+
     const followingPageIds = new Set()
 
-    if (authorPageIds.length) {
-      let storiesQuery = supabase
-        .from('stories')
-        .select('author_id')
-        .in('author_id', authorPageIds)
-        .eq('status', 'published')
-        .is('deleted_at', null)
-
-      storiesQuery = applyAdultStoryVisibility(
-        storiesQuery,
-        ageAccess
-      )
-
-      const {
-        data: stories,
-        error: storiesError,
-      } = await storiesQuery
-
-      if (storiesError) throw storiesError
-
-      for (const story of stories || []) {
-        storyCountByAuthorId.set(
-          story.author_id,
-          Number(
-            storyCountByAuthorId.get(
-              story.author_id
-            ) || 0
-          ) + 1
-        )
-      }
-
-      if (userId) {
-        const {
-          data: follows,
-          error: followsError,
-        } = await supabase
+    if (authorPageIds.length && userId) {
+      const { data: follows, error: followsError } =
+        await supabase
           .from('author_page_follows')
           .select('author_page_id')
           .in('author_page_id', authorPageIds)
           .eq('follower_user_id', userId)
 
-        if (followsError) throw followsError
+      if (followsError) throw followsError
 
-        for (const follow of follows || []) {
-          followingPageIds.add(
-            follow.author_page_id
-          )
-        }
+      for (const follow of follows || []) {
+        followingPageIds.add(follow.author_page_id)
       }
     }
+
 
     const authorPages = pages.map(
       (authorPage, index) => ({
