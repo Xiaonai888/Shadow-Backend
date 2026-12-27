@@ -43,14 +43,34 @@ export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,a
 
   return value
 })
-      const extended=await run('extend_token',async()=>{
-        const value=await facebook.extendUserToken(initial.token)
-        if(!validToken(value))throw new SocialOAuthError('SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',502)
-        return value
-      })
+      const extended = await run('extend_token', async () => {
+  const value = await facebook.extendUserToken(initial.token)
+
+  const verifiedZeroExpiry =
+    value?.expiryStatus === 'verified_zero' &&
+    value.expiresIn === null &&
+    typeof value.token === 'string' &&
+    value.token.length > 0 &&
+    value.token.length <= 16384 &&
+    !/\s/.test(value.token)
+
+  if (!validToken(value) && !verifiedZeroExpiry) {
+    throw new SocialOAuthError(
+      'SOCIAL_OAUTH_TOKEN_RESPONSE_INVALID',
+      502
+    )
+  }
+
+  return value
+})
       const now=clock()
       if(!Number.isFinite(now))throw new SocialOAuthError('SOCIAL_OAUTH_CLOCK_INVALID',503)
-      const expiresAt=new Date(now+extended.expiresIn*1000).toISOString()
+      const expiresAt =
+  extended.expiryStatus === 'verified_zero'
+    ? null
+    : new Date(
+        now + extended.expiresIn * 1000
+      ).toISOString()
       const grants=await run('verify_permissions',async()=>{
         const value=await grantedPermissions(extended.token)
         if(typeof value?.facebook!=='boolean'||typeof value?.instagram!=='boolean')throw new SocialOAuthError('SOCIAL_OAUTH_GRANTS_INVALID',502)
@@ -73,7 +93,12 @@ export function createSocialOAuthAdmin({stateStore,facebook,grantedPermissions,a
             pages.add(page.pageId)
             if(!Array.isArray(page.tasks)||!page.tasks.some(task=>publishTasks.has(task))){skippedPages++;continue}
             if(grants.facebook){add({platform:'facebook',externalId:page.pageId,displayName:page.displayName,token:page.pageToken,expiresAt:null});facebookCount++}
-            if(grants.instagram&&page.instagram){add({platform:'instagram',externalId:page.instagram.id,displayName:page.instagram.username,token:extended.token,expiresAt});instagramCount++}
+            if(
+  grants.instagram &&
+  page.instagram &&
+  expiresAt !== null
+){
+            add({platform:'instagram',externalId:page.instagram.id,displayName:page.instagram.username,token:extended.token,expiresAt});instagramCount++}
           }
           after=result.after
           if(after===null)break
