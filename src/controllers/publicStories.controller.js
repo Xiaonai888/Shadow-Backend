@@ -3078,6 +3078,8 @@ export async function getPublicStoryById(req, res) {
 }
 
 export async function getPublicShadowExclusiveStoryById(req, res) {
+  let stage = 'story_lookup'
+
   try {
     const { storyId } = req.params
 
@@ -3129,6 +3131,15 @@ if (slidesError) throw slidesError
       story: publicStory(story, slides || [], authorPage, rankByViews),
     })
   } catch (error) {
+    markRequestDiagnostic({
+      feature: 'public_story_detail',
+      stage,
+      error_code: String(
+        error?.code || error?.name || 'UNKNOWN'
+      ).replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 60),
+      response_status: 500,
+    })
+
     console.error('GET PUBLIC SHADOW EXCLUSIVE STORY ERROR:', error)
 
     return res.status(500).json({
