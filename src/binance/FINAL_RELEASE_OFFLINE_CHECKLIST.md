@@ -1,0 +1,4 @@
+# No. 12 — final offline checklist
+All five batches must be present. From repository root run `node src/binance/finalReleaseInventoryCli.mjs` to check the 25-file inventory. Presence does not establish test success.
+Run the existing GitHub Actions workflow **Binance final verification** on main after uploading all files. It recursively discovers test files, including the inventory and boundary tests. Record commit SHA, test count, failures and run URL. Do not use the older 1131-pass run as evidence for new files.
+No new workflow, SQL, runtime mount, or deployment is needed. Keep worker, demo, schedule, process owner and recovery flags disabled. Follow FINAL_INTEGRATION_STAGING_HANDOFF.md for separate staging and Testnet checks. No live funds. Offline success never authorizes execution. Existing production wiring and actual database concurrency remain outside this batch.
