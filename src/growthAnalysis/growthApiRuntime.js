@@ -5,7 +5,8 @@ import { createGrowthReportService } from './growthReport.service.js'
 import { createReaderRetentionService } from './readerRetention.service.js'
 import { createGrowthActionCenter } from './actionCenter.service.js'
 import { exportGrowthReport } from './growthReportExport.js'
-import { advise } from './aiAdvisor.js'
+import { mergeSavedAdvisor } from './growthSavedAdvisor.js'
+import { createSavedAdvisorReader } from './growthSavedAdvisorRead.js'
 import { shiftDay, yesterday, cambodiaDay } from './growthConfig.js'
 import { summarizeDays } from './reportPeriods.js'
 import { growthError, checkedGrowthQuery } from './dailySnapshot.service.js'
@@ -21,7 +22,7 @@ function sample(rows, metric, start, end) {
   const aggregate=summarizeDays(filtered,7)[metric]
   return {start,end,observed_days:aggregate.observed_days,expected_days:7,mean:aggregate.mean}
 }
-export function createGrowthApiRuntime({db,clock=Date.now,services={}}={}) {
+export function createGrowthApiRuntime({db,clock=Date.now,services={},env=process.env}={}) {
   if (!services.snapshots && (typeof db?.from!=='function'||typeof db?.rpc!=='function'))
     throw new TypeError('GROWTH_DB_REQUIRED')
   const snapshots=services.snapshots??createDailySnapshotService({db,clock})
@@ -58,10 +59,16 @@ export function createGrowthApiRuntime({db,clock=Date.now,services={}}={}) {
       after:sample(afterRows,metric,afterStart,afterEnd)}
   }
   const actions=services.actions??createGrowthActionCenter({db,evidenceReader})
+  const savedReader=services.savedAdvisorReader??(env.SHADOW_GROWTH_AI_ENABLED==='true'&&db?createSavedAdvisorReader({db,clock}):null)
   async function report(period,end) { return reports.report(period,end) }
   async function advisor(period,end) {
     const value=await report(period,end)
-    return {report:value,advice:advise(value)}
+    let row=null, unavailable=false
+    if(savedReader&&value.period==='daily'&&value.status==='observed'&&value.diagnosis?.issues?.length){
+      try{row=await savedReader(value.end)}catch{unavailable=true}
+    }
+    const merged=mergeSavedAdvisor(value,row)
+    return {report:value,...merged,...(unavailable?{advisor_status:'storage_unavailable'}:{})}
   }
   async function propose({period,issue_id,kind,summary}) {
     const value=await report(period,yesterday(clock()))
