@@ -963,120 +963,13 @@ export async function getTaskOverview(req, res) {
 }
 
 
-async function claimCheckInReward(
-  userId,
-  sourceKey = 'daily_bonus',
-  isPremium = false
-) {
-  const todayKey = getPhnomPenhDateKey()
-  const yesterdayKey = addDays(todayKey, -1)
-  const [wallet, existingCheckIn] = await Promise.all([
-    getOrCreateWallet(userId),
-    getCheckInRow(userId),
-  ])
-
-  if (existingCheckIn?.last_claim_date === todayKey) {
-    return {
-      already_claimed: true,
-      wallet,
-      check_in: existingCheckIn,
-      reward: null,
-      history_item: null,
-    }
-  }
-
-  const continueStreak = existingCheckIn?.last_claim_date === yesterdayKey
-  const previousDay = Number(existingCheckIn?.current_day || 0)
-  const currentDay = continueStreak ? (previousDay % 7) + 1 : 1
-  const nextStreak = currentDay
-  const reward = DAILY_REWARDS.find((item) => item.day === currentDay) || DAILY_REWARDS[0]
-  const now = new Date().toISOString()
-  const isGiftReward = Boolean(reward.gift || Number(reward.vouchers || 0) > 0)
-  const rewardCoins = isGiftReward ? getRandomGiftCoins() : Number(reward.coins || reward.gems || 0)
-  const rewardVouchers = isGiftReward ? 1 : Number(reward.vouchers || 0)
-  const rewardDiamonds = isPremium ? 1 : 0
-
-  const { data: savedCheckIn, error: checkInError } = await supabase
-    .from('reader_checkins')
-    .upsert(
-      {
-        user_id: userId,
-        streak_count: nextStreak,
-        current_day: currentDay,
-        last_claim_date: todayKey,
-        total_claims: Number(existingCheckIn?.total_claims || 0) + 1,
-        updated_at: now,
-      },
-      {
-        onConflict: 'user_id',
-      }
-    )
-    .select('*')
-    .single()
-
-  if (checkInError) throw checkInError
-
-  const nextGemBalance = Number(wallet.gem_balance || 0) + rewardCoins
-  const nextVoucherBalance = Number(wallet.voucher_balance || 0) + rewardVouchers
-  const nextDiamondBalance = Number(wallet.diamond_balance || 0) + rewardDiamonds
-
-  const { data: updatedWallet, error: walletError } = await supabase
-    .from('user_wallets')
-    .update({
-      gem_balance: nextGemBalance,
-      voucher_balance: nextVoucherBalance,
-      diamond_balance: nextDiamondBalance,
-      updated_at: now,
-    })
-    .eq('user_id', userId)
-    .select('*')
-    .single()
-
-  if (walletError) throw walletError
-
-  const claimedReward = {
-    ...reward,
-    gems: rewardCoins,
-    coins: rewardCoins,
-    vouchers: rewardVouchers,
-    diamonds: rewardDiamonds,
-    story_cards: 0,
-    gift: isGiftReward,
-  }
-
-  const { data: historyItem, error: historyError } = await supabase
-    .from('reader_reward_history')
-    .insert({
-      user_id: userId,
-      source_key: sourceKey,
-      source_title: isGiftReward
-        ? 'Daily Gift'
-        : 'Daily Check-in',
-      amount_gems: rewardCoins,
-      amount_diamonds: rewardDiamonds,
-      amount_vouchers: rewardVouchers,
-      story_cards: 0,
-      metadata: {
-        day: currentDay,
-        streak_count: nextStreak,
-        gift: isGiftReward,
-        coins: rewardCoins,
-        diamonds: rewardDiamonds,
-        vouchers: rewardVouchers,
-      },
-    })
-    .select('*')
-    .single()
-
-  if (historyError) throw historyError
-
-  return {
-    already_claimed: false,
-    wallet: updatedWallet,
-    check_in: savedCheckIn,
-    reward: claimedReward,
-    history_item: historyItem,
-  }
+async function claimCheckInReward(userId, sourceKey = 'daily_bonus', isPremium = false) {
+  if (sourceKey !== 'daily_bonus') throw new Error('Unsupported check-in source')
+  await getOrCreateWallet(userId)
+  const { data, error } = await supabase.rpc('claim_task_center_checkin_v1', { p_user_id: userId })
+  if (error) throw error
+  if (!data || typeof data.already_claimed !== 'boolean' || !data.wallet || !data.check_in || (!data.already_claimed && (!data.reward || !data.history_item))) throw new Error('Invalid check-in RPC response')
+  return data
 }
 
 export async function getTaskCheckIn(req, res) {
@@ -1177,93 +1070,47 @@ export async function getRewardChest(req, res) {
 export async function claimRewardChest(req, res) {
   try {
     const userId = getUserId(req)
-
     if (!userId) {
       return res.status(401).json({ ok: false, message: 'User is required' })
     }
-
-    const chest = await getOrCreateRewardChest(userId)
-    const chestStatus = publicRewardChest(chest)
-
-    if (Number(chestStatus.available_chests || 0) < 1) {
-      return res.status(400).json({
+    // A missing chest or wallet can be created before the atomic claim.
+    // The award uses getRandomChestCoins() = 30/50/80/100, not gift coins.
+    // The SQL function locks the chest before checking refill/availability.
+    await getOrCreateRewardChest(userId)
+    await getOrCreateWallet(userId)
+    const rewardCoins = getRandomChestCoins()
+    const { data: result, error } = await supabase.rpc(
+      'claim_task_center_reward_chest_v1',
+      { p_user_id: userId, p_reward_coins: rewardCoins }
+    )
+    if (error) throw error
+    if (!result || typeof result.ok !== 'boolean') {
+      throw new Error('Invalid atomic reward chest claim response')
+    }
+    if (!result.ok) {
+      return res.status(result.status === 400 ? 400 : 409).json({
         ok: false,
-        message: 'Chest is not ready yet',
-        chest: chestStatus,
+        message: result.message || 'Chest is not ready yet',
+        ...(result.chest ? { chest: publicRewardChest(result.chest) } : {}),
       })
     }
-
-    const now = new Date().toISOString()
-    const rewardCoins = getRandomChestCoins()
-    const remainingChests = Math.max(0, Number(chestStatus.available_chests || 0) - 1)
-    const nextLastRefillAt = chestStatus.is_full ? now : chestStatus.effective_last_refill_at || now
-
-    const wallet = await getOrCreateWallet(userId)
-    const nextCoinBalance = Number(wallet.gem_balance || 0) + rewardCoins
-
-    const { data: updatedWallet, error: walletError } = await supabase
-      .from('user_wallets')
-      .update({
-        gem_balance: nextCoinBalance,
-        updated_at: now,
-      })
-      .eq('user_id', userId)
-      .select('*')
-      .single()
-
-    if (walletError) throw walletError
-
-    const { data: updatedChest, error: chestError } = await supabase
-      .from('reader_reward_chests')
-      .update({
-        stored_chests: remainingChests,
-        last_refill_at: nextLastRefillAt,
-        updated_at: now,
-      })
-      .eq('user_id', userId)
-      .select('*')
-      .single()
-
-    if (chestError) throw chestError
-
-    const { data: historyItem, error: historyError } = await supabase
-      .from('reader_reward_history')
-      .insert({
-        user_id: userId,
-        source_key: 'reward_chest',
-        source_title: 'Reward Chest',
-        amount_gems: rewardCoins,
-        amount_vouchers: 0,
-        story_cards: 0,
-        metadata: {
-          coins: rewardCoins,
-          chest_cooldown_hours: 4,
-          remaining_chests: remainingChests,
-        },
-      })
-      .select('*')
-      .single()
-
-    if (historyError) throw historyError
-
+    const amount = Number(result.reward_coins)
+    if (!result.wallet || !result.chest || !result.history_item ||
+        ![30,50,80,100].includes(amount)) {
+      throw new Error('Invalid atomic reward chest claim result')
+    }
     return res.status(200).json({
       ok: true,
-      wallet: publicWallet(updatedWallet),
-      chest: publicRewardChest(updatedChest),
-      reward: {
-        coins: rewardCoins,
-        gems: rewardCoins,
-      },
-      history_item: historyItem ? publicHistoryItem(historyItem) : null,
+      wallet: publicWallet(result.wallet),
+      chest: publicRewardChest(result.chest),
+      reward: { coins: amount, gems: amount },
+      history_item: publicHistoryItem(result.history_item),
       message: 'Reward chest claimed',
     })
   } catch (error) {
     console.error('CLAIM REWARD CHEST ERROR:', error)
-
     return res.status(500).json({
-      ok: false,
-      message: 'Failed to claim reward chest',
-      error: error.message,
+      ok: false, message: 'Failed to claim reward chest', error: error.message,
     })
   }
 }
@@ -1361,95 +1208,47 @@ export async function trackReadingRewardProgress(req, res) {
 export async function claimReadingReward(req, res) {
   try {
     const userId = getUserId(req)
-
     if (!userId) {
       return res.status(401).json({ ok: false, message: 'User is required' })
     }
 
-    const reward = await getOrCreateReadingReward(userId)
-    const publicReward = publicReadingReward(reward)
-    const claimableMilestones = publicReward.milestones.filter((item) => item.claimable)
-    const rewardCoins = claimableMilestones.reduce((sum, item) => sum + item.coins, 0)
-
-    if (rewardCoins <= 0) {
-      return res.status(400).json({
+    // The SQL RPC serializes the reward row, credits the wallet and writes
+    // history in one transaction. Never fall back to separate writes.
+    await getOrCreateWallet(userId)
+    const { data: result, error } = await supabase.rpc(
+      'claim_task_center_reading_reward_v1', { p_user_id: userId }
+    )
+    if (error) throw error
+    if (!result || typeof result.ok !== 'boolean') {
+      throw new Error('Invalid atomic reading reward claim response')
+    }
+    if (!result.ok) {
+      const status = result.status === 400 ? 400 : 409
+      return res.status(status).json({
         ok: false,
-        message: 'No reading reward available to claim',
-        reading_reward: publicReward,
+        message: result.message || 'No reading reward available to claim',
+        ...(result.reading_reward
+          ? { reading_reward: publicReadingReward(result.reading_reward) }
+          : {}),
       })
     }
-
-    const wallet = await getOrCreateWallet(userId)
-    const now = new Date().toISOString()
-    const nextClaimedMilestones = [
-      ...new Set([
-        ...publicReward.claimed_milestones,
-        ...claimableMilestones.map((item) => item.seconds),
-      ]),
-    ].sort((a, b) => a - b)
-
-    const { data: updatedReward, error: rewardError } = await supabase
-      .from('reader_reading_rewards')
-      .update({
-        claimed_milestones: nextClaimedMilestones,
-        updated_at: now,
-      })
-      .eq('id', reward.id)
-      .select('*')
-      .single()
-
-    if (rewardError) throw rewardError
-
-    const { data: updatedWallet, error: walletError } = await supabase
-      .from('user_wallets')
-      .update({
-        gem_balance: Number(wallet.gem_balance || 0) + rewardCoins,
-        updated_at: now,
-      })
-      .eq('user_id', userId)
-      .select('*')
-      .single()
-
-    if (walletError) throw walletError
-
-    const { data: historyItem, error: historyError } = await supabase
-      .from('reader_reward_history')
-      .insert({
-        user_id: userId,
-        source_key: 'reading_time_bonus',
-        source_title: 'Read & Earn',
-        amount_gems: rewardCoins,
-        amount_vouchers: 0,
-        story_cards: 0,
-        metadata: {
-          coins: rewardCoins,
-          active_seconds: publicReward.active_seconds,
-          claimed_milestones: claimableMilestones.map((item) => item.minutes),
-        },
-      })
-      .select('*')
-      .single()
-
-    if (historyError) throw historyError
-
+    const amount = Number(result.reward_coins)
+    if (!result.wallet || !result.reading_reward || !result.history_item ||
+        !Number.isInteger(amount) || amount <= 0 || amount > 50) {
+      throw new Error('Invalid atomic reading reward claim result')
+    }
     return res.status(200).json({
       ok: true,
-      wallet: publicWallet(updatedWallet),
-      reading_reward: publicReadingReward(updatedReward),
-      reward: {
-        coins: rewardCoins,
-        gems: rewardCoins,
-      },
-      history_item: historyItem ? publicHistoryItem(historyItem) : null,
+      wallet: publicWallet(result.wallet),
+      reading_reward: publicReadingReward(result.reading_reward),
+      reward: { coins: amount, gems: amount },
+      history_item: publicHistoryItem(result.history_item),
       message: 'Reading reward claimed',
     })
   } catch (error) {
     console.error('CLAIM READING REWARD ERROR:', error)
-
     return res.status(500).json({
-      ok: false,
-      message: 'Failed to claim reading reward',
-      error: error.message,
+      ok: false, message: 'Failed to claim reading reward', error: error.message,
     })
   }
 }
@@ -1636,85 +1435,47 @@ export async function claimReadingMissionReward(req, res) {
         message: 'Reading mission reward claimed',
       })
     }
-    const progress = await getOrCreateReadingMissionProgress(userId, mission)
-    const publicProgress = publicReadingMissionProgress(mission, progress)
+    // One database transaction owns progress, wallet credit and history.
+    // Check/create the wallet before the RPC; the RPC never creates it.
+    await getOrCreateWallet(userId)
 
-    if (publicProgress.claimed) {
-      return res.status(400).json({
+    const { data: atomicResult, error: atomicError } = await supabase.rpc(
+      'claim_task_center_manual_reading_mission_v1',
+      { p_user_id: userId, p_mission_id: mission.id }
+    )
+    if (atomicError) throw atomicError
+    if (!atomicResult || typeof atomicResult.ok !== 'boolean') {
+      throw new Error('Invalid manual reading mission claim response')
+    }
+    if (!atomicResult.ok) {
+      const status = [400, 404, 409].includes(atomicResult.status)
+        ? atomicResult.status : 409
+      return res.status(status).json({
         ok: false,
-        message: 'Reading mission already claimed',
-        mission: publicProgress,
+        message: atomicResult.message || 'Reading mission has changed',
+        ...(atomicResult.progress
+          ? { mission: publicReadingMissionProgress(mission, atomicResult.progress) }
+          : {}),
       })
     }
-
-    if (!publicProgress.completed) {
-      return res.status(400).json({
-        ok: false,
-        message: 'Reading mission is not completed yet',
-        mission: publicProgress,
-      })
+    const { wallet, progress, history_item: historyItem } = atomicResult
+    const rewardCoins = Number(atomicResult.reward_coins)
+    if (!wallet || !progress || !historyItem ||
+        String(wallet.user_id) !== String(userId) ||
+        String(progress.user_id) !== String(userId) ||
+        String(progress.mission_id) !== String(mission.id) ||
+        String(historyItem.user_id) !== String(userId) ||
+        !Number.isFinite(rewardCoins) || rewardCoins < 0) {
+      throw new Error('Invalid manual reading mission claim data')
     }
-
-    const rewardCoins = Number(mission.reward_coins || 0)
-    const wallet = await getOrCreateWallet(userId)
-    const now = new Date().toISOString()
-
-    const { data: updatedWallet, error: walletError } = await supabase
-      .from('user_wallets')
-      .update({
-        gem_balance: Number(wallet.gem_balance || 0) + rewardCoins,
-        updated_at: now,
-      })
-      .eq('user_id', userId)
-      .select('*')
-      .single()
-
-    if (walletError) throw walletError
-
-    const { data: updatedProgress, error: progressError } = await supabase
-      .from('reader_reading_mission_progress')
-      .update({
-        claimed_at: now,
-        updated_at: now,
-      })
-      .eq('id', progress.id)
-      .select('*')
-      .single()
-
-    if (progressError) throw progressError
-
-    const { data: historyItem, error: historyError } = await supabase
-      .from('reader_reward_history')
-      .insert({
-        user_id: userId,
-        source_key: 'reading_mission',
-        source_title: mission.title || 'Reading Mission',
-        amount_gems: rewardCoins,
-        amount_vouchers: 0,
-        story_cards: 0,
-        metadata: {
-          mission_id: mission.id,
-          story_link: mission.story_link,
-          target_minutes: Number(mission.target_minutes || 0),
-          active_seconds: publicProgress.active_seconds,
-          coins: rewardCoins,
-        },
-      })
-      .select('*')
-      .single()
-
-    if (historyError) throw historyError
 
     return res.status(200).json({
       ok: true,
-      wallet: publicWallet(updatedWallet),
-      mission: publicReadingMissionProgress(mission, updatedProgress),
+      wallet: publicWallet(wallet),
+      mission: publicReadingMissionProgress(mission, progress),
       missions: await getReaderReadingMissions(userId),
-      reward: {
-        coins: rewardCoins,
-        gems: rewardCoins,
-      },
-      history_item: historyItem ? publicHistoryItem(historyItem) : null,
+      reward: { coins: rewardCoins, gems: rewardCoins },
+      history_item: publicHistoryItem(historyItem),
       message: 'Reading mission reward claimed',
     })
   } catch (error) {
