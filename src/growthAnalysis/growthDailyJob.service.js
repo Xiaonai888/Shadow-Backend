@@ -1,3 +1,4 @@
+import {runScheduledReports} from './growthScheduledReports.js'
 // Batch 09 — one bounded daily pass invoked by an EXISTING host tick.
 // Importing/constructing this service does not create a timer or touch Supabase.
 import { cambodiaDay, yesterday } from './growthConfig.js'
@@ -94,6 +95,8 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
             throw Object.assign(Error('GROWTH_INVALID_RETENTION'),{code:'GROWTH_INVALID_RETENTION'})
           retentionStatus = measured.results.every(r=>r.status==='observed') ? 'observed' : 'partial'
         }
+        stage = 'scheduled_reports'
+        const scheduledReports = await runScheduledReports({day,target,reports,memory})
         let cleanupStatus = 'disabled' 
         if (cleanupEnabled) {
           stage = 'snapshot_cleanup'
@@ -104,9 +107,9 @@ export function createGrowthDailyJob({db, clock=Date.now, logger=console,
           cleanupStatus = cleanupResult.status
         }
         result = Object.freeze({status:report.status,day,target,snapshot:captured.status,
-          issues_recorded:observedProblems,retention:retentionStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
         logger.info?.('[GROWTH_DAILY_JOB]', {day,target,status:result.status,snapshot:result.snapshot,
-          issues_recorded:observedProblems,retention:retentionStatus,cleanup:cleanupStatus})
+          issues_recorded:observedProblems,scheduled_reports:scheduledReports,retention:retentionStatus,cleanup:cleanupStatus})
         return result
       } catch(error) {
         result = Object.freeze({day,target,...safeError(error,stage)})
