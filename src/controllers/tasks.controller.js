@@ -1490,7 +1490,10 @@ export async function getReadingMission(req, res) {
       return res.status(404).json({ ok: false, message: 'Reading mission not found' })
     }
 
-    const progress = mission.smart_auto ? await getSmartAutoProgress(userId, mission) : await getOrCreateReadingMissionProgress(userId, mission)
+        const progress = await getSmartAutoProgress(
+      userId,
+      mission
+    )
 
     return res.status(200).json({
       ok: true,
