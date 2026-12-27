@@ -145,6 +145,7 @@ return submitOrder(intent, secret);
   const execution = createDemoOrderExecution({
     enabled: gate,
     safety,
+    riskChecks,
     credentialsFor: credentials,
     submit: checkedSubmit,
     markUnknown: unknown
