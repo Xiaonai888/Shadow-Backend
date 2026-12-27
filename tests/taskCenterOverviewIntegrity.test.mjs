@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { assertTaskOverviewCriticalReads, TaskOverviewIntegrityError } from '../src/services/taskCenterOverviewIntegrity.service.js'
+import {
+  assertTaskOverviewCriticalReads,
+  TaskOverviewIntegrityError,
+} from '../src/services/taskCenterOverviewIntegrity.service.js'
 
 function healthy() {
   return {
@@ -17,8 +20,8 @@ test('valid unclaimed reader overview remains successful', () => {
   assert.equal(assertTaskOverviewCriticalReads(healthy()), true)
 })
 
-for (const field of ['user','wallet','check_in','chest','reading_reward','daily_vote_claim']) {
-  test(`rejects ${field} failed read instead of fabricating zero or unclaimed state`, () => {
+for (const field of ['user', 'wallet', 'check_in', 'chest', 'reading_reward', 'daily_vote_claim']) {
+  test(`rejects ${field} failed read`, () => {
     const data = healthy()
     data[field] = { status: 'rejected', reason: new Error('sensitive database detail') }
     assert.throws(() => assertTaskOverviewCriticalReads(data), (error) => {
@@ -32,43 +35,66 @@ for (const field of ['user','wallet','check_in','chest','reading_reward','daily_
   })
 }
 
-for (const field of ['user','wallet','chest']) {
-  test(`rejects ${field} absent result while allowing nullable check-in`, () => {
-    const data=healthy()
-    data[field].value=null
-    assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:field})
-  })
+for (const field of ['user', 'wallet', 'chest']) {
+  for (const value of [null, undefined, [], false]) {
+    test(`rejects malformed ${field}: ${String(value)}`, () => {
+      const data = healthy()
+      data[field].value = value
+      assert.throws(() => assertTaskOverviewCriticalReads(data), { stage: field })
+    })
+  }
 }
 
-test('allows a successful reading reward read with no daily row', () => {
-  const data=healthy()
-  data.reading_reward.value=null
-  assert.equal(assertTaskOverviewCriticalReads(data),true)
+test('check-in can be null but not an invalid value', () => {
+  const data = healthy()
+  assert.equal(assertTaskOverviewCriticalReads(data), true)
+  for (const value of [undefined, [], false, 0, '']) {
+    data.check_in.value = value
+    assert.throws(() => assertTaskOverviewCriticalReads(data), { stage: 'check_in' })
+  }
+})
+
+test('reading reward can be null for an unstarted day', () => {
+  const data = healthy()
+  data.reading_reward.value = null
+  assert.equal(assertTaskOverviewCriticalReads(data), true)
 })
 
 for (const value of [undefined, false, 0, '', []]) {
   test(`rejects malformed reading reward: ${String(value)} (${typeof value})`, () => {
-    const data=healthy()
-    data.reading_reward.value=value
-    assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:'reading_reward'})
+    const data = healthy()
+    data.reading_reward.value = value
+    assert.throws(() => assertTaskOverviewCriticalReads(data), { stage: 'reading_reward' })
   })
 }
 
-test('rejects a fulfilled Supabase result with embedded error', () => {
-  const data=healthy()
-  data.daily_vote_claim.value={data:null,error:{code:'42501',message:'private'}}
-  assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:'daily_vote_claim'})
+test('valid saved daily vote claim is accepted', () => {
+  const data = healthy()
+  data.daily_vote_claim.value.data = { id: 'claim-1' }
+  assert.equal(assertTaskOverviewCriticalReads(data), true)
 })
 
-test('does not change source input or invoke I/O', () => {
-  const data=healthy()
-  const before=JSON.stringify(data)
-  assert.equal(assertTaskOverviewCriticalReads(data),true)
-  assert.equal(JSON.stringify(data),before)
+for (const value of [
+  undefined, null, {}, { data: null }, { error: null },
+  { data: undefined, error: null }, { data: [], error: null },
+  { data: null, error: { code: '42501', message: 'private' } },
+]) {
+  test('rejects missing or malformed Supabase claim wrapper', () => {
+    const data = healthy()
+    data.daily_vote_claim.value = value
+    assert.throws(() => assertTaskOverviewCriticalReads(data), { stage: 'daily_vote_claim' })
+  })
+}
+
+test('does not change source input or perform I/O', () => {
+  const data = healthy()
+  const before = JSON.stringify(data)
+  assert.equal(assertTaskOverviewCriticalReads(data), true)
+  assert.equal(JSON.stringify(data), before)
 })
 
-test('missing required response fails closed', () => {
-  const data=healthy()
+test('missing required result fails closed', () => {
+  const data = healthy()
   delete data.wallet
-  assert.throws(() => assertTaskOverviewCriticalReads(data), {stage:'wallet'})
+  assert.throws(() => assertTaskOverviewCriticalReads(data), { stage: 'wallet' })
 })

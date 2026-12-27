@@ -1,8 +1,15 @@
-// Protect Task Center overview from returning a success-shaped zero balance
-// when a required Supabase read failed. No I/O, cache changes or retry.
+// Fail closed when Task Center required reads are unavailable or malformed.
+// Null is allowed for optional check-in and an unstarted daily reading reward.
+// No I/O, cache changes, retries or reward mutations are performed here.
 const REQUIRED = Object.freeze([
   'user', 'wallet', 'check_in', 'chest', 'reading_reward', 'daily_vote_claim',
 ])
+
+function isRecord(value) {
+  return value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value)
+}
 
 export class TaskOverviewIntegrityError extends Error {
   constructor(stage) {
@@ -20,22 +27,37 @@ export function assertTaskOverviewCriticalReads(reads) {
     }
   }
 
-  const { user, wallet, chest, reading_reward: reward, daily_vote_claim: claim } = reads
-  if (!user.value || typeof user.value !== 'object' || !user.value.id) {
+  const {
+    user,
+    wallet,
+    check_in: checkIn,
+    chest,
+    reading_reward: reward,
+    daily_vote_claim: claim,
+  } = reads
+
+  if (!isRecord(user.value) || !user.value.id) {
     throw new TaskOverviewIntegrityError('user')
   }
-  if (!wallet.value || typeof wallet.value !== 'object') {
+  if (!isRecord(wallet.value)) {
     throw new TaskOverviewIntegrityError('wallet')
   }
-  if (!chest.value || typeof chest.value !== 'object') {
+  if (checkIn.value !== null && !isRecord(checkIn.value)) {
+    throw new TaskOverviewIntegrityError('check_in')
+  }
+  if (!isRecord(chest.value)) {
     throw new TaskOverviewIntegrityError('chest')
   }
-  // A successful read with no daily reward row is a valid zero-progress state.
-  // Rejected reads, undefined values and malformed rows still fail closed.
-  if (reward.value !== null && (!reward.value || typeof reward.value !== 'object' || Array.isArray(reward.value))) {
+  if (reward.value !== null && !isRecord(reward.value)) {
     throw new TaskOverviewIntegrityError('reading_reward')
   }
-  if (!claim.value || typeof claim.value !== 'object' || claim.value.error) {
+  // The claim read wraps the PostgREST response ({ data, error }).
+  // A missing `data` property is not an unclaimed day; data:null is.
+  if (!isRecord(claim.value) ||
+      !Object.hasOwn(claim.value, 'data') ||
+      !Object.hasOwn(claim.value, 'error') ||
+      claim.value.error !== null ||
+      (claim.value.data !== null && !isRecord(claim.value.data))) {
     throw new TaskOverviewIntegrityError('daily_vote_claim')
   }
   return true
