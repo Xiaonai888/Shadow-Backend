@@ -2,6 +2,8 @@ import express from 'express'
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit'
 import { requireAdminPermission } from '../middleware/adminPermission.middleware.js'
 import { getAdminCharacterRegistrationOverview, getAdminCharacterPipelineStatus } from '../services/adminCharacterRegistration.service.js'
+import { getAdminCharacterTrashOverview } from '../services/adminCharacterTrash.service.js'
+import { handleAdminCharacterTrash } from './adminCharacterTrashHandler.mjs'
 
 const router = express.Router()
 const common = { windowMs: 60000, standardHeaders: 'draft-8', legacyHeaders: false,
@@ -29,5 +31,8 @@ router.get('/pipeline-status', ipLimit, requireAdminPermission('income.view'), a
   try { return res.json(await getAdminCharacterPipelineStatus()) }
   catch { return res.status(503).json({ok:false,code:'ADMIN_CHARACTER_PIPELINE_UNAVAILABLE',message:'Character pipeline status is temporarily unavailable.'}) }
 })
+
+router.get('/trash', ipLimit, requireAdminPermission('income.view'), adminLimit,
+  handleAdminCharacterTrash(getAdminCharacterTrashOverview))
 
 export default router
