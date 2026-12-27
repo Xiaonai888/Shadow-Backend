@@ -46,6 +46,11 @@ export async function recordTaskWeeklySession({ userId, storyId, episodeId, week
     throw new Error('Invalid Weekly Reading session response')
   }
   const end = new Date(`${weekStart}T00:00:00.000Z`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(weekStart)) ||
+      !Number.isFinite(end.getTime()) ||
+      end.toISOString().slice(0, 10) !== String(weekStart)) {
+    throw new Error('Invalid Weekly Reading week start')
+  }
   end.setUTCDate(end.getUTCDate() + 6)
   const base = {
     title: 'Weekly Reading',
@@ -57,7 +62,16 @@ export async function recordTaskWeeklySession({ userId, storyId, episodeId, week
   }
   if (count === 0 || count % 10 !== 0) return { ...base, tracked: true }
   if (!Array.isArray(data.claims)) throw new Error('Invalid Weekly Reading claims response')
-  const claims = new Map(data.claims.map(item => [Number(item.milestone), item]))
+  const claims = new Map()
+  for (const item of data.claims) {
+    const milestone = item?.milestone
+    if (!isRecord(item) || !Number.isInteger(milestone) ||
+        milestone < 10 || milestone > WEEKLY_TARGET || milestone % 10 !== 0 ||
+        milestone > count || claims.has(milestone)) {
+      throw new Error('Invalid Weekly Reading claims response')
+    }
+    claims.set(milestone, item)
+  }
   const milestones = Array.from({ length: 10 }, (_, index) => {
     const episodes = (index + 1) * 10
     const claim = claims.get(episodes)

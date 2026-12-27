@@ -12,25 +12,20 @@ function clampSeconds(value, limit) {
     : 0
 }
 
-async function legacyReadingRewardProgress({
-  userId,
-  secondsToAdd,
-  getOrCreateReadingReward,
-}) {
+async function legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward }) {
   const reward = await getOrCreateReadingReward(userId)
+  // Never write a different day's row if a heartbeat crosses local midnight.
+  if (String(reward?.user_id) !== String(userId) ||
+      String(reward?.reward_date).slice(0, 10) !== String(rewardDate)) {
+    throw new Error('Invalid legacy reading reward date or owner')
+  }
   const previous = clampSeconds(reward.active_seconds, MAX_REWARD_SECONDS)
   const added = Math.min(MAX_REWARD_SECONDS - previous, secondsToAdd)
-
-  if (added <= 0) {
-    return { reward, secondsAdded: 0 }
-  }
+  if (added <= 0) return { reward, secondsAdded: 0 }
 
   const { data, error } = await supabase
     .from('reader_reading_rewards')
-    .update({
-      active_seconds: previous + added,
-      updated_at: new Date().toISOString(),
-    })
+    .update({ active_seconds: previous + added, updated_at: new Date().toISOString() })
     .eq('id', reward.id)
     .select('*')
     .single()
@@ -39,66 +34,40 @@ async function legacyReadingRewardProgress({
   return { reward: data, secondsAdded: added }
 }
 
-export async function recordReadingRewardSession({
-  userId,
-  rewardDate,
-  seconds,
-  getOrCreateReadingReward,
-}) {
+export async function recordReadingRewardSession({ userId, rewardDate, seconds, getOrCreateReadingReward }) {
   const secondsToAdd = clampSeconds(seconds, MAX_SESSION_SECONDS)
-
-  // Missing SQL function: avoid retrying the same failing RPC every heartbeat.
-  // Retry the atomic path after five minutes so new SQL deployments are detected.
+  // Missing SQL RPC: avoid retrying a failing endpoint every heartbeat.
   if (Date.now() < rpcMissingUntil) {
-    return legacyReadingRewardProgress({
-      userId,
-      secondsToAdd,
-      getOrCreateReadingReward,
-    })
+    return legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward })
   }
 
-  const { data, error } = await supabase.rpc(
-    'record_reader_reading_reward_session',
-    {
-      p_user_id: userId,
-      p_reward_date: rewardDate,
-      p_seconds: secondsToAdd,
-    }
-  )
+  const { data, error } = await supabase.rpc('record_reader_reading_reward_session', {
+    p_user_id: userId,
+    p_reward_date: rewardDate,
+    p_seconds: secondsToAdd,
+  })
 
   if (error) {
-    if (!['PGRST202', '42883'].includes(String(error.code || ''))) {
-      throw error
-    }
-
+    if (!['PGRST202', '42883'].includes(String(error.code || ''))) throw error
     rpcMissingUntil = Date.now() + RPC_MISSING_RECHECK_MS
     console.warn('READING_REWARD_ATOMIC_RPC_MISSING', JSON.stringify({
       code: String(error.code || ''),
       retry_in_seconds: RPC_MISSING_RECHECK_MS / 1000,
     }))
-
-    return legacyReadingRewardProgress({
-      userId,
-      secondsToAdd,
-      getOrCreateReadingReward,
-    })
+    return legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward })
   }
 
   rpcMissingUntil = 0
   const result = Array.isArray(data) ? data[0] : data
   const reward = result?.reward
   const secondsAdded = Number(result?.seconds_added)
+  const activeSeconds = Number(reward?.active_seconds)
 
-  if (
-    !reward ||
-    String(reward.user_id) !== String(userId) ||
-    String(reward.reward_date).slice(0, 10) !== String(rewardDate) ||
-    !Number.isInteger(secondsAdded) ||
-    secondsAdded < 0 ||
-    secondsAdded > secondsToAdd
-  ) {
+  if (!reward || String(reward.user_id) !== String(userId) ||
+      String(reward.reward_date).slice(0, 10) !== String(rewardDate) ||
+      !Number.isInteger(secondsAdded) || secondsAdded < 0 || secondsAdded > secondsToAdd ||
+      !Number.isInteger(activeSeconds) || activeSeconds < 0 || activeSeconds > MAX_REWARD_SECONDS) {
     throw new Error('Invalid atomic reading reward response')
   }
-
   return { reward, secondsAdded }
 }

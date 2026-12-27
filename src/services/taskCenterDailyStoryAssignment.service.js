@@ -5,25 +5,14 @@ const NEW_STORY_FALLBACK_LIMIT = 100
 const STORY_QUERY_LIMIT = 1000
 const RETRY_AFTER_MS = 5 * 60 * 1000
 
-let assignmentCache = {
-  date: '',
-  value: null,
-  retryAfter: 0,
-}
+let assignmentCache = { date: '', value: null, retryAfter: 0 }
 
 function getPhnomPenhDateKey(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Phnom_Penh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
+    timeZone: 'Asia/Phnom_Penh', year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(date)
-
-  const year = parts.find((part) => part.type === 'year')?.value
-  const month = parts.find((part) => part.type === 'month')?.value
-  const day = parts.find((part) => part.type === 'day')?.value
-
-  return `${year}-${month}-${day}`
+  const field = (name) => parts.find((part) => part.type === name)?.value
+  return `${field('year')}-${field('month')}-${field('day')}`
 }
 
 function normalizeStatus(value) {
@@ -42,12 +31,9 @@ function randomItem(items = []) {
 
 function publicAssignment(row) {
   if (!row?.assignment_date) return null
-
   const newStoryId = String(row.new_story_id || '').trim()
   const completedStoryId = String(row.completed_story_id || '').trim()
-
   if (!newStoryId || !completedStoryId) return null
-
   return {
     assignment_date: String(row.assignment_date),
     new_story_id: newStoryId,
@@ -58,12 +44,7 @@ function publicAssignment(row) {
 }
 
 function cacheAssignment(dateKey, value, retryAfter = 0) {
-  assignmentCache = {
-    date: dateKey,
-    value,
-    retryAfter,
-  }
-
+  assignmentCache = { date: dateKey, value, retryAfter }
   return value
 }
 
@@ -73,21 +54,20 @@ async function loadSavedAssignment(dateKey) {
     .select('assignment_date, new_story_id, completed_story_id, created_at')
     .eq('assignment_date', dateKey)
     .maybeSingle()
-
   if (error) throw error
-
   return publicAssignment(data)
 }
 
 async function loadEligibleStories() {
+  // status/deleted_at are filter-only columns; no reason to return them for
+  // up to 1,000 candidate stories on a cache miss.
   const { data, error } = await supabase
     .from('stories')
-    .select('id, title, story_status, status, deleted_at, is_shadow_exclusive, is_adult, total_episodes, created_at')
+    .select('id, title, story_status, is_shadow_exclusive, is_adult, total_episodes, created_at')
     .eq('status', 'published')
     .is('deleted_at', null)
     .order('created_at', { ascending: false })
     .limit(STORY_QUERY_LIMIT)
-
   if (error) throw error
 
   return (data || []).filter((story) => {
@@ -102,38 +82,20 @@ async function loadEligibleStories() {
 
 function pickDailyStories(stories = []) {
   const now = Date.now()
-  const recentCutoff =
-    now - NEW_STORY_WINDOW_DAYS * 24 * 60 * 60 * 1000
-
-  const notCompleted = stories.filter(
-    (story) => normalizeStatus(story.story_status) !== 'completed'
-  )
-
-  const recentNewStories = notCompleted.filter(
-    (story) => toTime(story.created_at) >= recentCutoff
-  )
-
-  const newPool =
-    recentNewStories.length > 0
-      ? recentNewStories
-      : notCompleted.slice(0, NEW_STORY_FALLBACK_LIMIT)
-
+  const recentCutoff = now - NEW_STORY_WINDOW_DAYS * 24 * 60 * 60 * 1000
+  const notCompleted = stories.filter((story) => normalizeStatus(story.story_status) !== 'completed')
+  const recentNewStories = notCompleted.filter((story) => toTime(story.created_at) >= recentCutoff)
+  const newPool = recentNewStories.length > 0
+    ? recentNewStories
+    : notCompleted.slice(0, NEW_STORY_FALLBACK_LIMIT)
   const newStory = randomItem(newPool)
-
-  const completedPool = stories.filter(
-    (story) =>
-      normalizeStatus(story.story_status) === 'completed' &&
-      String(story.id) !== String(newStory?.id || '')
+  const completedPool = stories.filter((story) =>
+    normalizeStatus(story.story_status) === 'completed' &&
+    String(story.id) !== String(newStory?.id || '')
   )
-
   const completedStory = randomItem(completedPool)
-
   if (!newStory || !completedStory) return null
-
-  return {
-    newStory,
-    completedStory,
-  }
+  return { newStory, completedStory }
 }
 
 async function saveAssignment(dateKey, selected) {
@@ -142,19 +104,13 @@ async function saveAssignment(dateKey, selected) {
     new_story_id: String(selected.newStory.id),
     completed_story_id: String(selected.completedStory.id),
   }
-
   const { data, error } = await supabase
     .from('task_center_daily_story_assignments')
     .insert(payload)
     .select('assignment_date, new_story_id, completed_story_id, created_at')
     .single()
-
   if (!error) return publicAssignment(data)
-
-  if (String(error.code || '') === '23505') {
-    return loadSavedAssignment(dateKey)
-  }
-
+  if (String(error.code || '') === '23505') return loadSavedAssignment(dateKey)
   throw error
 }
 
@@ -163,64 +119,32 @@ let assignmentPending = null
 export async function getTaskCenterDailyStoryAssignment() {
   const dateKey = getPhnomPenhDateKey()
   const now = Date.now()
-
-  if (
-    assignmentCache.date === dateKey &&
-    assignmentCache.value
-  ) {
+  if (assignmentCache.date === dateKey && assignmentCache.value) {
     return assignmentCache.value
   }
-
-  if (
-    assignmentCache.date === dateKey &&
-    !assignmentCache.value &&
-    now < Number(assignmentCache.retryAfter || 0)
-  ) {
+  if (assignmentCache.date === dateKey && !assignmentCache.value &&
+      now < Number(assignmentCache.retryAfter || 0)) {
     return null
   }
-
-  if (assignmentPending?.date === dateKey) {
-    return assignmentPending.promise
-  }
+  if (assignmentPending?.date === dateKey) return assignmentPending.promise
 
   const promise = (async () => {
     const saved = await loadSavedAssignment(dateKey)
-
-    if (saved) {
-      return cacheAssignment(dateKey, saved)
-    }
+    if (saved) return cacheAssignment(dateKey, saved)
 
     const stories = await loadEligibleStories()
     const selected = pickDailyStories(stories)
-
-    if (!selected) {
-      return cacheAssignment(
-        dateKey,
-        null,
-        Date.now() + RETRY_AFTER_MS
-      )
-    }
+    if (!selected) return cacheAssignment(dateKey, null, Date.now() + RETRY_AFTER_MS)
 
     const created = await saveAssignment(dateKey, selected)
-
-    if (!created) {
-      return cacheAssignment(
-        dateKey,
-        null,
-        Date.now() + RETRY_AFTER_MS
-      )
-    }
-
+    if (!created) return cacheAssignment(dateKey, null, Date.now() + RETRY_AFTER_MS)
     return cacheAssignment(dateKey, created)
   })()
 
   assignmentPending = { date: dateKey, promise }
-
   try {
     return await promise
   } finally {
-    if (assignmentPending?.promise === promise) {
-      assignmentPending = null
-    }
+    if (assignmentPending?.promise === promise) assignmentPending = null
   }
 }

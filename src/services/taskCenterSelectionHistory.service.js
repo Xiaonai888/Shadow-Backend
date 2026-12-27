@@ -62,17 +62,16 @@ async function storyTitleMap(rows) {
   const ids = [...new Set(rows.map((row) => String(row.story_id || '')))]
     .filter((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || /^\d+$/.test(id))
   if (ids.length === 0) return new Map()
-  const titles = new Map()
-  for (let start = 0; start < ids.length; start += 30) {
-    const { data, error } = await supabase
-      .from('stories')
-      .select('id, title')
-      .in('id', ids.slice(start, start + 30))
-      .limit(30)
-    if (error) throw error
-    for (const story of data || []) titles.set(String(story.id), story.title)
-  }
-  return titles
+
+  // The endpoint returns at most 50 entries/page. One bounded IN query
+  // replaces two 30-item batches for pages with 31-50 distinct stories.
+  const { data, error } = await supabase
+    .from('stories')
+    .select('id, title')
+    .in('id', ids)
+    .limit(MAX_LIMIT)
+  if (error) throw error
+  return new Map((data || []).map((story) => [String(story.id), story.title]))
 }
 
 export async function getTaskCenterSelectionHistory(query = {}) {
