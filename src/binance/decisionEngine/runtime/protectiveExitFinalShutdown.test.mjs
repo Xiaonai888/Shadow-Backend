@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createProtectiveExitWorkerHook} from './protectiveExitWorkerHook.mjs';
+test('revocation while scope is pending drains without driver inspection',async()=>{let resolve,reads=0;const gate=new Promise(r=>resolve=r);const hook=createProtectiveExitWorkerHook({driver:{inspect:async()=>{reads++;},stop(){}},scopeForTick:()=>gate,enabled:()=>true,isolatedStaging:()=>true});const pending=hook.observe(0);hook.revoke();const drain=hook.drain();resolve(null);assert.equal((await pending).status,'STOPPED');assert.equal((await drain).status,'DRAINED');assert.equal(reads,0);});

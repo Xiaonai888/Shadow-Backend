@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createProtectiveExitWorkerHook} from './protectiveExitWorkerHook.mjs';
+test('concurrent observation cannot duplicate scope reads',async()=>{let resolve,reads=0;const gate=new Promise(r=>resolve=r);const hook=createProtectiveExitWorkerHook({driver:{inspect:async()=>null,stop(){}},scopeForTick:()=>{reads++;return gate;},enabled:()=>true,isolatedStaging:()=>true});const first=hook.observe(0);assert.equal((await hook.observe(0)).status,'BUSY');resolve(null);assert.equal((await first).status,'SCOPE_UNAVAILABLE');assert.equal(reads,1);});
