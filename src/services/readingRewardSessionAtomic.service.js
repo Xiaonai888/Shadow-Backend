@@ -3,6 +3,7 @@ import { supabase } from '../config/supabase.js'
 const MAX_REWARD_SECONDS = 1800
 const MAX_SESSION_SECONDS = 30
 const RPC_MISSING_RECHECK_MS = 5 * 60 * 1000
+const LEGACY_RETRY_LIMIT = 3
 let rpcMissingUntil = 0
 
 function clampSeconds(value, limit) {
@@ -12,31 +13,45 @@ function clampSeconds(value, limit) {
     : 0
 }
 
-async function legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward }) {
-  const reward = await getOrCreateReadingReward(userId)
-  // Never write a different day's row if a heartbeat crosses local midnight.
+function assertRewardOwnerAndDate(reward, userId, rewardDate) {
   if (String(reward?.user_id) !== String(userId) ||
       String(reward?.reward_date).slice(0, 10) !== String(rewardDate)) {
     throw new Error('Invalid legacy reading reward date or owner')
   }
-  const previous = clampSeconds(reward.active_seconds, MAX_REWARD_SECONDS)
-  const added = Math.min(MAX_REWARD_SECONDS - previous, secondsToAdd)
-  if (added <= 0) return { reward, secondsAdded: 0 }
+}
 
-  const { data, error } = await supabase
-    .from('reader_reading_rewards')
-    .update({ active_seconds: previous + added, updated_at: new Date().toISOString() })
-    .eq('id', reward.id)
-    .select('*')
-    .single()
+async function legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward }) {
+  // The legacy path is only used when the database function is unavailable.
+  // A conditional update prevents a concurrent heartbeat overwriting a newer total.
+  for (let attempt = 0; attempt < LEGACY_RETRY_LIMIT; attempt += 1) {
+    const reward = await getOrCreateReadingReward(userId)
+    assertRewardOwnerAndDate(reward, userId, rewardDate)
+    const previous = clampSeconds(reward.active_seconds, MAX_REWARD_SECONDS)
+    const added = Math.min(MAX_REWARD_SECONDS - previous, secondsToAdd)
+    if (added <= 0) return { reward, secondsAdded: 0 }
 
-  if (error) throw error
-  return { reward: data, secondsAdded: added }
+    let query = supabase.from('reader_reading_rewards')
+      .update({ active_seconds: previous + added, updated_at: new Date().toISOString() })
+      .eq('id', reward.id)
+      .eq('user_id', userId)
+      .eq('reward_date', rewardDate)
+    query = reward.active_seconds === null || reward.active_seconds === undefined
+      ? query.is('active_seconds', null)
+      : query.eq('active_seconds', reward.active_seconds)
+
+    const { data, error } = await query.select('*').maybeSingle()
+    if (error) throw error
+    if (data) {
+      assertRewardOwnerAndDate(data, userId, rewardDate)
+      return { reward: data, secondsAdded: added }
+    }
+  }
+  // Never claim that the seconds were recorded if another writer kept winning.
+  throw new Error('Concurrent legacy reading reward update; retry request')
 }
 
 export async function recordReadingRewardSession({ userId, rewardDate, seconds, getOrCreateReadingReward }) {
   const secondsToAdd = clampSeconds(seconds, MAX_SESSION_SECONDS)
-  // Missing SQL RPC: avoid retrying a failing endpoint every heartbeat.
   if (Date.now() < rpcMissingUntil) {
     return legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward })
   }
@@ -48,10 +63,16 @@ export async function recordReadingRewardSession({ userId, rewardDate, seconds, 
   })
 
   if (error) {
-    if (!['PGRST202', '42883'].includes(String(error.code || ''))) throw error
+    const code = String(error.code || '')
+    const message = String(error.message || '')
+    // 42883 can also be caused by a different missing dependency *inside* an
+    // existing function. Do not silently switch to non-RPC writes in that case.
+    const functionMissing = code === 'PGRST202' ||
+      (code === '42883' && message.includes('record_reader_reading_reward_session'))
+    if (!functionMissing) throw error
     rpcMissingUntil = Date.now() + RPC_MISSING_RECHECK_MS
     console.warn('READING_REWARD_ATOMIC_RPC_MISSING', JSON.stringify({
-      code: String(error.code || ''),
+      code,
       retry_in_seconds: RPC_MISSING_RECHECK_MS / 1000,
     }))
     return legacyReadingRewardProgress({ userId, rewardDate, secondsToAdd, getOrCreateReadingReward })

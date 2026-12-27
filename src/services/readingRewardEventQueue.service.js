@@ -8,42 +8,28 @@ const READING_EVENT_QUEUE_LIMIT = 10000
 let readingEventQueue = []
 let readingEventTimer = null
 let readingEventFlushPromise = null
+let retryNotBefore = 0
 
-function scheduleReadingEventFlush(
-  delay = READING_EVENT_FLUSH_MS
-) {
-  if (
-    readingEventTimer ||
-    readingEventFlushPromise ||
-    !readingEventQueue.length
-  ) {
-    return
-  }
-
-  readingEventTimer =
-    setTimeout(() => {
-      readingEventTimer = null
-      void flushReadingRewardEvents()
-    }, Math.max(0, delay))
-
+function scheduleReadingEventFlush(delay = READING_EVENT_FLUSH_MS) {
+  if (readingEventTimer || readingEventFlushPromise || !readingEventQueue.length) return
+  const wait = Math.max(0, delay, retryNotBefore - Date.now())
+  readingEventTimer = setTimeout(() => {
+    readingEventTimer = null
+    void flushReadingRewardEvents()
+  }, wait)
   readingEventTimer.unref?.()
 }
 
-function normalizeReadingEvent(event) {
-  const secondsAdded = Math.max(
-    0,
-    Math.floor(
-      Number(event?.seconds_added || 0)
-    )
-  )
+function finiteNonnegativeInteger(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : null
+}
 
-  if (
-    !event?.user_id ||
-    !event?.reward_date ||
-    secondsAdded <= 0
-  ) {
-    return null
-  }
+function normalizeReadingEvent(event) {
+  const secondsAdded = finiteNonnegativeInteger(event?.seconds_added)
+  const activeSeconds = finiteNonnegativeInteger(event?.active_seconds_after)
+  if (!event?.user_id || !event?.reward_date ||
+      secondsAdded === null || secondsAdded <= 0 || activeSeconds === null) return null
 
   return {
     user_id: event.user_id,
@@ -51,120 +37,68 @@ function normalizeReadingEvent(event) {
     story_id: event.story_id || null,
     episode_id: event.episode_id || null,
     seconds_added: secondsAdded,
-    active_seconds_after: Math.max(
-      0,
-      Math.floor(
-        Number(
-          event.active_seconds_after || 0
-        )
-      )
-    ),
-    event_type:
-      event.event_type || 'heartbeat',
+    active_seconds_after: activeSeconds,
+    event_type: event.event_type || 'heartbeat',
   }
 }
 
-export function queueReadingRewardEvent(
-  event
-) {
-  const normalized =
-    normalizeReadingEvent(event)
-
-  if (!normalized) {
-    return false
-  }
-
-  if (
-    readingEventQueue.length >=
-    READING_EVENT_QUEUE_LIMIT
-  ) {
-    console.error(
-      'READING_REWARD_EVENT_QUEUE_FULL',
-      readingEventQueue.length
-    )
+export function queueReadingRewardEvent(event) {
+  const normalized = normalizeReadingEvent(event)
+  if (!normalized) return false
+  if (readingEventQueue.length >= READING_EVENT_QUEUE_LIMIT) {
+    console.error('READING_REWARD_EVENT_QUEUE_FULL', readingEventQueue.length)
     return false
   }
 
   readingEventQueue.push(normalized)
-
-  if (
-    readingEventQueue.length >=
-    READING_EVENT_BATCH_SIZE
-  ) {
+  if (readingEventQueue.length >= READING_EVENT_BATCH_SIZE &&
+      !readingEventFlushPromise && Date.now() >= retryNotBefore) {
     if (readingEventTimer) {
       clearTimeout(readingEventTimer)
       readingEventTimer = null
     }
-
     void flushReadingRewardEvents()
   } else {
     scheduleReadingEventFlush()
   }
-
   return true
 }
 
 export async function flushReadingRewardEvents() {
-  if (readingEventFlushPromise) {
-    return readingEventFlushPromise
-  }
-
-  if (!readingEventQueue.length) {
-    return true
-  }
-
+  if (readingEventFlushPromise) return readingEventFlushPromise
+  if (!readingEventQueue.length) return true
   if (readingEventTimer) {
     clearTimeout(readingEventTimer)
     readingEventTimer = null
   }
 
-  const batch =
-    readingEventQueue.splice(
-      0,
-      READING_EVENT_BATCH_SIZE
-    )
-
+  const batch = readingEventQueue.splice(0, READING_EVENT_BATCH_SIZE)
+  // Register the promise before awaiting, so incoming events cannot start
+  // a second concurrent insert for this same batch.
   const request = (async () => {
-    const { error } = await supabase
-      .from(
-        'reader_reading_reward_events'
-      )
-      .insert(batch)
-
-    if (error) {
-      readingEventQueue = [
-        ...batch,
-        ...readingEventQueue,
-      ].slice(
-        0,
-        READING_EVENT_QUEUE_LIMIT
-      )
-
-      console.error(
-        'READING_REWARD_EVENT_BATCH_ERROR:',
-        error
-      )
-
+    try {
+      const { error } = await supabase.from('reader_reading_reward_events').insert(batch)
+      if (error) throw error
+      retryNotBefore = 0
+      return true
+    } catch (error) {
+      // Preserve the oldest records. In an overfull queue, newer queued
+      // telemetry is discarded rather than silently dropping the failed batch.
+      readingEventQueue = [...batch, ...readingEventQueue]
+        .slice(0, READING_EVENT_QUEUE_LIMIT)
+      retryNotBefore = Date.now() + READING_EVENT_RETRY_MS
+      console.error('READING_REWARD_EVENT_BATCH_ERROR:', error)
       return false
     }
-
-    return true
   })()
-
   readingEventFlushPromise = request
-
   try {
     return await request
   } finally {
-    if (
-      readingEventFlushPromise === request
-    ) {
-      readingEventFlushPromise = null
-    }
-
+    if (readingEventFlushPromise === request) readingEventFlushPromise = null
     if (readingEventQueue.length) {
       scheduleReadingEventFlush(
-        READING_EVENT_RETRY_MS
+        retryNotBefore > Date.now() ? READING_EVENT_RETRY_MS : READING_EVENT_FLUSH_MS
       )
     }
   }

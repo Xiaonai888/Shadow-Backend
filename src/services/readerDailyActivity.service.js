@@ -7,6 +7,9 @@ const cambodiaDateFormatter = new Intl.DateTimeFormat('en-US', {
   day: '2-digit',
 })
 
+// Keep per-worker daily dedupe bounded under heavy traffic.
+// Evicted reader IDs remain protected by the database unique constraint.
+const MAX_RECORDED_READERS = 20000
 let cachedDay = ''
 const recordedReaders = new Set()
 const pendingReaders = new Map()
@@ -17,17 +20,23 @@ function getCambodiaDay() {
   return `${values.year}-${values.month}-${values.day}`
 }
 
+function rememberReader(readerId) {
+  if (recordedReaders.has(readerId)) recordedReaders.delete(readerId)
+  recordedReaders.add(readerId)
+  if (recordedReaders.size > MAX_RECORDED_READERS) {
+    recordedReaders.delete(recordedReaders.values().next().value)
+  }
+}
+
 export async function recordReaderDailyActivity(userId) {
   const readerId = String(userId || '').trim()
   if (!readerId) return false
 
   const day = getCambodiaDay()
-
   if (day !== cachedDay) {
     cachedDay = day
     recordedReaders.clear()
   }
-
   if (recordedReaders.has(readerId)) return false
 
   const key = `${day}:${readerId}`
@@ -49,15 +58,12 @@ export async function recordReaderDailyActivity(userId) {
           ignoreDuplicates: true,
         }
       )
-
     if (error) throw error
-
-    if (cachedDay === day) recordedReaders.add(readerId)
+    if (cachedDay === day) rememberReader(readerId)
     return true
   })()
 
   pendingReaders.set(key, task)
-
   try {
     return await task
   } finally {
