@@ -1,0 +1,12 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createGrowthAiAdvisor} from './growthAiAdvisor.service.js';
+import {validateGrowthAiResponse} from './growthAiResponse.js';
+const issue={id:'decline_active_readers',metric:'active_readers',current:50,previous:100};
+const report={period:'daily',end:'2026-12-26',status:'observed',diagnosis:{issues:[issue]}};
+const env={SHADOW_GROWTH_AI_ENABLED:'true',SHADOW_GROWTH_AI_MODEL:'test-model',OPENAI_API_KEY:'fake'};
+const clock=()=>Date.parse('2026-12-27T02:00:00Z');
+test('disabled no calls',async()=>{const run=createGrowthAiAdvisor({env:{},fetcher:()=>assert.fail()});assert.equal((await run(report)).source,'rules')});
+test('one attempt and approval required',async()=>{let calls=0;const run=createGrowthAiAdvisor({env,clock,fetcher:async()=>{calls++;return {ok:true,json:async()=>({choices:[{message:{content:JSON.stringify({advice:[{issue_id:issue.id,recommendation:'Inspect logs'}]})}}]})}}});const a=await run(report);assert.equal(a.source,'ai');assert.equal(a.advice[0].requires_approval,true);assert.equal((await run(report)).reason,'daily_budget');assert.equal(calls,1)});
+test('failure falls back without retry',async()=>{const run=createGrowthAiAdvisor({env,clock,fetcher:async()=>{throw Error('secret')}});assert.equal((await run(report)).reason,'provider_failed');assert.equal((await run(report)).reason,'daily_budget')});
+test('partial report never calls provider',async()=>{const run=createGrowthAiAdvisor({env,fetcher:()=>assert.fail()});assert.equal((await run({...report,status:'partial'})).source,'rules')});
+test('unknown issue rejected',()=>assert.throws(()=>validateGrowthAiResponse('{"advice":[{"issue_id":"fake","recommendation":"x"}]}',{issues:[issue]})));
