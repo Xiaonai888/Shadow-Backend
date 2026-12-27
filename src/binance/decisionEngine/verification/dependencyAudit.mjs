@@ -5,11 +5,60 @@ import { isBuiltin } from 'node:module';
 const JS = /\.(?:mjs|js|cjs)$/;
 const IMPORT = /\b(?:import\s*(?:[\s\S]*?\s+from\s*)?|export\s+(?:\*|\{[^}]*\})\s+from\s*)['"]([^'"\n]+)['"]|\bimport\s*\(\s*['"]([^'"\n]+)['"]\s*\)/g;
 const MAX_FILES = 150, MAX_BYTES = 256 * 1024;
+
 const SHARED = new Map([
- ['runtime/durableResearchPreviewTick.mjs', new Set(['../../durableDemoPreview.mjs','../../demoWorkerClaim.mjs'])],
- ...['independentExecutionReview','protectedDemoReservation','protectiveExitReservation'].map(n=>[`runtime/${n}.mjs`,new Set(['../../orderIntent.mjs'])]),
- ...['protectiveReconciliationReader','protectiveRecoveryContinuation','reconciledOrderAuditReader'].map(n=>[`runtime/${n}.mjs`,new Set(['../../positionOrderVerifier.mjs'])]),
+  [
+    'runtime/durableResearchPreviewTick.mjs',
+    new Set([
+      '../../durableDemoPreview.mjs',
+      '../../demoWorkerClaim.mjs',
+    ]),
+  ],
+
+  ...[
+    'independentExecutionReview',
+    'protectedDemoReservation',
+    'protectiveExitReservation',
+    'protectiveExitStagingBridge',
+  ].map(n => [
+    `runtime/${n}.mjs`,
+    new Set(['../../orderIntent.mjs']),
+  ]),
+
+  ...[
+    'protectiveReconciliationReader',
+    'protectiveRecoveryContinuation',
+    'reconciledOrderAuditReader',
+    'protectiveExitRecoveryPreflight',
+  ].map(n => [
+    `runtime/${n}.mjs`,
+    new Set(['../../positionOrderVerifier.mjs']),
+  ]),
+
+  [
+    'runtime/protectiveExitReadbackGate.mjs',
+    new Set([
+      '../../demoProtectedExecutionReview.mjs',
+    ]),
+  ],
+
+  [
+    'runtime/protectiveExitTrustedScopeReader.mjs',
+    new Set([
+      '../../demoWorkerSchedulePolicy.mjs',
+    ]),
+  ],
+
+  [
+    'runtime/protectiveExitWorkerLifecycleComposition.mjs',
+    new Set([
+      '../../demoWorkerScheduleLifecycle.mjs',
+      '../../demoWorkerServiceLifecycle.mjs',
+      '../../demoWorkerSchedulePolicy.mjs',
+    ]),
+  ],
 ]);
+
 async function walk(dir,out){
  for(const item of await readdir(dir,{withFileTypes:true})){
   if(item.isSymbolicLink()) throw Error('SYMLINK_NOT_PERMITTED');
