@@ -1263,7 +1263,14 @@ export async function getReadingReward(req, res) {
       return res.status(401).json({ ok: false, message: 'User is required' })
     }
 
-    const reward = await getOrCreateReadingReward(userId)
+        const { data: reward, error } = await supabase
+      .from('reader_reading_rewards')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('reward_date', getPhnomPenhDateKey())
+      .maybeSingle()
+
+    if (error) throw error
 
     return res.status(200).json({
       ok: true,
