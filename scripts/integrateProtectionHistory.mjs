@@ -11,7 +11,15 @@ export function patchObserver(s){
 export function patchScheduler(s){
   const imports="import { protectionHistory } from './protectionReportHistoryIntegration.service.js'\nimport { createProtectionHistoryTick } from './protectionReportHistoryTick.service.js'\n"
   if(!s.includes(imports))s=imports+s
-  s=once(s,'async function persistSystemUsageSnapshot() {','const tickProtectionHistory = createProtectionHistoryTick(protectionHistory)\n\nasync function persistSystemUsageSnapshot() {')
+  const declaration = 'const tickProtectionHistory = createProtectionHistoryTick(protectionHistory)'
+  const broken = 'export ' + declaration + '\n\nasync function persistSystemUsageSnapshot() {'
+  const fixed = declaration + '\n\nexport async function persistSystemUsageSnapshot() {'
+  if (s.includes(broken)) s = s.replace(broken, fixed)
+  const matches = [...s.matchAll(/^(?:export )?async function persistSystemUsageSnapshot\(\) \{/gm)]
+  if (matches.length !== 1) throw Error('Missing or ambiguous scheduler declaration')
+  const count = s.split(declaration).length - 1
+  if (count > 1) throw Error('Duplicate scheduler declaration; restore original before applying')
+  if (count === 0) s = s.replace(matches[0][0], declaration + '\n\n' + matches[0][0])
   return once(s,'    const windowEnd = alignedWindowEnd(now)\n\n    const initial =','    const windowEnd = alignedWindowEnd(now)\n    void tickProtectionHistory(now)\n\n    const initial =')
 }
 export function patchRoutes(s){
