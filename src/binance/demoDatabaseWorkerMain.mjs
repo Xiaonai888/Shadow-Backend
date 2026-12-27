@@ -38,9 +38,28 @@ export async function main({signals = process} = {}) {
         catch { return false; }
       };
       const reader = createDemoProtectionDurableReader(supabase);
-      const fixed = createDemoProtectionMonitor({reader, quoteFor: createDemoMarketData(), enabled});
+      const quoteFor = createDemoMarketData();
+      const fixed = createDemoProtectionMonitor({reader, quoteFor, enabled});
+      // Explicit staging opt-in; never enable order execution.
+      const trailingRequested = env.SHADOW_BINANCE_PROTECTIVE_TRAILING_ENABLED === 'true';
+      const bpsText = env.SHADOW_BINANCE_PROTECTIVE_TRAILING_BPS;
+      const trailingBps = Number(bpsText);
+      if (trailingRequested && (!/^[1-9][0-9]{0,3}$/.test(bpsText ?? '') ||
+          !Number.isInteger(trailingBps) || trailingBps > 5000))
+        throw Error('INVALID_PROTECTIVE_TRAILING_BPS');
+      const trailingEnabled = () => trailingRequested && enabled() &&
+        env.SHADOW_BINANCE_PROTECTIVE_TRAILING_ENABLED === 'true' &&
+        env.SHADOW_BINANCE_PROTECTIVE_TRAILING_BPS === bpsText;
+      let trailing;
+      if (trailingRequested) {
+        const {createDemoTrailingPreview} = await import('./demoTrailingPreview.mjs');
+        const {createDemoTrailingPreviewStore} = await import('./demoTrailingPreviewStore.mjs');
+        trailing = createDemoTrailingPreview({reader, quoteFor,
+          store: createDemoTrailingPreviewStore(supabase), enabled: trailingEnabled,
+          trailingBps, requireScope: true});
+      }
       const assembly = createProtectiveExitTrustedScopeHookAssembly({
-        client: supabase, reader, accountId: config.accountId, fixed, enabled, isolatedStaging
+        client: supabase, reader, accountId: config.accountId, fixed, trailing, trailingEnabled, enabled, isolatedStaging
       });
       const protectiveHook = Object.freeze({
         observe: assembly.hook.observe,

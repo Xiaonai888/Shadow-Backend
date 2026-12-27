@@ -16,10 +16,10 @@ function sameScope(scope,s){
  }
  return keys.every(k=>typeof s[k]==='string'&&s[k]===scope?.[k]);
 }
-export function createDemoTrailingPreview({reader,store,quoteFor,enabled=()=>false,clock=Date.now,trailingBps}={}){
+export function createDemoTrailingPreview({reader,store,quoteFor,enabled=()=>false,clock=Date.now,trailingBps,requireScope=false}={}){
  if(!Number.isInteger(trailingBps)||trailingBps<1||trailingBps>5000||
    typeof reader?.read!=='function'||typeof store?.record!=='function'||
-   typeof quoteFor!=='function'||typeof enabled!=='function'||typeof clock!=='function')
+   typeof requireScope!=='boolean'||typeof quoteFor!=='function'||typeof enabled!=='function'||typeof clock!=='function')
    throw Error('INVALID_PREVIEW');
  let busy=false;
  return Object.freeze({async inspect(scope){
@@ -29,7 +29,7 @@ export function createDemoTrailingPreview({reader,store,quoteFor,enabled=()=>fal
    const s=await reader.read(scope);
    if(enabled()!==true)return deny('DISABLED');
    if(s?.status!=='ARMED_SNAPSHOT'||s.researchOnly!==true||s.executionAllowed!==false||
-      !sameScope(scope,s))return deny('BLOCKED');
+      !sameScope(scope,s)|| (requireScope && !['accountId','reservationId','symbol'].every(k=>typeof s[k]==='string'&&s[k]===scope?.[k])))return deny('BLOCKED');
    const start=clock();
    if(!time(start)||!time(s.at)||s.at>start||start-s.at>5000)return deny('QUOTE_BLOCKED');
    const q=await quoteFor(s.symbol),received=clock();
@@ -52,7 +52,7 @@ export function createDemoTrailingPreview({reader,store,quoteFor,enabled=()=>fal
    if(stop<=0n||take<=stop)return deny('PREVIEW_UNAVAILABLE');
    const trail=p*BigInt(10000-trailingBps)/10000n;
    return Object.freeze({...deny(bid<=stop||bid<=trail?'STOP_LOSS_PREVIEW':
-      bid>=take?'TAKE_PROFIT_PREVIEW':'HOLD_PREVIEW'),peak,exchangeEventVerified:false});
+      bid>=take?'TAKE_PROFIT_PREVIEW':'HOLD_PREVIEW'),peak,accountId:s.accountId,reservationId:s.reservationId,symbol:s.symbol,exchangeEventVerified:false});
   }catch{return deny('PREVIEW_UNAVAILABLE');}finally{busy=false;}
  }});
 }
