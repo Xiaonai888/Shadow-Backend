@@ -3,6 +3,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { applyManualClaimAtomic } from './applyTaskCenterManualClaimAtomic.mjs'
+import { patch as applyCheckInClaim } from './applyTaskCenterCheckinAtomic.mjs'
 
 const TARGET = 'src/controllers/tasks.controller.js'
 
@@ -75,6 +77,7 @@ const chestHandler = `export async function claimRewardChest(req, res) {
       return res.status(401).json({ ok: false, message: 'User is required' })
     }
     // A missing chest or wallet can be created before the atomic claim.
+    // The award uses getRandomChestCoins() = 30/50/80/100, not gift coins.
     // The SQL function locks the chest before checking refill/availability.
     await getOrCreateRewardChest(userId)
     await getOrCreateWallet(userId)
@@ -96,7 +99,7 @@ const chestHandler = `export async function claimRewardChest(req, res) {
     }
     const amount = Number(result.reward_coins)
     if (!result.wallet || !result.chest || !result.history_item ||
-        ![500,600,800,1000].includes(amount)) {
+        ![30,50,80,100].includes(amount)) {
       throw new Error('Invalid atomic reward chest claim result')
     }
     return res.status(200).json({
@@ -130,10 +133,48 @@ export function applyRemainingAtomicClaims(source) {
   return { code: chest.code, changed: reading.changed || chest.changed }
 }
 
+// Batch 47: one safe, idempotent operation for all four existing atomic claims.
+// Nothing is written until every transformation succeeds. Smart Auto is untouched.
+export function applyAllTaskCenterAtomicClaims(source) {
+  const manual = applyManualClaimAtomic(source)
+  const readingChest = applyRemainingAtomicClaims(manual.code)
+  const finalCode = applyCheckInClaim(readingChest.code)
+  const expected = [
+    'claim_task_center_manual_reading_mission_v1',
+    'claim_task_center_reading_reward_v1',
+    'claim_task_center_reward_chest_v1',
+    'claim_task_center_checkin_v1',
+  ]
+  for (const rpc of expected) {
+    if (!finalCode.includes(`'${rpc}'`)) {
+      throw new Error(`Missing required Task Center RPC: ${rpc}`)
+    }
+  }
+  // Reject any old award-writing code remaining inside the four claim handlers.
+  const readFn = name => {
+    const from = finalCode.indexOf(name)
+    if (from < 0) throw new Error(`Claim handler not found: ${name}`)
+    const end = finalCode.indexOf('\nexport async function ', from + name.length)
+    return finalCode.slice(from, end < 0 ? finalCode.length : end)
+  }
+  const checks = [
+    ['export async function claimReadingMissionReward(req, res) {', [".from('user_wallets')", ".from('reader_reward_history')"]],
+    ['export async function claimReadingReward(req, res) {', [".from('reader_reading_rewards')", ".from('user_wallets')", ".from('reader_reward_history')"]],
+    ['export async function claimRewardChest(req, res) {', [".from('reader_reward_chests')", ".from('user_wallets')", ".from('reader_reward_history')"]],
+  ]
+  for (const [fnName, forbidden] of checks) {
+    const body = readFn(fnName)
+    if (forbidden.some(marker => body.includes(marker))) {
+      throw new Error(`Legacy claim writes remain in ${fnName}`)
+    }
+  }
+  return { code: finalCode, changed: finalCode !== source }
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const file = resolve(process.cwd(), TARGET)
   const source = readFileSync(file, 'utf8')
-  const result = applyRemainingAtomicClaims(source)
+  const result = applyAllTaskCenterAtomicClaims(source)
   if (result.changed) writeFileSync(file, result.code)
-  console.log(result.changed ? `Patched ${TARGET}` : `Already patched ${TARGET}`)
+  console.log(result.changed ? `Integrated four Task Center atomic claims into ${TARGET}` : `Four Task Center atomic claims already integrated`)
 }

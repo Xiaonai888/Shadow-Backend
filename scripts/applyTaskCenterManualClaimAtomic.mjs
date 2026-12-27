@@ -12,6 +12,11 @@ export function applyManualClaimAtomic(source) {
   const tail = functionEnd < 0 ? source.length : functionEnd
   const fn = source.slice(functionStart, tail)
   if (fn.includes("'claim_task_center_manual_reading_mission_v1'")) {
+    // A half-migrated handler must not be treated as successfully patched.
+    if (fn.includes(".from('reader_reward_history')") ||
+        fn.includes(".from('user_wallets')")) {
+      throw new Error('Manual mission handler mixes atomic and legacy writes')
+    }
     return { code: source, changed: false }
   }
 

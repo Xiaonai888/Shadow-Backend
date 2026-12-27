@@ -6,7 +6,12 @@ export function patch(s) {
  const b=s.indexOf('\n}\n',a)+2
  if(a<0||b<2) throw Error('Missing helper')
  const old=s.slice(a,b)
- if(old.includes("'claim_task_center_checkin_v1'")) return s
+ if(old.includes("'claim_task_center_checkin_v1'")) {
+  if (['reader_checkins','user_wallets','reader_reward_history'].some(x => old.includes(`.from('${x}')`))) {
+   throw Error('Check-in helper mixes atomic and legacy writes')
+  }
+  return s
+ }
  if(!['reader_checkins','user_wallets','reader_reward_history'].every(x=>old.includes(`.from('${x}')`))) throw Error('Unexpected source; no patch applied')
  return s.slice(0,a)+`async function claimCheckInReward(userId, sourceKey = 'daily_bonus', isPremium = false) {
   if (sourceKey !== 'daily_bonus') throw new Error('Unsupported check-in source')
