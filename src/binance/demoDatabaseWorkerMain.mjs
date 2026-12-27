@@ -12,12 +12,78 @@ export async function main({signals = process} = {}) {
       const {createAccountVault} = await import('./accountVault.mjs');
       const {assembleDemoDatabaseWorkerEntrypoint} =
         await import('./demoDatabaseWorkerEntrypointAssembly.mjs');
-      return assembleDemoDatabaseWorkerEntrypoint({
+      const options = {
         client: supabase,
         vault: createAccountVault(env.SHADOW_BINANCE_VAULT_KEY),
-        env,
-        signals
+        env, signals
+      };
+      const isolatedStaging = () => env.SHADOW_BINANCE_PROTECTIVE_STAGING === 'true';
+      const protectiveEnabled = () =>
+        env.SHADOW_BINANCE_PROTECTIVE_MONITOR_ENABLED === 'true' &&
+        readDemoWorkerStartupConfig(env).enabled === true;
+      if (!isolatedStaging() || !protectiveEnabled()) {
+        return assembleDemoDatabaseWorkerEntrypoint(options);
+      }
+      const config = readDemoWorkerStartupConfig(env);
+      if (config.mode !== 'SPOT_DEMO' || config.executionAllowed !== false)
+        throw Error('UNSAFE_PROTECTIVE_WORKER_CONFIG');
+      const {createDemoProtectionDurableReader} = await import('./demoProtectionDurableReader.mjs');
+      const {createDemoProtectionMonitor} = await import('./demoProtectionMonitor.mjs');
+      const {createDemoMarketData} = await import('./demoMarketData.mjs');
+      const {createProtectiveExitTrustedScopeHookAssembly} = await import(
+        './decisionEngine/runtime/protectiveExitTrustedScopeHookAssembly.mjs');
+      let revoked = false, draining = null, closing = null;
+      const enabled = () => {
+        try { return !revoked && isolatedStaging() && protectiveEnabled(); }
+        catch { return false; }
+      };
+      const reader = createDemoProtectionDurableReader(supabase);
+      const fixed = createDemoProtectionMonitor({reader, quoteFor: createDemoMarketData(), enabled});
+      const assembly = createProtectiveExitTrustedScopeHookAssembly({
+        client: supabase, reader, accountId: config.accountId, fixed, enabled, isolatedStaging
       });
+      const protectiveHook = Object.freeze({
+        observe: assembly.hook.observe,
+        revoke() { if (!revoked) { revoked = true; assembly.hook.revoke(); } },
+        drain() {
+          revoked = true;
+          if (!draining) draining = Promise.resolve().then(() => assembly.close());
+          return draining;
+        },
+        diagnostics: assembly.hook.diagnostics
+      });
+      try {
+        const service = assembleDemoDatabaseWorkerEntrypoint({
+          ...options, protectiveHook, protectiveEnabled: enabled, isolatedStaging
+        });
+        return Object.freeze({
+          ...service,
+          async start() {
+            if (closing) return false;
+            try {
+              const started = await service.start();
+              if (started !== true) await protectiveHook.drain();
+              return started;
+            } catch (error) {
+              await protectiveHook.drain();
+              throw error;
+            }
+          },
+          close() {
+            if (!closing) {
+              protectiveHook.revoke();
+              closing = Promise.all([
+                Promise.resolve().then(() => service.close()),
+                protectiveHook.drain()
+              ]).then(() => undefined);
+            }
+            return closing;
+          }
+        });
+      } catch (error) {
+        await protectiveHook.drain();
+        throw error;
+      }
     }
   });
 }
