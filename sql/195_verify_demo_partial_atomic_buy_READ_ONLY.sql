@@ -22,8 +22,18 @@ SELECT
   AS receipt_write_denied,
  COALESCE((SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid=receipt),false)
   AS receipt_rls,
- COALESCE(pg_catalog.position('a.qty=r.quantity' IN pg_catalog.pg_get_functiondef(full_check))>0,false)
+ COALESCE(
+  pg_catalog.strpos(
+    pg_catalog.pg_get_functiondef(full_check),
+    'a.qty=r.quantity'
+  ) > 0, false
+)
   AS full_quantity_guard_preserved,
- COALESCE(pg_catalog.position('binance_bot_verify_settled_partial_buy' IN pg_catalog.pg_get_functiondef(original_check))>0,false)
+ COALESCE(
+  pg_catalog.strpos(
+    pg_catalog.pg_get_functiondef(original_check),
+    'binance_bot_verify_settled_partial_buy'
+  ) > 0, false
+)
   AS original_verifier_in_place
 FROM objects;
