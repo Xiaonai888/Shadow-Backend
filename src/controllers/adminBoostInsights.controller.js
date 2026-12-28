@@ -18,7 +18,13 @@ async function loadReport(params) {
   const asOf = cambodiaDay()
   const key = JSON.stringify([asOf, params])
   const cached = dailyCache.get(key)
-  if (cached) return cached
+  if (cached) {
+    // LRU: keep frequently used reports, rather than letting 200 rare filter
+    // combinations evict the whole cache in one step.
+    dailyCache.delete(key)
+    dailyCache.set(key, cached)
+    return cached
+  }
   if (pending.has(key)) return pending.get(key)
 
   const promise = (async () => {
@@ -41,7 +47,8 @@ async function loadReport(params) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Invalid Boost Analytics snapshot')
     }
-    if (dailyCache.size >= 200) dailyCache.clear()
+    // Bounded least-recently-used eviction; never flush the other 199 reports.
+    if (dailyCache.size >= 200) dailyCache.delete(dailyCache.keys().next().value)
     dailyCache.set(key, data)
     return data
   })().finally(() => pending.delete(key))

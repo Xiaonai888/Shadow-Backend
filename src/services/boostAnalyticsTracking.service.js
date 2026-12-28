@@ -6,7 +6,10 @@ const READER_EVENTS = new Set(['impression', 'open', 'read', 'save', 'follow', '
 const PURCHASE_KINDS = new Set(['episode', 'book', 'pdf'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY_MS = 86400000
-const READER_INTEREST_CACHE_TTL_MS = 60 * 60 * 1000
+// Event keys are immutable and the database already uses ON CONFLICT DO NOTHING.
+// Keep each successful event locally for a day, not one hour, without changing
+// the 5,000-entry memory bound or retry-after-error behavior.
+const READER_INTEREST_CACHE_TTL_MS = DAY_MS
 const READER_INTEREST_CACHE_MAX_ENTRIES = 5000
 const readerInterestRecent = new Map()
 const readerInterestInFlight = new Map()
