@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPromotionDiagnosticsAdmin} from './promotionDiagnosticsAdmin.service.js';
+import {mountPromotionDiagnosticsRoutes} from './promotionDiagnosticsRoutes.service.js';
+import {diagnosticsSnapshot} from './promotionDiagnosticsSnapshot.service.js';
+import {diagnosticsExcel} from './promotionDiagnosticsExcel.service.js';
+const raw={settings:{enabled:false},groups:[],counters:[],traces:[{traceId:'success-job',stage:'selection',status:'success',file:'worker.js',function:'run',at:'2026-12-28T00:00:00Z'}]};
+test('manual refresh bypasses cache; normal read reuses cache',async()=>{let calls=0;const a=createPromotionDiagnosticsAdmin({db:{rpc:async()=>{calls++;return {data:raw}}}});await a.snapshot();await a.snapshot();assert.equal(calls,1);await a.snapshot({refresh:true});assert.equal(calls,2);});
+test('refresh route passes explicit flag',async()=>{let handler,options;const auth=()=>{};mountPromotionDiagnosticsRoutes({get:(path,...f)=>{if(path.endsWith('diagnostics'))handler=f.at(-1)},put:()=>{}},{requireAdmin:auth,service:{snapshot:async x=>{options=x;return {ok:true}}}});await handler({query:{refresh:'1'}},{set(){},json(){}});assert.equal(options.refresh,true);});
+test('successful traces survive without error groups',()=>{const s=diagnosticsSnapshot(raw);assert.equal(s.groups.length,0);assert.equal(s.traces[0].traceId,'success-job');});
+test('excel contains successful trace and location',()=>{const b=diagnosticsExcel(diagnosticsSnapshot(raw));for(const x of ['success-job','worker.js','Timestamp','2026-12-28T00:00:00Z'])assert.ok(b.includes(Buffer.from(x)));});
