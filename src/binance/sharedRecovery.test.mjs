@@ -111,3 +111,26 @@ test('missing atomic SQL fails closed, never falls back',async()=>{
 test('invalid opt-in option rejected instead of coercing strings',()=>{
  assert.throws(()=>createSharedRecovery({atomicProtectiveRelease:'true'}),/INVALID_PROTECTIVE_RELEASE_CONFIG/);
 });
+
+// No.08: terminal partials now have a bounded operator diagnostic. Their
+// reservation remains unresolved, and NO fill, position or release RPC runs.
+for(const terminalStatus of ['CANCELED','EXPIRED','EXPIRED_IN_MATCH']) {
+ test(terminalStatus+' verified partial is visible but never released',async()=>{
+  const packet={order:{...fill.order,status:terminalStatus,executedQty:'0.5',cummulativeQuoteQty:'5'},
+    trades:[{...trade,qty:'0.5',quoteQty:'5'}]};
+  const s=setup({packet,atomicProtectiveRelease:true});
+  const result=await s.recovery.run();
+  assert.deepEqual(result,{status:'RECONCILIATION_REQUIRED',executionAllowed:false,
+    reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD'});
+  for(const name of [fillRpc,eventRpc,'binance_bot_verify_position_order',releaseRpc,atomicRpc])
+    assert.equal(s.methods().includes(name),false,name);
+  assert.equal(s.counts().probes,1);
+ });
+}
+test('partial missing origQty never falsely gets verified diagnostic',async()=>{
+ const packet={order:{...fill.order,status:'CANCELED',origQty:undefined,
+   executedQty:'0.5',cummulativeQuoteQty:'5'},trades:[{...trade,qty:'0.5',quoteQty:'5'}]};
+ const s=setup({packet});
+ assert.deepEqual(await s.recovery.run(),{status:'RECONCILIATION_REQUIRED',executionAllowed:false});
+ assert.equal(s.methods().includes(fillRpc),false);
+});

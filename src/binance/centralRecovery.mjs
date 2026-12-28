@@ -10,7 +10,17 @@ export function createCentralRecovery({store,accounting,ingest,verify,release,cl
    const row=rows[0];
    if(!row||!/^shd_[a-f0-9]{32}$/.test(row.id)||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(row.account_id)||! /^[A-Z0-9]{2,20}$/.test(row.symbol)||!['BUY','SELL'].includes(row.side))return result('INVALID_RESERVATION');
    const scope={accountId:row.account_id,reservationId:row.id};
-   if((await accounting.run(row))?.status!=='ACCOUNTED')return result('RECONCILIATION_REQUIRED');
+   const accountingResult=await accounting.run(row);
+   if(accountingResult?.status!=='ACCOUNTED'){
+     // Preserve one *strictly non-executable* diagnostic from the trusted
+     // accounting gate. Do not propagate arbitrary adapter fields or quantities.
+     if(accountingResult?.status==='RECONCILIATION_REQUIRED'&&
+        accountingResult.reviewStatus==='TERMINAL_PARTIAL_EVIDENCE_HELD'&&
+        accountingResult.executionAllowed===false&&
+        accountingResult.safeToRelease===false)
+       return {...result('RECONCILIATION_REQUIRED'),reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD'};
+     return result('RECONCILIATION_REQUIRED');
+   }
    if((await ingest.run(row))?.status!=='RECORDED')return result('RECONCILIATION_REQUIRED');
    if((await verify(scope))?.status!=='VERIFIED')return result('RECONCILIATION_REQUIRED');
    if((await release(scope))?.status!=='RELEASED')return result('RECONCILIATION_REQUIRED');

@@ -8,6 +8,7 @@ import {assessRecoveryEvidence} from './recoveryEvidenceGate.mjs';
 import {assertRecoveryReleaseInvariant} from './recoveryReleaseInvariant.mjs';
 import {reviewRecoveryIdentity} from './recoveryIdentityPreflight.mjs';
 import {reviewRecoveryFullQuantity} from './recoveryFullQuantityPreflight.mjs';
+import {reviewRecoveryTerminalPartial} from './recoveryTerminalPartialReview.mjs';
 
 // One explicit central recovery attempt, using one exchange snapshot and one
 // account-scoped credential lookup. No independent retry, worker or submitter.
@@ -64,6 +65,19 @@ if(identity.status !== 'IDENTITY_MATCH_ONLY'){
   status:'RECONCILIATION_REQUIRED',
   executionAllowed:false
  };
+}
+
+// This read-only classification MUST precede full-fill accounting. A terminal
+// partial fill has real exposure, but SQL 139 deliberately forbids release.
+// Never record its position events or auto-sell its apparent net quantity here.
+const terminalPartial=reviewRecoveryTerminalPartial({
+  reservation:row,order:packet?.order,trades:packet?.trades,
+  baseAsset:marketRules.base,
+});
+if(terminalPartial.status==='TERMINAL_PARTIAL_EVIDENCE_HELD'){
+ return {status:'RECONCILIATION_REQUIRED',
+   reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD',executionAllowed:false,
+   safeToRelease:false};
 }
 
 const quantity = reviewRecoveryFullQuantity(
