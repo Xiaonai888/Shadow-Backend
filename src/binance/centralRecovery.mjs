@@ -16,7 +16,8 @@ export function createCentralRecovery({store,accounting,ingest,verify,release,cl
      // trusted accounting gate. A recorded partial ledger is NOT a release.
      if(accountingResult?.status==='RECONCILIATION_REQUIRED'&&
         ['TERMINAL_PARTIAL_EVIDENCE_HELD','PARTIAL_LEDGER_RECORDED_HELD',
-         'PARTIAL_LEDGER_REVIEW_REQUIRED'].includes(accountingResult.reviewStatus)&&
+         'PARTIAL_LEDGER_REVIEW_REQUIRED',
+         'PARTIAL_SETTLEMENT_REVIEW_REQUIRED','PARTIAL_ATOMIC_SETTLED'].includes(accountingResult.reviewStatus)&&
         accountingResult.executionAllowed===false&&
         accountingResult.safeToRelease===false)
        return {...result('RECONCILIATION_REQUIRED'),reviewStatus:accountingResult.reviewStatus};

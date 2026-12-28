@@ -10,6 +10,7 @@ import {reviewRecoveryIdentity} from './recoveryIdentityPreflight.mjs';
 import {reviewRecoveryFullQuantity} from './recoveryFullQuantityPreflight.mjs';
 import {reviewRecoveryTerminalPartial} from './recoveryTerminalPartialReview.mjs';
 import {createTerminalPartialLedgerRecorder} from './recoveryTerminalPartialLedger.mjs';
+import {createPartialAtomicSettlement} from './recoveryPartialAtomicSettlement.mjs';
 
 // One explicit central recovery attempt, using one exchange snapshot and one
 // account-scoped credential lookup. No independent retry, worker or submitter.
@@ -17,9 +18,13 @@ import {createTerminalPartialLedgerRecorder} from './recoveryTerminalPartialLedg
 // Atomic protective continuation is opt-in ONLY after SQL 118 staging review.
 // Partial ledger recording is independently opt-in and remains UNRESOLVED.
 export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now,
-  atomicProtectiveRelease=false,terminalPartialLedgerEnabled=false}) {
+  atomicProtectiveRelease=false,terminalPartialLedgerEnabled=false,
+  terminalPartialSettlementEnabled=false}) {
  if(typeof atomicProtectiveRelease!=='boolean')throw Error('INVALID_PROTECTIVE_RELEASE_CONFIG');
  if(typeof terminalPartialLedgerEnabled!=='boolean')throw Error('INVALID_PARTIAL_LEDGER_CONFIG');
+ if(typeof terminalPartialSettlementEnabled!=='boolean')throw Error('INVALID_PARTIAL_SETTLEMENT_CONFIG');
+ if(terminalPartialSettlementEnabled&&!terminalPartialLedgerEnabled)
+  throw Error('SETTLEMENT_REQUIRES_LEDGER');
  let snapshot,credential,scope,market,proof;
  const key=r=>JSON.stringify([r.account_id,r.id,r.symbol,r.side]);
  const sharedProbe=async args=>{
@@ -45,6 +50,8 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
    credentialsFor:sharedCredentials,marketFor:sharedMarket,clock});
  const partialRecorder=createTerminalPartialLedgerRecorder({client,accounting,ingest,
    enabled:()=>terminalPartialLedgerEnabled});
+ const partialSettlement=createPartialAtomicSettlement({client,
+   enabled:()=>terminalPartialSettlementEnabled});
  const verify=createPositionOrderVerifier(client);
  const release=createVerifiedOrderRelease(client);
 
@@ -77,6 +84,15 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
          reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD',executionAllowed:false,
          safeToRelease:false};
      const recorded=await partialRecorder.run({reservation:row,review:terminalPartial});
+     if(recorded.status==='PARTIAL_LEDGER_RECORDED_HELD'&&terminalPartialSettlementEnabled){
+       const settled=await partialSettlement({reservation:row,ledger:recorded});
+       // No fallback to the full-fill release path, even if the SQL RPC fails.
+       // SQL 197 explicitly holds partial SELL regardless of runtime settings.
+       return {status:'RECONCILIATION_REQUIRED',
+         reviewStatus:settled.status==='PARTIAL_SETTLED'
+           ? 'PARTIAL_ATOMIC_SETTLED':'PARTIAL_SETTLEMENT_REVIEW_REQUIRED',
+         executionAllowed:false,safeToRelease:false};
+     }
      return {status:'RECONCILIATION_REQUIRED',
        reviewStatus:recorded.status==='PARTIAL_LEDGER_RECORDED_HELD'
          ? 'PARTIAL_LEDGER_RECORDED_HELD':'PARTIAL_LEDGER_REVIEW_REQUIRED',
