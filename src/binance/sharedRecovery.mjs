@@ -1,4 +1,4 @@
-import {createCentralRecovery} from './centralRecovery.mjs';
+import {createCentralRecovery,recoveryScope} from './centralRecovery.mjs';
 import {createFillReconciliation} from './fillReconciliation.mjs';
 import {createPositionEventIngest} from './positionEventIngest.mjs';
 import {createPositionOrderVerifier} from './positionOrderVerifier.mjs';
@@ -150,12 +150,15 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
  const core=createCentralRecovery({store:createOrderRecoveryStore(client),
   accounting:guardedAccounting,ingest:guardedIngest,
   verify:guardedVerify,release:guardedRelease,clock});
- let running;
- return {run(){
-  if(running)return running;
-  running=core.run().finally(()=>{
+ let running,runningKey;
+ return {run(input){
+  const request=recoveryScope(input);
+  if(!request)return Promise.resolve({status:'RECONCILIATION_REQUIRED',executionAllowed:false});
+  if(running)return runningKey===request.key?running:Promise.resolve({status:'RECONCILIATION_REQUIRED',executionAllowed:false});
+  runningKey=request.key;
+  running=core.run(request.scope??undefined).finally(()=>{
    snapshot=credential=scope=market=proof=undefined;
-   running=undefined;
+   running=undefined;runningKey=undefined;
   });
   return running;
  }};

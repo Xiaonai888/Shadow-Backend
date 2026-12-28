@@ -9,8 +9,8 @@ export function createRecoveryRuntime({client,vault,enabled=()=>false,fetcher=fe
  if(typeof enabled!=='function'||[atomicProtectiveRelease,terminalPartialLedgerEnabled,terminalPartialSettlementEnabled,terminalPartialSellEnabled].some(v=>typeof v!=='boolean'))throw Error('INVALID_RECOVERY_CONFIG');
  const recovery=createSharedRecovery({client,probe:createFillProbe({fetcher,clock}),
  credentialsFor:createRecoveryCredentials({client,vault}),marketFor:createRecoveryMarket({fetcher,clock}),clock,atomicProtectiveRelease,terminalPartialLedgerEnabled,terminalPartialSettlementEnabled,terminalPartialSellEnabled});
- return Object.freeze({async run(){try{
+ return Object.freeze({async run(scope){try{
   if(enabled()!==true)return {status:'DISABLED',executionAllowed:false};
-  const r=await recovery.run();return {status:r.status,executionAllowed:false,...(r.reviewStatus?{reviewStatus:r.reviewStatus}:{})};
+  const r=await recovery.run(scope);return {status:r.status,executionAllowed:false,...(r.reviewStatus?{reviewStatus:r.reviewStatus}:{})};
  }catch{return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}}});
 }

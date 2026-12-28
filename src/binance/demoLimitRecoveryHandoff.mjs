@@ -26,7 +26,7 @@ export function createDemoLimitRecoveryHandoff({dispatch,recovery,enabled=()=>fa
    if(!active())return result('RECOVERY_REQUIRED',{orderId:id,recoveryObserved:'DISABLED'});
    // Global central recovery can be cached, pending, or for a different order.
    // NEVER turn its reported RELEASED/CLEAR into this order's verified release.
-   const recoveryResult=await recovery.run();
+   const recoveryResult=await recovery.run(id);
    return result('RECOVERY_REQUIRED',{orderId:id,
     recoveryObserved:observed.has(recoveryResult?.status)?recoveryResult.status:'UNAVAILABLE'});
   }catch{

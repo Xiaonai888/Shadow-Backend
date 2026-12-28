@@ -15,7 +15,8 @@ export function createDemoLimitRecoveryAssembly({client,accountId,dispatch,recov
   throw Error('INVALID_SCOPE');
  const account=accountId.toLowerCase();
  const read=createDemoLimitRecoveryReadback(client);
- const handoff=createDemoLimitRecoveryHandoff({dispatch,recovery,enabled});
+ const scopedRecovery={run:id=>recovery.run(Object.freeze({accountId:account,reservationId:id}))};
+ const handoff=createDemoLimitRecoveryHandoff({dispatch,recovery:scopedRecovery,enabled});
  return Object.freeze({async run(id){
   const outcome=await handoff.run(id);
   if(outcome.orderId!==id||outcome.executionAllowed!==false)return outcome;
