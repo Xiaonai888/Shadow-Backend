@@ -53,7 +53,7 @@ export function createDemoLimitExecutionRecoveryEntrypoint({
  const dispatch=createDemoLimitDispatchRuntime({client,accountId,draftFor,readback,
   activeAccount,riskChecks,credentialsFor,enabled:gate,fetcher,clock});
  const recovery=createRecoveryRuntime({client,vault,enabled:gate,fetcher,clock,
-  atomicProtectiveRelease:false,terminalPartialLedgerEnabled:false,
+  atomicProtectiveRelease:true,terminalPartialLedgerEnabled:false,
   terminalPartialSettlementEnabled:false,terminalPartialSellEnabled:false});
  return createDemoLimitRecoveryAssembly({client,accountId,dispatch,recovery,enabled:gate});
 }
