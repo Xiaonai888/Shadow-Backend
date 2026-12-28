@@ -12,13 +12,14 @@ export function createCentralRecovery({store,accounting,ingest,verify,release,cl
    const scope={accountId:row.account_id,reservationId:row.id};
    const accountingResult=await accounting.run(row);
    if(accountingResult?.status!=='ACCOUNTED'){
-     // Preserve one *strictly non-executable* diagnostic from the trusted
-     // accounting gate. Do not propagate arbitrary adapter fields or quantities.
+     // Whitelist only a bounded, non-executable diagnostic emitted by the
+     // trusted accounting gate. A recorded partial ledger is NOT a release.
      if(accountingResult?.status==='RECONCILIATION_REQUIRED'&&
-        accountingResult.reviewStatus==='TERMINAL_PARTIAL_EVIDENCE_HELD'&&
+        ['TERMINAL_PARTIAL_EVIDENCE_HELD','PARTIAL_LEDGER_RECORDED_HELD',
+         'PARTIAL_LEDGER_REVIEW_REQUIRED'].includes(accountingResult.reviewStatus)&&
         accountingResult.executionAllowed===false&&
         accountingResult.safeToRelease===false)
-       return {...result('RECONCILIATION_REQUIRED'),reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD'};
+       return {...result('RECONCILIATION_REQUIRED'),reviewStatus:accountingResult.reviewStatus};
      return result('RECONCILIATION_REQUIRED');
    }
    if((await ingest.run(row))?.status!=='RECORDED')return result('RECONCILIATION_REQUIRED');

@@ -9,14 +9,17 @@ import {assertRecoveryReleaseInvariant} from './recoveryReleaseInvariant.mjs';
 import {reviewRecoveryIdentity} from './recoveryIdentityPreflight.mjs';
 import {reviewRecoveryFullQuantity} from './recoveryFullQuantityPreflight.mjs';
 import {reviewRecoveryTerminalPartial} from './recoveryTerminalPartialReview.mjs';
+import {createTerminalPartialLedgerRecorder} from './recoveryTerminalPartialLedger.mjs';
 
 // One explicit central recovery attempt, using one exchange snapshot and one
 // account-scoped credential lookup. No independent retry, worker or submitter.
 // Missing SQL 111 evidence fields fail closed; never release an ambiguous order.
 // Atomic protective continuation is opt-in ONLY after SQL 118 staging review.
+// Partial ledger recording is independently opt-in and remains UNRESOLVED.
 export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now,
-  atomicProtectiveRelease=false}) {
+  atomicProtectiveRelease=false,terminalPartialLedgerEnabled=false}) {
  if(typeof atomicProtectiveRelease!=='boolean')throw Error('INVALID_PROTECTIVE_RELEASE_CONFIG');
+ if(typeof terminalPartialLedgerEnabled!=='boolean')throw Error('INVALID_PARTIAL_LEDGER_CONFIG');
  let snapshot,credential,scope,market,proof;
  const key=r=>JSON.stringify([r.account_id,r.id,r.symbol,r.side]);
  const sharedProbe=async args=>{
@@ -40,6 +43,8 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
  const accounting=createFillReconciliation({client,probe:sharedProbe,credentialsFor:sharedCredentials});
  const ingest=createPositionEventIngest({client,probe:sharedProbe,
    credentialsFor:sharedCredentials,marketFor:sharedMarket,clock});
+ const partialRecorder=createTerminalPartialLedgerRecorder({client,accounting,ingest,
+   enabled:()=>terminalPartialLedgerEnabled});
  const verify=createPositionOrderVerifier(client);
  const release=createVerifiedOrderRelease(client);
 
@@ -53,49 +58,39 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
      sharedProbe({order:row,credentials}),sharedMarket(row.symbol)
    ]);
    if(!marketRules||marketRules.base+marketRules.quote!==row.symbol)
- throw Error('INVALID_MARKET');
+     throw Error('INVALID_MARKET');
 
-const identity = reviewRecoveryIdentity(
- row,
- packet?.order
-);
+   const identity=reviewRecoveryIdentity(row,packet?.order);
+   if(identity.status!=='IDENTITY_MATCH_ONLY')
+     return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
 
-if(identity.status !== 'IDENTITY_MATCH_ONLY'){
- return {
-  status:'RECONCILIATION_REQUIRED',
-  executionAllowed:false
- };
-}
+   // Staging-only opt-in records already verified terminal partial fills in
+   // the existing idempotent ledger. It never resolves the reservation, arms
+   // protection or enters the full-fill release path.
+   const terminalPartial=reviewRecoveryTerminalPartial({
+     reservation:row,order:packet?.order,trades:packet?.trades,
+     baseAsset:marketRules.base,
+   });
+   if(terminalPartial.status==='TERMINAL_PARTIAL_EVIDENCE_HELD'){
+     if(!terminalPartialLedgerEnabled)
+       return {status:'RECONCILIATION_REQUIRED',
+         reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD',executionAllowed:false,
+         safeToRelease:false};
+     const recorded=await partialRecorder.run({reservation:row,review:terminalPartial});
+     return {status:'RECONCILIATION_REQUIRED',
+       reviewStatus:recorded.status==='PARTIAL_LEDGER_RECORDED_HELD'
+         ? 'PARTIAL_LEDGER_RECORDED_HELD':'PARTIAL_LEDGER_REVIEW_REQUIRED',
+       executionAllowed:false,safeToRelease:false};
+   }
 
-// This read-only classification MUST precede full-fill accounting. A terminal
-// partial fill has real exposure, but SQL 139 deliberately forbids release.
-// Never record its position events or auto-sell its apparent net quantity here.
-const terminalPartial=reviewRecoveryTerminalPartial({
-  reservation:row,order:packet?.order,trades:packet?.trades,
-  baseAsset:marketRules.base,
-});
-if(terminalPartial.status==='TERMINAL_PARTIAL_EVIDENCE_HELD'){
- return {status:'RECONCILIATION_REQUIRED',
-   reviewStatus:'TERMINAL_PARTIAL_EVIDENCE_HELD',executionAllowed:false,
-   safeToRelease:false};
-}
+   const quantity=reviewRecoveryFullQuantity(row,packet?.order);
+   if(quantity.status!=='FULL_QUANTITY_MATCH_ONLY')
+     return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
 
-const quantity = reviewRecoveryFullQuantity(
- row,
- packet?.order
-);
-
-if(quantity.status !== 'FULL_QUANTITY_MATCH_ONLY'){
- return {
-  status:'RECONCILIATION_REQUIRED',
-  executionAllowed:false
- };
-}
-
-const evidence=assessRecoveryEvidence({reservation:row,order:packet?.order,
- trades:packet?.trades,baseAsset:marketRules.base});
+   const evidence=assessRecoveryEvidence({reservation:row,order:packet?.order,
+     trades:packet?.trades,baseAsset:marketRules.base});
    if(evidence.status!=='EVIDENCE_COMPLETE_REQUIRES_LEDGER_VERIFICATION')
-    return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
+     return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};
    proof={scope:key(row),accountId:row.account_id,reservationId:row.id,
      exchangeStatus:packet.order.status,evidence,
      accounting:null,ingestion:null,positionVerification:null};
