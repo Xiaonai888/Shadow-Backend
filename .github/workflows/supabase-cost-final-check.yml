@@ -86,6 +86,12 @@ jobs:
             tests/advertisementResponseCacheCost.test.mjs \
             tests/slidesResponseCacheBounds.test.mjs
 
+      - name: Smart Ad and Promotion Egress Regression
+        run: |
+          node --test \
+            tests/smartCatalogEgressCost.test.mjs \
+            src/tests/smartAdEngineCore.validation.test.js
+
       - name: Final Summary
         if: always()
         run: |
