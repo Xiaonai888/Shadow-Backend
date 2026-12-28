@@ -19,16 +19,29 @@ export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readba
  const active=()=>{try{return enabled()===true;}catch{return false;}};
  const recovery=recoveryStore??createOrderRecoveryStore(client);
  const pendingGuard=createDemoLimitDispatchPendingGuard({store:recovery,enabled:active});
- let current=null,busy=false,held=false;
+ let current=null,boundDraft=null,busy=false,held=false;
  const result=(status,orderId)=>Object.freeze({status,executionAllowed:false,...(orderId?{orderId}:{})});
  const check=async()=>{
   try{return active()&&(await activeAccount.current())?.id?.toLowerCase()===account&&
     active()&&current!==null&&await riskChecks.beforeSubmission(current)===true&&active();}
   catch{return false;}
  };
+ // Bind ONE immutable draft throughout the one-shot invocation. Fetching it
+ // again during authorization could silently switch geometry or protection.
+ const boundDraftFor=async id=>{
+  if(!boundDraft||current?.id!==id||boundDraft.id!==id||!active())
+   throw Error('DRAFT_NOT_BOUND');
+  return boundDraft;
+ };
  const authorize=createDemoLimitDispatchAuthorization({client,accountId:account,
-  draftFor,readback,enabled:active,beforeClaim:async draft=>
-    current!==null&&draft.id===current.id&&draft.accountId?.toLowerCase()===account&&await check()});
+  draftFor:boundDraftFor,readback,enabled:active,beforeClaim:async draft=>{
+   if(current===null||draft.id!==current.id||
+      draft.accountId?.toLowerCase()!==account||!await check())return false;
+   // The global unresolved reservation can change while credentials/readback
+   // are in flight. Re-read it BEFORE the irreversible one-shot SQL claim.
+   if((await pendingGuard.inspect(current)).status!=='PENDING_MATCH_ONLY')return false;
+   return await check();
+  }});
  const submit=createLimitTestnetSubmit({accountId:account,fetcher,clock,enabled:active,authorizationFor:async wire=>{
   if(!await check())return null;
   const auth=await authorize(wire);
@@ -45,6 +58,7 @@ export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readba
    const normalized=normalizeStagingTimeoutDraft(draft,account);
    if(normalized.id!==id)return result('INVALID_SCOPE');
    current=Object.freeze({...normalized,side:'BUY'});
+   boundDraft=draft;
    const pending=await pendingGuard.inspect(current);
    if(pending.status!=='PENDING_MATCH_ONLY')return result(
     pending.status==='DISABLED'?'DISABLED':'RECOVERY_REQUIRED');
@@ -57,6 +71,6 @@ export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readba
    try{if(await recovery.markUnknown(id)!==true)status='RECONCILIATION_REQUIRED';}catch{status='RECONCILIATION_REQUIRED';}
    return result(status,id);
   }catch{return result(held?'RECONCILIATION_REQUIRED':'PREFLIGHT_UNAVAILABLE');}
-  finally{current=null;busy=false;}
+  finally{current=null;boundDraft=null;busy=false;}
  }});
 }

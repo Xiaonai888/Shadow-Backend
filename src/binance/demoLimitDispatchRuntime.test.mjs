@@ -41,7 +41,8 @@ test('default disabled has no database, account, risk or exchange I/O',async()=>
 test('exact reserved claim and protection -> one durable authorization -> POST -> UNKNOWN',async()=>{
  const f=fixture();const result=await f.runtime.run(id);
  assert.deepEqual(result,{status:'ACKNOWLEDGED',executionAllowed:false,orderId:id});
- assert.equal(f.calls.filter(x=>x==='pending').length,1);
+ assert.equal(f.calls.filter(x=>x==='pending').length,2);
+ assert.equal(f.calls.filter(x=>x==='draft').length,1);
  assert.equal(f.calls.filter(x=>x==='authorize').length,1);
  assert.equal(f.calls.filter(x=>x==='post').length,1);
  assert.equal(f.calls.filter(x=>x==='unknown').length,1);
@@ -123,4 +124,50 @@ test('invalid dependency or order ID fails closed',async()=>{
  assert.throws(()=>createDemoLimitDispatchRuntime(),/INVALID_RUNTIME/);
  const f=fixture();assert.equal((await f.runtime.run('bad')).status,'INVALID_SCOPE');
  assert.deepEqual(f.calls,[]);
+});
+
+// Stage 202: no second trusted draft fetch after initial scope binding.
+test('one trusted draft snapshot is used across authorization and HTTP',async()=>{
+ const f=fixture();
+ let changed=false;
+ const original=f.flags.draft;
+ const actual=createDemoLimitDispatchRuntime({
+  client:{schema:()=>({rpc:async(name,args)=>{
+   assert.equal(name,'binance_bot_authorize_demo_limit_dispatch');
+   assert.equal(args.p_price,original.price);
+   return {data:true};
+  }})}, accountId,enabled:()=>true,clock:()=>1800000000000,
+  draftFor:async()=>{f.calls.push('draft');if(changed)throw Error('SECOND_DRAFT_FETCH');changed=true;return original;},
+  readback:async()=>row,
+  activeAccount:{current:async()=>({id:accountId})},
+  riskChecks:{beforeSubmission:async()=>true},
+  credentialsFor:async()=>({apiKey:'test',secret:'test'}),
+  recoveryStore:{pending:async()=>[pending],markUnknown:async()=>true},
+  fetcher:async(_url,opts)=>{
+   assert.equal(new URLSearchParams(opts.body).get('price'),original.price);
+   return {ok:true,json:async()=>({symbol:'BTCUSDT',clientOrderId:id,orderId:1})};
+  }
+ });
+ assert.equal((await actual.run(id)).status,'ACKNOWLEDGED');
+ assert.equal(f.calls.filter(x=>x==='draft').length,1);
+});
+test('pending state changing during readback blocks SQL authorization and POST',async()=>{
+ let changed=false,claims=0,posts=0,reads=0,unknowns=0;
+ const actual=createDemoLimitDispatchRuntime({
+  client:{schema:()=>({rpc:async()=>{claims++;return {data:true};}})},
+  accountId,enabled:()=>true,clock:()=>1800000000000,
+  draftFor:async()=>draft,
+  readback:async()=>{changed=true;return row;},
+  activeAccount:{current:async()=>({id:accountId})},
+  riskChecks:{beforeSubmission:async()=>true},
+  credentialsFor:async()=>({apiKey:'test',secret:'test'}),
+  recoveryStore:{pending:async()=>{reads++;return [{...pending,state:changed?'UNKNOWN':'RESERVED'}];},
+   markUnknown:async()=>{unknowns++;return true;}},
+  fetcher:async()=>{posts++;throw Error('SHOULD_NOT_POST');}
+ });
+ const outcome=await actual.run(id);
+ assert.equal(outcome.status,'RECONCILIATION_REQUIRED');
+ assert.equal(reads,2);assert.equal(claims,0);assert.equal(posts,0);
+ assert.equal(unknowns,1);
+ assert.equal((await actual.run(id)).status,'RECONCILIATION_REQUIRED');
 });
