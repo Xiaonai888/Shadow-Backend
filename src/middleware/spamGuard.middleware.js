@@ -6,6 +6,7 @@ import {
   reportGuardState,
 } from '../services/securityControlPlane.service.js'
 import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
+import { evaluateSpamGuardDual } from '../services/spamGuardDualRpc.service.js'
 
 const MAX_RESTRICTION_SECONDS = 7 * 24 * 60 * 60
 const DEFAULT_IP_FALLBACK_MULTIPLIER = 5
@@ -759,46 +760,66 @@ export function createSpamGuard({
       let effectiveGuardKey = identity.guardKey
       let effectiveIdentityType = identity.identityType
 
-      guardRpcCalls += 1
-      let result = await evaluateGuard({
-        guardKey: identity.guardKey,
-        scope: safeScope,
-        identity,
-        requestPath,
-        method: req.method,
-        threshold: safeThreshold,
-        windowSeconds: safeWindowSeconds,
-      })
-
-      if (
-        result?.allowed !== false
-        && canUseIpFallback(safeScope, identity)
-      ) {
-        const fallbackScope = `${safeScope}_ip_fallback`
-        const fallbackGuardKey = `ip:${identity.ipAddress}`
-
+      let result
+      if (process.env.SHADOW_SPAM_GUARD_DUAL_RPC_ENABLED === 'true' &&
+          canUseIpFallback(safeScope, identity) &&
+          Number.isSafeInteger(safeThreshold) && safeThreshold <= 1000000 &&
+          Number.isSafeInteger(safeWindowSeconds) && safeWindowSeconds <= 86400 &&
+          Number.isSafeInteger(safeIpFallbackMultiplier) && safeIpFallbackMultiplier <= 20) {
         guardRpcCalls += 1
-        const fallbackResult = await evaluateGuard({
-          guardKey: fallbackGuardKey,
-          scope: fallbackScope,
-          identity: {
-            ...identity,
-            accountId: '',
-          },
+        const combined = await evaluateSpamGuardDual({
+          db: supabase, guardKey: identity.guardKey, scope: safeScope, identity,
+          requestPath, method: req.method, threshold: safeThreshold,
+          windowSeconds: safeWindowSeconds,
+          ipFallbackMultiplier: safeIpFallbackMultiplier,
+        })
+        result = combined.result
+        effectiveScope = combined.scope
+        effectiveGuardKey = combined.guardKey
+        effectiveIdentityType = combined.identityType
+      } else {
+        guardRpcCalls += 1
+        result = await evaluateGuard({
+          guardKey: identity.guardKey,
+          scope: safeScope,
+          identity,
           requestPath,
           method: req.method,
-          threshold: Math.ceil(
-            safeThreshold * safeIpFallbackMultiplier
-          ),
+          threshold: safeThreshold,
           windowSeconds: safeWindowSeconds,
         })
 
-        if (fallbackResult?.allowed === false) {
-          result = fallbackResult
-          effectiveScope = fallbackScope
-          effectiveGuardKey = fallbackGuardKey
-          effectiveIdentityType = 'ip_fallback'
+        if (
+          result?.allowed !== false
+          && canUseIpFallback(safeScope, identity)
+        ) {
+          const fallbackScope = `${safeScope}_ip_fallback`
+          const fallbackGuardKey = `ip:${identity.ipAddress}`
+
+          guardRpcCalls += 1
+          const fallbackResult = await evaluateGuard({
+            guardKey: fallbackGuardKey,
+            scope: fallbackScope,
+            identity: {
+              ...identity,
+              accountId: '',
+            },
+            requestPath,
+            method: req.method,
+            threshold: Math.ceil(
+              safeThreshold * safeIpFallbackMultiplier
+            ),
+            windowSeconds: safeWindowSeconds,
+          })
+
+          if (fallbackResult?.allowed === false) {
+            result = fallbackResult
+            effectiveScope = fallbackScope
+            effectiveGuardKey = fallbackGuardKey
+            effectiveIdentityType = 'ip_fallback'
+          }
         }
+
       }
 
       markHealthy()
