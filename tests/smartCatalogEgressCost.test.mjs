@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { enrichSmartAdCandidates } from '../src/services/smartAdCatalog.service.js'
+
+process.env.SUPABASE_URL = 'https://example.supabase.co'
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-only-key'
+
+const { enrichSmartAdCandidates } = await import(
+  '../src/services/smartAdCatalog.service.js'
+)
+
 import { evaluateSmartAdEligibility } from '../src/services/smartAdEligibility.service.js'
 
 const NOW = Date.parse('2026-12-28T10:00:00Z')
