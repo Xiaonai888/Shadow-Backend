@@ -3,8 +3,27 @@ import assert from 'node:assert/strict';
 import {reviewExecutionClaimEvidence} from './demoExecutionClaimEvidence.mjs';
 import {createExecutionRestartReview} from './demoExecutionRestartReview.mjs';
 import {createExecutionOfflineBoundary} from './demoExecutionOfflineBoundary.mjs';
-const draft=Object.freeze({accountId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',id:'shd_'+'a'.repeat(32),symbol:'BTCUSDT',side:'BUY'});
-const row=Object.freeze({account_id:draft.accountId,id:draft.id,symbol:draft.symbol,side:draft.side,state:'UNKNOWN',executionAllowed:false,retryAllowed:false,releaseAllowed:false});
+
+const draft=Object.freeze({
+  accountId:'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+  id:'shd_'+'a'.repeat(32),
+  symbol:'BTCUSDT',
+  side:'BUY',
+  quantity:'0.001'
+});
+
+const row=Object.freeze({
+  account_id:draft.accountId,
+  id:draft.id,
+  symbol:draft.symbol,
+  side:draft.side,
+  quantity:draft.quantity,
+  state:'UNKNOWN',
+  executionAllowed:false,
+  retryAllowed:false,
+  releaseAllowed:false
+});
+
 test('exact unresolved claim is held, never executable',()=>{
   const r=reviewExecutionClaimEvidence({draft,claim:row});
   assert.equal(r.accepted,true);assert.equal(r.executionAllowed,false);assert.equal(r.retryAllowed,false);
