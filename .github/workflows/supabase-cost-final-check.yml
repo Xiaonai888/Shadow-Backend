@@ -32,7 +32,10 @@ jobs:
       - name: Check Backend Syntax
         run: |
           node --check server.js
-          find src -type f \( -name "*.js" -o -name "*.mjs" \) -print0 | xargs -0 -r -n 1 node --check
+          find src -type f \( -name "*.js" -o -name "*.mjs" -o -name "*.cjs" \) -print0 | xargs -0 -r -n 1 node --check
+
+      - name: Reader Account Access Cache and Safety Tests
+        run: node --test test/accountLifecycle.test.cjs
 
       - name: Reading Session and Event Queue Regression
         run: node --test tests/taskCenterOverviewRouteContract.test.mjs
