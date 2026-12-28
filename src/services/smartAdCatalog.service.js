@@ -27,6 +27,42 @@ function uniqueIds(values) {
   return [...new Set(values.filter(Boolean).map(String))]
 }
 
+// Opt-in only after sql/20261228_smart_ad_first_preview_images_v1.sql
+// has been installed. This prevents a missing RPC from increasing ordinary
+// Supabase API traffic on existing deployments.
+function usePreviewRpc() {
+  return process.env.SHADOW_SMART_AD_PREVIEW_RPC_ENABLED === 'true'
+}
+
+async function readPreviewSlides(db, storyIds) {
+  if (!storyIds.length) return []
+  if (usePreviewRpc()) {
+    const result = await db.rpc('smart_ad_first_preview_images_v1', { p_story_ids: storyIds })
+    if (result.error) throw new Error(`Smart Ad preview images: ${result.error.message}`)
+    const rows = check(result, 'Smart Ad preview images')
+    const requestedIds = new Set(storyIds.map(String))
+    const seen = new Set()
+    if (!Array.isArray(rows) || rows.length > storyIds.length) {
+      throw new Error('Invalid Smart Ad preview image response')
+    }
+    for (const row of rows) {
+      const id = String(row?.story_id || '')
+      if (!requestedIds.has(id) || seen.has(id) || typeof row?.image_url !== 'string' || !row.image_url) {
+        throw new Error('Invalid Smart Ad preview image response')
+      }
+      seen.add(id)
+    }
+    return rows
+  }
+  // Keep the original selection behavior until the SQL migration is installed.
+  const result = await db.from('story_carousel_slides')
+    .select('story_id,image_url,sort_order')
+    .in('story_id', storyIds)
+    .eq('is_active', true)
+    .order('sort_order', { ascending: true })
+  return check(result, 'Smart Ad slide images')
+}
+
 export function toSmartAdCatalogRecord(story, episode, author, slide, eligibility) {
   return {
     story_id: String(story.id),
@@ -62,16 +98,13 @@ export async function enrichSmartAdCandidates(stories, { db = supabase, now = Da
   const authorIds = uniqueIds(stories.map((story) => story.author_id))
   const [episodeResult, slidesResult, authorsResult] = await Promise.all([
     db.rpc('smart_ad_episode_summaries_v1', { p_story_ids: storyIds }),
-    includeMedia
-      ? db.from('story_carousel_slides').select('story_id,image_url,sort_order')
-        .in('story_id', storyIds).eq('is_active', true).order('sort_order', { ascending: true })
-      : Promise.resolve({ data: [], error: null }),
+    includeMedia ? readPreviewSlides(db, storyIds) : Promise.resolve([]),
     includeMedia && authorIds.length
       ? db.from('author_pages').select('id,page_name,page_username,avatar_url').in('id', authorIds)
       : Promise.resolve({ data: [], error: null }),
   ])
   const episodes = check(episodeResult, 'Smart Ad episode summaries')
-  const slides = check(slidesResult, 'Smart Ad slide images')
+  const slides = slidesResult
   const authors = check(authorsResult, 'Smart Ad author information')
   const episodeMap = new Map(episodes.map((entry) => [String(entry.story_id), entry]))
   const authorMap = new Map(authors.map((entry) => [String(entry.id), entry]))
