@@ -45,7 +45,79 @@ test('router exposes only list, details and permission-gated restore', () => {
     const requireAdmin = () => {};
     const requireRecoveryPermission = () => {};
     createDeletedAccountsRouter({ express: { Router: () => router }, lifecycle: service({ data: null }), requireAdmin, requireRecoveryPermission, getVerifiedAdminId: () => 'admin-1' });
-    assert.equal(registrations[0][1], requireAdmin);
+    assert.ok(registrations.every(registration => registration.includes(requireAdmin)), 'every route must require admin');
     assert.deepEqual(registrations.filter(x => x[0] !== 'use').map(x => x.slice(0, 2)), [['get', '/'], ['get', '/:recordId'], ['post', '/:recordId/restore']]);
-    assert.equal(registrations.find(x => x[0] === 'post')[2], requireRecoveryPermission);
+    const restoreRoute = registrations.find(x => x[0] === 'post');
+    assert.ok(restoreRoute.includes(requireRecoveryPermission));
+    assert.ok(restoreRoute.indexOf(requireAdmin) < restoreRoute.indexOf(requireRecoveryPermission));
+});
+
+
+test('GET access cache dedupes concurrent and repeated calls, expires after two seconds', async () => {
+    let clock = 100000;
+    const calls = [];
+    const lifecycle = createAccountLifecycleService({ rpc: async (name, args) => {
+        calls.push({name, args});
+        await Promise.resolve();
+        return {data: true};
+    } }, { now: () => clock });
+    assert.deepEqual(await Promise.all(Array.from({length: 20}, () => lifecycle.canAccessCached(userId))), Array(20).fill(true));
+    assert.equal(calls.length, 1);
+    assert.equal(await lifecycle.canAccessCached(userId), true);
+    assert.equal(calls.length, 1);
+    clock += 2001;
+    assert.equal(await lifecycle.canAccessCached(userId), true);
+    assert.equal(calls.length, 2);
+});
+
+test('GET denied access is not cached, and a later fresh denial clears a positive read cache', async () => {
+    let status = true, calls = 0;
+    const lifecycle = createAccountLifecycleService({ rpc: async () => { calls++; return {data: status}; } });
+    assert.equal(await lifecycle.canAccessCached(userId), true);
+    assert.equal(await lifecycle.canAccessCached(userId), true);
+    assert.equal(calls, 1);
+    status = false;
+    assert.equal(await lifecycle.canAccess(userId), false);
+    assert.equal(await lifecycle.canAccessCached(userId), false);
+    assert.equal(await lifecycle.canAccessCached(userId), false);
+    assert.equal(calls, 4);
+});
+
+test('failed GET access checks fail closed, are never cached, and can retry', async () => {
+    let calls = 0;
+    const lifecycle = createAccountLifecycleService({ rpc: async () => {
+        calls++;
+        return calls === 1 ? {error: {code: 'XX000'}} : {data: true};
+    } });
+    await assert.rejects(lifecycle.canAccessCached(userId), {status: 503});
+    assert.equal(await lifecycle.canAccessCached(userId), true);
+    assert.equal(calls, 2);
+});
+
+test('guard checks POST directly but can cache GET after verified identity', async () => {
+    let fresh = 0, cached = 0;
+    const lifecycle = {
+        async canAccess() { fresh++; return true; },
+        async canAccessCached() { cached++; return true; },
+    };
+    const guard = createAccountLifecycleGuard({lifecycle, getVerifiedUserId: req => req.user.id});
+    const response = {status(){return this;},json(){return this;}};
+    let nextCount = 0;
+    await guard.middleware({method:'GET',user:{id:userId}},response,()=>nextCount++);
+    await guard.middleware({method:'POST',user:{id:userId}},response,()=>nextCount++);
+    assert.equal(cached, 1);
+    assert.equal(fresh, 1);
+    assert.equal(nextCount, 2);
+});
+
+test('restore invalidates cached permissions, without caching negative access', async () => {
+    let calls = 0;
+    const lifecycle = createAccountLifecycleService({rpc: async (name)=>{
+        if (name === 'shadow_reader_account_access') { calls++; return {data: true}; }
+        return {data: 1};
+    }});
+    await lifecycle.canAccessCached(userId);
+    await lifecycle.restore('1', 'admin-1');
+    await lifecycle.canAccessCached(userId);
+    assert.equal(calls, 2);
 });

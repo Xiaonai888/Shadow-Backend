@@ -84,23 +84,27 @@ export async function requireUser(req, res, next) {
         message: 'Reader session is invalid or expired',
       })
     }
-    try {
-  const allowed = await accountLifecycle.canAccess(decoded.user_id)
 
-  if (!allowed) {
-    return res.status(403).json({
-      ok: false,
-      code: 'ACCOUNT_ACCESS_DISABLED',
-      message: 'Account is no longer active',
-    })
-  }
-} catch {
-  return res.status(503).json({
-    ok: false,
-    code: 'ACCOUNT_LIFECYCLE_UNAVAILABLE',
-    message: 'Account verification is temporarily unavailable',
-  })
-}
+    try {
+      // Cache only idempotent GET access checks. Mutations recheck the database.
+      const allowed = req.method === 'GET'
+        ? await accountLifecycle.canAccessCached(decoded.user_id)
+        : await accountLifecycle.canAccess(decoded.user_id)
+
+      if (!allowed) {
+        return res.status(403).json({
+          ok: false,
+          code: 'ACCOUNT_ACCESS_DISABLED',
+          message: 'Account is no longer active',
+        })
+      }
+    } catch {
+      return res.status(503).json({
+        ok: false,
+        code: 'ACCOUNT_LIFECYCLE_UNAVAILABLE',
+        message: 'Account verification is temporarily unavailable',
+      })
+    }
 
     const now = Math.floor(Date.now() / 1000)
 
