@@ -2,16 +2,15 @@ import {createSharedRecovery} from './sharedRecovery.mjs';
 import {createFillProbe} from './fillProbe.mjs';
 import {createRecoveryCredentials} from './recoveryCredentials.mjs';
 import {createRecoveryMarket} from './recoveryMarket.mjs';
-// Explicit invocation only; never called by GET or a new scheduler.
-// Do NOT enable atomicProtectiveRelease until SQL 118 passes staging verification.
+// Explicit invocation only. All settlement switches remain off by default.
 export function createRecoveryRuntime({client,vault,enabled=()=>false,fetcher=fetch,
- clock=Date.now,atomicProtectiveRelease=false}){
- if(typeof atomicProtectiveRelease!=='boolean')throw Error('INVALID_PROTECTIVE_RELEASE_CONFIG');
+ clock=Date.now,atomicProtectiveRelease=false,terminalPartialLedgerEnabled=false,
+ terminalPartialSettlementEnabled=false,terminalPartialSellEnabled=false}){
+ if(typeof enabled!=='function'||[atomicProtectiveRelease,terminalPartialLedgerEnabled,terminalPartialSettlementEnabled,terminalPartialSellEnabled].some(v=>typeof v!=='boolean'))throw Error('INVALID_RECOVERY_CONFIG');
  const recovery=createSharedRecovery({client,probe:createFillProbe({fetcher,clock}),
-  credentialsFor:createRecoveryCredentials({client,vault}),
-  marketFor:createRecoveryMarket({fetcher,clock}),clock,atomicProtectiveRelease});
+ credentialsFor:createRecoveryCredentials({client,vault}),marketFor:createRecoveryMarket({fetcher,clock}),clock,atomicProtectiveRelease,terminalPartialLedgerEnabled,terminalPartialSettlementEnabled,terminalPartialSellEnabled});
  return Object.freeze({async run(){try{
   if(enabled()!==true)return {status:'DISABLED',executionAllowed:false};
-  const r=await recovery.run();return {status:r.status,executionAllowed:false};
+  const r=await recovery.run();return {status:r.status,executionAllowed:false,...(r.reviewStatus?{reviewStatus:r.reviewStatus}:{})};
  }catch{return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}}});
 }
