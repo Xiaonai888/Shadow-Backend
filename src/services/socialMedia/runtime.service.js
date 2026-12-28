@@ -1,6 +1,9 @@
 import { createSocialPromotionRuntime, socialPromotionRuntimeConfig } from './socialPromotionRuntimeGuard.service.js'
 import { promotionDiagnostics } from './promotionDiagnosticsInstance.service.js'
-const onError=({code})=>console.error('SOCIAL_PROMOTION_RUNTIME_ERROR',/^SOCIAL_[A-Z0-9_]{1,90}$/.test(code||'')?code:'SOCIAL_RUNTIME_UNKNOWN')
+import { createRuntimeDiagnosticsReporter } from './promotionDiagnosticsRuntimeReporter.service.js'
+const report=createRuntimeDiagnosticsReporter(promotionDiagnostics.runtime)
+let diagnosticTimer=null
+const onError=({code})=>{console.error('SOCIAL_PROMOTION_RUNTIME_ERROR',/^SOCIAL_[A-Z0-9_]{1,90}$/.test(code||'')?code:'SOCIAL_RUNTIME_UNKNOWN');report(code)}
 const enabled=()=>socialPromotionRuntimeConfig(process.env).enabled
 const sharedEnabled=()=>enabled()&&process.env.SHARED_PROMOTION_UPDATE_TODAY_ENABLED==='true'
 const runtime=createSocialPromotionRuntime({onError,async initialize(){
@@ -31,5 +34,5 @@ const runtime=createSocialPromotionRuntime({onError,async initialize(){
   const integration=integrationModule.createSocialPromotionIntegration({db,decryptToken:vaultModule.decryptSocialToken,prepareMedia,sharedEnabled,onError})
   return schedulerModule.createSocialPromotionScheduler({db,integration,enabled,onError})
 }})
-export const startSocialPromotionScheduler=()=>{promotionDiagnostics.lifecycle.start();return runtime.start()}
-export const stopSocialPromotionScheduler=()=>{runtime.stop();return promotionDiagnostics.lifecycle.stop()}
+export const startSocialPromotionScheduler=()=>{promotionDiagnostics.lifecycle.start();if(!diagnosticTimer){diagnosticTimer=setInterval(()=>{const config=socialPromotionRuntimeConfig(process.env);report(!config.enabled?config.code:!sharedEnabled()?'SOCIAL_SHARED_DISABLED':runtime.isStarted()?'SOCIAL_RUNTIME_READY':'SOCIAL_RUNTIME_NOT_STARTED')},60000);diagnosticTimer.unref?.()}return runtime.start()}
+export const stopSocialPromotionScheduler=()=>{if(diagnosticTimer)clearInterval(diagnosticTimer);diagnosticTimer=null;runtime.stop();return promotionDiagnostics.lifecycle.stop()}
