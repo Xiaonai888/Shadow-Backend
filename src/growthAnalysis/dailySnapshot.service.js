@@ -2,8 +2,10 @@ import { GROWTH_POLICY, validateCompletedDay, yesterday, shiftDay } from './grow
 import { normalizeReaderMetrics } from './readerMetrics.service.js'
 import { createDailyGrowthAggregator } from './dailyAggregation.service.js'
 
+import {createContentTrafficService,normalizeContentTraffic} from './contentTraffic.service.js'
+
 const TABLE = 'shadow_growth_daily_snapshots'
-const FIELDS = 'snapshot_date,captured_at,source,coverage,history_method,partial_reason,lookback_days,active_readers,registrations,new_readers,returning_readers,recovered_readers,unclassified_readers,recovered_7_29,recovered_30_89,recovered_90_plus'
+const FIELDS = 'snapshot_date,captured_at,source,coverage,history_method,partial_reason,lookback_days,active_readers,registrations,new_readers,returning_readers,recovered_readers,unclassified_readers,recovered_7_29,recovered_30_89,recovered_90_plus,content_traffic'
 
 export function growthError(code, stage, dbCode) {
   return Object.assign(new Error(code), {code, stage, ...(typeof dbCode === 'string' ? {dbCode} : {})})
@@ -61,13 +63,14 @@ function decode(row, day) {
   if (!row || row.snapshot_date !== day || typeof row.captured_at !== 'string' || !Number.isFinite(Date.parse(row.captured_at)))
     throw growthError('GROWTH_INVALID_SNAPSHOT','snapshot_read')
   const metrics = normalizeReaderMetrics({...row,date:row.snapshot_date},day)
-  return Object.freeze({date:day,captured_at:row.captured_at,reader_metrics:metrics,coverage:metrics.coverage})
+  return Object.freeze({date:day,captured_at:row.captured_at,reader_metrics:metrics,coverage:metrics.coverage,content_traffic:row.content_traffic == null ? null : normalizeContentTraffic(row.content_traffic,day)})
 }
 
 // Instantiate once in trusted worker. Reads never trigger writes.
-export function createDailySnapshotService({db,clock=Date.now,aggregator}={}) {
+export function createDailySnapshotService({db,clock=Date.now,aggregator,contentTraffic}={}) {
   if (typeof db?.from !== 'function') throw new TypeError('GROWTH_DB_REQUIRED')
   const source = aggregator ?? createDailyGrowthAggregator({db,clock})
+  const content = contentTraffic ?? (aggregator ? null : createContentTrafficService({db,clock}))
   const task = createGrowthTask('snapshot_capture',clock)
   const readTask = createGrowthTask('snapshot_read',clock)
   async function read(day,signal) {
@@ -79,13 +82,13 @@ export function createDailySnapshotService({db,clock=Date.now,aggregator}={}) {
     return task(day,async signal=>{
       const prior=await read(day,signal)
       if (prior) return Object.freeze({status:'existing',snapshot:prior})
-      const result=await source.aggregate(day)
+      const [result, extra]=await Promise.all([source.aggregate(day),content ? content.read(day) : null])
       if (signal.aborted) throw growthError('GROWTH_TIMEOUT','snapshot_capture')
       const {date,...metrics}=normalizeReaderMetrics(result?.reader_metrics,day)
       validateCompletedDay(date,clock())
       // Insert only. Concurrent workers cannot overwrite an existing snapshot;
       // read back the authoritative row, not the locally computed candidate.
-      await checkedGrowthQuery(db.from(TABLE).upsert({snapshot_date:date,...metrics},
+      await checkedGrowthQuery(db.from(TABLE).upsert({snapshot_date:date,...metrics,...(extra ? {content_traffic:normalizeContentTraffic(extra,day)} : {})},
         {onConflict:'snapshot_date',ignoreDuplicates:true}),'snapshot_insert',signal)
       const saved=await read(day,signal)
       if (!saved) throw growthError('GROWTH_SNAPSHOT_NOT_PERSISTED','snapshot_capture')
