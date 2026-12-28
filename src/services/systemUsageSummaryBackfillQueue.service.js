@@ -35,15 +35,16 @@ export function createSystemUsageSummaryBackfillQueue({ refresh, onError = () =>
     active = day
     try {
       const result = await refresh({ day, maxArchiveReads: SYSTEM_USAGE_AUTO_ARCHIVE_BATCH })
-      if (result?.status === 'deferred') {
-        // Round-robin: one incomplete day cannot block the other days.
+      if (result?.status === 'deferred' || result?.status === 'busy') {
+        // DB contention is transient. Requeue behind the other days; never
+        // retry in the same 15-minute slot and never exceed the 14-day cap.
         queued.add(day)
       }
       return { ...result, day }
     } catch (error) {
       // No tight retry loop. The existing morning/afternoon discovery will
       // enqueue again if needed; the saved verified prefix remains intact.
-      onError(day, error)
+      try { onError(day, error) } catch { /* A diagnostic failure must not stop the queue. */ }
       return { status: 'error', day }
     } finally { active = null }
   }

@@ -1,14 +1,17 @@
 import { getDatabaseIoReport } from './databaseIoMonitor.service.js'
 import { getDatabaseIoArchiveState } from './databaseIoHistory.service.js'
-import { readDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
+import { readCachedDatabaseIoObject } from './databaseIoArchiveStorage.service.js'
 import { databaseIoDay, compactDatabaseIoInterval, summarizeDatabaseIoDay } from './databaseIoDailySummary.service.js'
 
 const DAY = 86400000
 const OFFSET = 7 * 3600000
 const TTL = 10 * 60000
+const MAX_PENDING = 2
 const METRICS = ['calls','rows','exec_ms','read_bytes','hit_bytes','dirty_bytes','written_bytes','temp_read_bytes','temp_written_bytes','wal_bytes']
 const cache = new Map()
-let pending = null
+// Separate ranges must not be confused with one global in-flight request.
+// Bound independent loads to avoid an R2 burst from repeated admin refreshes.
+const pending = new Map()
 let retryAfter = 0
 const blank = () => Object.fromEntries(METRICS.map(k => [k, null]))
 function add(total, row) {
@@ -73,8 +76,12 @@ async function loadArchive(range, live, dates) {
   for (const day of dates) {
     let archive = null, status = failed ? 'not_checked' : 'missing'
     if (!failed) {
-      try { archive = await readDatabaseIoObject(`database-io/v1/daily/${day}.json.gz`); status = archive ? 'available' : 'missing' }
-      catch { failed = true; status = 'unavailable' }
+      try {
+        // The archive writer continues to use fresh, uncached reads. Only this
+        // read-only report uses the shared bounded 60s cache/single-flight.
+        archive = await readCachedDatabaseIoObject(`database-io/v1/daily/${day}.json.gz`)
+        status = archive ? 'available' : 'missing'
+      } catch { failed = true; status = 'unavailable' }
     }
     try { days.push(summarizeDay(day,archive,live,range,status)) }
     catch { failed = true; days.push(summarizeDay(day,null,live,range,'invalid')) }
@@ -89,16 +96,20 @@ export function getDatabaseIoView(range) {
   const now = Date.now()
   for (const [k,v] of cache) if (v.until <= now) cache.delete(k)
   const entry = cache.get(key)
+  // Refresh LRU position of a popular range rather than evicting it first.
+  if (entry) { cache.delete(key); cache.set(key, entry) }
   let summary = entry?.value || combine(dates.map(day=>summarizeDay(day,null,live,range,archive.configured?'not_checked':'not_configured')),range)
   let archiveReadStatus = entry?.value?.archive_read_status || (archive.configured?'pending':'not_configured')
-  if (archive.configured && !entry && !pending && now >= retryAfter) {
+  if (archive.configured && !entry && !pending.has(key) && pending.size < MAX_PENDING && now >= retryAfter) {
     const work = loadArchive(range,live,dates).then(value=>{
       if (cache.size >= 3) cache.delete(cache.keys().next().value)
       cache.set(key,{value,until:Date.now()+(value.archive_read_status==='partial'?60000:TTL)})
-    }).catch(()=>{ retryAfter=Date.now()+60000 }).finally(()=>{ if (pending===work) pending=null })
-    pending=work
+    }).catch(()=>{ retryAfter=Date.now()+60000 }).finally(()=>{ if (pending.get(key)===work) pending.delete(key) })
+    pending.set(key,work)
   }
-  if (archive.configured && !entry && !pending && now < retryAfter) archiveReadStatus='backoff'
+  if (archive.configured && !entry && !pending.has(key)) {
+    archiveReadStatus = now < retryAfter ? 'backoff' : 'pending'
+  }
   const last = [...report.intervals].reverse().find(i=>Date.parse(i.to)<=range.to && Date.parse(i.from)>=range.from && i.totals)
   const top = (last?.top_queries || []).slice().sort((a,b)=>b.read_bytes-a.read_bytes).slice(0,10)
   return { mode:'monitoring_only', range:{from:new Date(range.from).toISOString(),to:new Date(range.to).toISOString()}, state:report.state, archive, archive_read_status:archiveReadStatus, ...summary, disk_io_balance_percent:null, top_queries_latest_interval:top, latest_query_interval:last?{from:last.from,to:last.to,status:last.status}:null, interpretation:{buffer_read:'PostgreSQL buffer reads; OS cache may satisfy some reads.',buffer_write:'Statement-attributed buffer writes; excludes other writers.',wal:'WAL generated, not physical disk writes.',cache:'PostgreSQL shared-buffer hit rate for retained statements.',feature:'Candidate feature inferred from known SQL identifiers.',coverage:'Full intervals only, assigned to their ending day; cross-midnight intervals can include activity from the previous day. Missing periods are not zero. Historical view contains aggregates; top queries are from the latest retained in-memory interval only.'} }

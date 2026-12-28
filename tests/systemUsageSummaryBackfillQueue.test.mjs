@@ -77,3 +77,28 @@ test('failures do not tight-loop or block other days; rediscovery can retry',asy
 test('queue memory cap and invalid date validation',async()=>{
   const q=createSystemUsageSummaryBackfillQueue({refresh:async()=>({status:'saved'})});for(let i=1;i<=14;i++)assert.equal(q.enqueue(`2026-12-${String(i).padStart(2,'0')}`),true);assert.equal(q.enqueue('2026-12-15'),false);assert.throws(()=>q.enqueue('2026-02-30'),/date/);await q.tick(start);assert.equal(q.enqueue('2026-12-15'),true)
 })
+
+test('busy daily refresh is retried once on a later slot, after other queued days',async()=>{
+  const calls=[]
+  const q=createSystemUsageSummaryBackfillQueue({refresh:async options=>{
+    calls.push(options)
+    return {status:calls.length===1?'busy':'saved'}
+  }})
+  q.enqueue(day);q.enqueue('2026-12-11')
+  assert.equal((await q.tick(start)).status,'busy')
+  assert.equal((await q.tick(start+1)).status,'idle')
+  await q.tick(start+tickMs)
+  await q.tick(start+2*tickMs)
+  assert.deepEqual(calls.map(x=>x.day),[day,'2026-12-11',day])
+  assert.ok(calls.every(x=>x.maxArchiveReads===4))
+})
+
+test('logging failure cannot break queue or increase request attempts',async()=>{
+  let attempts=0
+  const q=createSystemUsageSummaryBackfillQueue({refresh:async()=>{attempts++;throw Error('offline')},onError:()=>{throw Error('logger failed')}})
+  q.enqueue(day)
+  assert.deepEqual(await q.tick(start),{status:'error',day})
+  assert.equal((await q.tick(start+100)).status,'idle')
+  assert.equal(attempts,1)
+  assert.equal(q.enqueue(day),true)
+})

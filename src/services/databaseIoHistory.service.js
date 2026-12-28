@@ -3,7 +3,8 @@ import { databaseIoDay, databaseIoDayRange, databaseIoIntervalId, mergeDatabaseI
 
 const PREFIX = 'database-io/v1'
 let pending = null, lastSaved = null, lastError = null, failures = 0, retryAfter = 0
-let reading = false
+const historyPending = new Map()
+const MAX_HISTORY_PENDING = 4
 const dailyKey = day => `${PREFIX}/daily/${day}.json.gz`
 const detailKey = (day, id) => `${PREFIX}/detail/${day}/${id}.json.gz`
 
@@ -35,21 +36,31 @@ export async function archiveDatabaseIoInterval(interval) {
   try { return await pending } finally { pending = null }
 }
 
+async function loadDailyHistory(dates) {
+  const result = []
+  for (const day of dates) {
+    try {
+      const record = await readCachedDatabaseIoObject(dailyKey(day))
+      result.push(record ? { status: 'available', ...summarizeDatabaseIoDay(record) } : { day, status: 'missing' })
+    } catch { result.push({ day, status: 'unavailable' }); break }
+  }
+  return { status: result.length === dates.length && result.every(row => row.status === 'available') ? 'available' : 'partial', days: result, requested_days: dates, archive: getDatabaseIoArchiveState() }
+}
+
 export async function getDatabaseIoDailyHistory(days = 7) {
   const dates = databaseIoDayRange(days)
   if (!databaseIoArchiveConfigured()) return { status: 'not_configured', days: [] }
-  if (reading) return { status: 'busy', days: [] }
-  reading = true
-  const result = []
-  try {
-    for (const day of dates) {
-      try {
-        const record = await readCachedDatabaseIoObject(dailyKey(day))
-        result.push(record ? { status: 'available', ...summarizeDatabaseIoDay(record) } : { day, status: 'missing' })
-      } catch { result.push({ day, status: 'unavailable' }); break }
-    }
-    return { status: result.length === dates.length && result.every(row => row.status === 'available') ? 'available' : 'partial', days: result, requested_days: dates, archive: getDatabaseIoArchiveState() }
-  } finally { reading = false }
+  // An identical concurrent admin request now joins the same read; it never
+  // receives the previous synthetic 'busy' response. Different ranges use
+  // the shared, size-bounded object cache, without suppressing either report.
+  const key = dates.join(',')
+  const existing = historyPending.get(key)
+  if (existing) return structuredClone(await existing)
+  if (historyPending.size >= MAX_HISTORY_PENDING) return loadDailyHistory(dates)
+  const task = loadDailyHistory(dates)
+  historyPending.set(key,task)
+  try { return structuredClone(await task) }
+  finally { if (historyPending.get(key) === task) historyPending.delete(key) }
 }
 
 export async function getDatabaseIoArchivedInterval(from, to) {
