@@ -1,4 +1,4 @@
-// Bounded, process-local read cache. Only reads share promises; writes and
+// Bounded process-local read cache. Only reads share promises; writes and
 // authorization remain outside this helper. Invalidation detaches old loads
 // so a completed pre-mutation request cannot repopulate an invalidated entry.
 export function createCoalescedReadCache({ ttlMs, maxEntries, maxPending, batchSize = 1 }) {
@@ -31,6 +31,10 @@ export function createCoalescedReadCache({ ttlMs, maxEntries, maxPending, batchS
     for (const key of unique) {
       const entry = cache.get(key)
       if (entry && entry.expiresAt > now) {
+        // LRU: frequently read keys should not be evicted by cold keys.
+        // This preserves read cache hit rate without increasing the RAM cap.
+        cache.delete(key)
+        cache.set(key, entry)
         requests.set(key, Promise.resolve(entry.value))
         continue
       }
@@ -38,7 +42,7 @@ export function createCoalescedReadCache({ ttlMs, maxEntries, maxPending, batchS
       if (pending.has(key)) requests.set(key, pending.get(key))
       else missing.push(key)
     }
-    // Register all missing keys synchronously before any database I/O starts.
+    // Register missing keys synchronously before database I/O starts.
     // A shared query fetches at most batchSize keys. At capacity, untracked
     // keys still load normally but cannot add memory or repopulate a cache.
     let previous = Promise.resolve()

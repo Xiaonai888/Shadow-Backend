@@ -12,132 +12,79 @@ function numberValue(value) {
 }
 
 function getCambodiaBoundaries(date = new Date()) {
-  const cambodiaDate = new Date(
-    date.getTime() + CAMBODIA_OFFSET_MS
-  )
+  const cambodiaDate = new Date(date.getTime() + CAMBODIA_OFFSET_MS)
   const year = cambodiaDate.getUTCFullYear()
   const month = cambodiaDate.getUTCMonth()
   const day = cambodiaDate.getUTCDate()
 
   return {
-    todayStartIso: new Date(
-      Date.UTC(year, month, day) -
-        CAMBODIA_OFFSET_MS
-    ).toISOString(),
-    monthStartIso: new Date(
-      Date.UTC(year, month, 1) -
-        CAMBODIA_OFFSET_MS
-    ).toISOString(),
+    todayStartIso: new Date(Date.UTC(year, month, day) - CAMBODIA_OFFSET_MS).toISOString(),
+    monthStartIso: new Date(Date.UTC(year, month, 1) - CAMBODIA_OFFSET_MS).toISOString(),
   }
 }
 
-async function sumDiamondField({
-  authorId,
-  field,
-  from,
-  to = '',
-}) {
-  let query = supabase
+// A single month query contains the today's subset. Never cache mutable
+// earnings, change earning-status filters or estimate a payout from diamonds.
+// With includeMonthUsd=false, keep the smaller today-only projection.
+async function readDiamondIncome({ authorId, todayStartIso, monthStartIso, includeMonthUsd, db }) {
+  const query = db
     .from('author_earnings')
-    .select(field)
+    .select(includeMonthUsd
+      ? 'created_at,author_earned_diamonds,author_net_payout_usd'
+      : 'author_earned_diamonds')
     .eq('author_id', authorId)
     .eq('currency', 'diamond')
     .in('source_type', AUTHOR_INCOME_SOURCE_TYPES)
     .neq('earning_status', 'void')
-    .gte('created_at', from)
-
-  if (to) {
-    query = query.lt('created_at', to)
-  }
+    .gte('created_at', includeMonthUsd ? monthStartIso : todayStartIso)
 
   const { data, error } = await query
-
   if (error) throw error
 
-  return (data || []).reduce(
-    (total, item) =>
-      total + numberValue(item?.[field]),
-    0
-  )
+  const todayStart = Date.parse(todayStartIso)
+  let todayDiamonds = 0
+  let thisMonthUsd = 0
+  for (const item of data || []) {
+    if (!includeMonthUsd || Date.parse(item?.created_at) >= todayStart) {
+      todayDiamonds += numberValue(item?.author_earned_diamonds)
+    }
+    if (includeMonthUsd) thisMonthUsd += numberValue(item?.author_net_payout_usd)
+  }
+  return { todayDiamonds, thisMonthUsd }
 }
 
 function giftQuantity(metadata) {
   if (!metadata) return 1
-
   if (typeof metadata === 'string') {
-    try {
-      return Math.max(
-        1,
-        numberValue(JSON.parse(metadata)?.quantity)
-      )
-    } catch {
-      return 1
-    }
+    try { return Math.max(1, numberValue(JSON.parse(metadata)?.quantity)) }
+    catch { return 1 }
   }
-
-  return Math.max(
-    1,
-    numberValue(metadata.quantity)
-  )
+  return Math.max(1, numberValue(metadata.quantity))
 }
 
-async function getMonthlyGiftCount(
-  authorId,
-  monthStartIso
-) {
-  const { data, error } = await supabase
+async function getMonthlyGiftCount(authorId, monthStartIso, db) {
+  const { data, error } = await db
     .from('author_story_notifications')
     .select('metadata')
     .eq('author_id', authorId)
     .eq('type', 'gift')
     .gte('created_at', monthStartIso)
-
   if (error) throw error
-
-  return (data || []).reduce(
-    (total, item) =>
-      total + giftQuantity(item.metadata),
-    0
-  )
+  return (data || []).reduce((total, item) => total + giftQuantity(item.metadata), 0)
 }
 
 export async function getAuthorProfileSummary(
   authorId,
-  {
-    includeMonthUsd = true,
-  } = {}
+  { includeMonthUsd = true, db = supabase, now = () => new Date() } = {}
 ) {
-  const {
-    todayStartIso,
-    monthStartIso,
-  } = getCambodiaBoundaries()
-
-  const [
-    todayDiamonds,
-    thisMonthUsd,
-    monthlyGifts,
-  ] = await Promise.all([
-    sumDiamondField({
-      authorId,
-      field: 'author_earned_diamonds',
-      from: todayStartIso,
-    }),
-    includeMonthUsd
-      ? sumDiamondField({
-          authorId,
-          field: 'author_net_payout_usd',
-          from: monthStartIso,
-        })
-      : Promise.resolve(0),
-    getMonthlyGiftCount(
-      authorId,
-      monthStartIso
-    ),
+  const { todayStartIso, monthStartIso } = getCambodiaBoundaries(now())
+  const [income, monthlyGifts] = await Promise.all([
+    readDiamondIncome({ authorId, todayStartIso, monthStartIso, includeMonthUsd, db }),
+    getMonthlyGiftCount(authorId, monthStartIso, db),
   ])
-
   return {
-    today_diamonds: todayDiamonds,
-    this_month_usd: thisMonthUsd,
+    today_diamonds: income.todayDiamonds,
+    this_month_usd: income.thisMonthUsd,
     monthly_gifts: monthlyGifts,
   }
 }

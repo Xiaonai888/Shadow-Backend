@@ -66,3 +66,22 @@ test('missing rows are not silently cached as successful', async () => {
   await assert.rejects(cache.readMany(['a'], async () => new Map(), 0), /Incomplete/)
   assert.deepEqual(await cache.readMany(['a'], rows, 1), rows(['a']))
 })
+test('hot keys use LRU eviction, avoiding unnecessary database calls', async () => {
+  const cache = make({ maxEntries: 2 }); let calls = 0
+  const load = async keys => { calls++; return rows(keys) }
+  await cache.readMany(['a'], load, 0) // DB
+  await cache.readMany(['b'], load, 1) // DB
+  await cache.readMany(['a'], load, 2) // cache hit: promote a
+  await cache.readMany(['c'], load, 3) // DB: evicts b, not hot a
+  await cache.readMany(['a'], load, 4) // hit
+  await cache.readMany(['b'], load, 5) // DB
+  assert.equal(calls, 4) // FIFO prior behavior would execute five DB loads.
+})
+test('hot-key promotion never extends the configured TTL', async () => {
+  const cache = make({ maxEntries: 2 }); let calls = 0
+  const load = async keys => { calls++; return rows(keys) }
+  await cache.readMany(['a'], load, 0)
+  await cache.readMany(['a'], load, 99)
+  await cache.readMany(['a'], load, 100)
+  assert.equal(calls, 2)
+})
