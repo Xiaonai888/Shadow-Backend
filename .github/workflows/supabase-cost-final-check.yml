@@ -44,6 +44,13 @@ jobs:
         run: |
           node --test tests/boostReaderInterestCache.test.mjs tests/adminBoostInsightsCache.test.mjs
 
+      - name: Smart PDF Ownership Cost and Payment Safety Regression
+        run: |
+          node --test \
+            src/tests/authorStorePdfOwnership.test.mjs \
+            src/tests/smartPdfOwnershipBatch.test.mjs \
+            src/tests/smartPdfIntegration.validation.test.mjs
+
       - name: Character SEO Test
         run: node --test tests/authorCharacterSeoPublisher.test.mjs
 
