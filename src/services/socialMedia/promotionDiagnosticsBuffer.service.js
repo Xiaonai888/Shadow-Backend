@@ -13,9 +13,9 @@ export function createPromotionDiagnosticsBuffer({writeBatch,clock=Date.now}={})
       if(event.traceId){if(traces.length<300)traces.push(event);else overflow++;}
       if(event.status==='success')return true;
       const existing=groups.get(event.key);
-      if(existing){existing.count++;existing.last=event;return true;}
+      if(existing){existing.count++;existing.last=event;if(event.jobId&&!existing.samples.some(v=>v.jobId===event.jobId)){existing.samples.push(event);if(existing.samples.length>3)existing.samples.shift();}return true;}
       if(groups.size>=L.groups){overflow++;return false;}
-      groups.set(event.key,{key:event.key,count:1,first:event,last:event});return true;
+      groups.set(event.key,{key:event.key,count:1,first:event,last:event,samples:[event]});return true;
     } catch {return false;}
   }
   async function flush(){
