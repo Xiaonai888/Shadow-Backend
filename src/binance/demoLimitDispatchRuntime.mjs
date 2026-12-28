@@ -3,18 +3,32 @@ import {createLimitTestnetSubmit} from './demoLimitTestnetSubmit.mjs';
 import {buildLimitWireContract} from './demoRiskLimitWireContract.mjs';
 import {createOrderRecoveryStore} from './orderRecoveryStore.mjs';
 import {normalizeStagingTimeoutDraft} from './demoStagingTimeoutMatch.mjs';
+import {createDemoLimitDispatchPendingGuard} from './demoLimitDispatchPendingGuard.mjs';
 
 // Internal testnet-only dispatch of an existing protected LIMIT reservation.
 // Never creates reservations, retries POST, releases claims or schedules work.
-export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readback,activeAccount,riskChecks,credentialsFor,enabled=()=>false,fetcher=fetch,clock=Date.now}={}){
- if(typeof activeAccount?.current!=='function'||typeof riskChecks?.beforeSubmission!=='function'||typeof credentialsFor!=='function'||typeof enabled!=='function')throw Error('INVALID_RUNTIME');
+export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readback,activeAccount,riskChecks,credentialsFor,enabled=()=>false,fetcher=fetch,clock=Date.now,recoveryStore}={}){
+ if(typeof client?.schema!=='function'||typeof accountId!=='string'||
+    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(accountId)||
+    typeof draftFor!=='function'||typeof readback!=='function'||
+    typeof activeAccount?.current!=='function'||typeof riskChecks?.beforeSubmission!=='function'||
+    typeof credentialsFor!=='function'||typeof enabled!=='function'||
+    (recoveryStore!==undefined&&(typeof recoveryStore?.pending!=='function'||
+      typeof recoveryStore?.markUnknown!=='function')))throw Error('INVALID_RUNTIME');
  const account=accountId.toLowerCase();
  const active=()=>{try{return enabled()===true;}catch{return false;}};
- const recovery=createOrderRecoveryStore(client);
- const authorize=createDemoLimitDispatchAuthorization({client,accountId:account,draftFor,readback,enabled:active});
+ const recovery=recoveryStore??createOrderRecoveryStore(client);
+ const pendingGuard=createDemoLimitDispatchPendingGuard({store:recovery,enabled:active});
  let current=null,busy=false,held=false;
  const result=(status,orderId)=>Object.freeze({status,executionAllowed:false,...(orderId?{orderId}:{})});
- const check=async()=>active()&&(await activeAccount.current())?.id===account&&active()&&await riskChecks.beforeSubmission(current)===true&&active();
+ const check=async()=>{
+  try{return active()&&(await activeAccount.current())?.id?.toLowerCase()===account&&
+    active()&&current!==null&&await riskChecks.beforeSubmission(current)===true&&active();}
+  catch{return false;}
+ };
+ const authorize=createDemoLimitDispatchAuthorization({client,accountId:account,
+  draftFor,readback,enabled:active,beforeClaim:async draft=>
+    current!==null&&draft.id===current.id&&draft.accountId?.toLowerCase()===account&&await check()});
  const submit=createLimitTestnetSubmit({accountId:account,fetcher,clock,enabled:active,authorizationFor:async wire=>{
   if(!await check())return null;
   const auth=await authorize(wire);
@@ -31,6 +45,9 @@ export function createDemoLimitDispatchRuntime({client,accountId,draftFor,readba
    const normalized=normalizeStagingTimeoutDraft(draft,account);
    if(normalized.id!==id)return result('INVALID_SCOPE');
    current=Object.freeze({...normalized,side:'BUY'});
+   const pending=await pendingGuard.inspect(current);
+   if(pending.status!=='PENDING_MATCH_ONLY')return result(
+    pending.status==='DISABLED'?'DISABLED':'RECOVERY_REQUIRED');
    if(!await check())return result('RISK_BLOCKED');
    const credentials=await credentialsFor(account);
    if(!await check())return result('RISK_BLOCKED');

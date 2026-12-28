@@ -9,11 +9,12 @@ const deny=status=>Object.freeze({status,executionAllowed:false,dispatchAuthoriz
 // The caller supplies a trusted server-side draft and DB readback, never a
 // browser-authored draft. SQL 193 must also be reviewed/granted separately.
 export function createDemoLimitDispatchAuthorization({
-  client,accountId,draftFor,readback,enabled=()=>false
+  client,accountId,draftFor,readback,enabled=()=>false,beforeClaim
 }={}) {
   if(typeof client?.schema!=='function'||!UUID.test(accountId??'')||
      typeof draftFor!=='function'||typeof readback!=='function'||
-     typeof enabled!=='function')throw Error('INVALID_DISPATCH_AUTHORIZATION_DEPENDENCIES');
+     typeof enabled!=='function'||(beforeClaim!==undefined&&typeof beforeClaim!=='function'))
+    throw Error('INVALID_DISPATCH_AUTHORIZATION_DEPENDENCIES');
   const account=accountId.toLowerCase();
   const attempted=new Set();
   const active=()=>{try{return enabled()===true;}catch{return false;}};
@@ -34,6 +35,11 @@ export function createDemoLimitDispatchAuthorization({
       const row=await readback(draft);
       if(!active()||!matchesProtectedExecution(draft,row))
         return deny('RESERVATION_MISMATCH');
+      // Runtime can revoke permission after the async readback and before the
+      // irreversible one-shot SQL claim. A claim is not an HTTP permit.
+      if(beforeClaim!==undefined &&
+         ((await beforeClaim(Object.freeze(structuredClone(draft)),expected))!==true || !active()))
+        return deny('RISK_BLOCKED');
       const key=`${account}:${expected.newClientOrderId}`;
       if(attempted.has(key))return deny('RECONCILIATION_REQUIRED');
       if(!active())return deny('DISABLED');
