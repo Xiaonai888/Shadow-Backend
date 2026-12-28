@@ -40,6 +40,10 @@ jobs:
       - name: Reading Session and Event Queue Regression
         run: node --test tests/taskCenterOverviewRouteContract.test.mjs
 
+      - name: Reader Interest Cache and Admin Boost Insights Regression
+        run: |
+          node --test tests/boostReaderInterestCache.test.mjs tests/adminBoostInsightsCache.test.mjs
+
       - name: Character SEO Test
         run: node --test tests/authorCharacterSeoPublisher.test.mjs
 
