@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPromotionDiagnosticsRuntime} from './promotionDiagnosticsRuntime.service.js';
+import {observePromotionSelection} from './promotionDiagnosticsSelection.service.js';
+import {observePromotionRpc} from './promotionDiagnosticsRpc.service.js';
+test('off, non-update, grouping and expiry',async()=>{let now=Date.now();const writes=[];const runtime=createPromotionDiagnosticsRuntime({clock:()=>now,db:{rpc:async(n,a)=>{if(a?.p_batch)writes.push(a.p_batch);return {data:{enabled:true,expiresAt:new Date(now+1000).toISOString()}}}}});const job={kind:'update',id:'job-1',language:'kh'};const observer=observePromotionSelection({runtime,job});assert.equal(observer.entered(),false);await runtime.refresh();assert.equal(observePromotionSelection({runtime,job:{...job,kind:'other'}}).entered(),false);observer.failed({code:'23505'});observer.failed({code:'23505'});observer.failed({code:'42501'});now+=1001;assert.equal(observer.entered(),false);await runtime.stop();assert.equal(writes[0].groups.length,2);assert.equal(writes[0].groups[0].count,2);});
+test('RPC observation preserves result and exception even if observer fails',async()=>{const result={error:{code:'42501',message:'secret'}};const opts={trace(){throw Error('observer')},stage:'selection_v9'};assert.equal(await observePromotionRpc({...opts,call:async()=>result}),result);const err=Error('original');await assert.rejects(observePromotionRpc({...opts,call:async()=>{throw err}}),e=>e===err);});
