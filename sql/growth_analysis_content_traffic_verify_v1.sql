@@ -1,0 +1,3 @@
+SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='public' AND (table_name,column_name) IN (('episodes','first_published_at'),('episodes','story_id'),('stories','author_id'),('anonymous_visitor_sessions','first_seen_at'),('anonymous_visitor_sessions','referrer'),('anonymous_visitor_sessions','is_suspected_bot')) ORDER BY 1,2;
+SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND tablename IN ('episodes','anonymous_visitor_sessions','users') AND indexdef ~ 'first_published_at|first_seen_at|created_at';
+SELECT to_regprocedure('public.get_shadow_growth_content_traffic_v1(date)') IS NOT NULL AS rpc_exists;
