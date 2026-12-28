@@ -17,6 +17,8 @@ import { createDestinationDeliveryStore } from './destinationDeliveryStore.servi
 import { createDestinationDeliveryWorker } from './destinationDeliveryWorker.service.js'
 import { createDestinationEditStore } from './destinationEditStore.service.js'
 import { createDestinationEditWorker } from './destinationEditWorker.service.js'
+import { createSharedPromotionSelectionStore } from '../socialMedia/sharedPromotionSelectionStore.service.js'
+import { promotionDiagnostics } from '../socialMedia/promotionDiagnosticsInstance.service.js'
 
 export function createPromotionIntegrationV2({db,queue,source,candidates,token,onError=()=>{},safeCoverUrl=null,reliabilityEnabled=false,recovery=null,slotAlert=null}){
   if(safeCoverUrl){
@@ -48,7 +50,7 @@ export function createPromotionIntegrationV2({db,queue,source,candidates,token,o
     }
     return baseValidator.validate(job,...args)
   }}
-    const destinationStore=createDestinationDeliveryStore(db)
+  const destinationStore=createDestinationDeliveryStore(db)
   const deliveryWorker=createDestinationDeliveryWorker({store:destinationStore,validator,token,onError})
   const destinationEditWorker=createDestinationEditWorker({store:createDestinationEditStore(db),validator,token,onError})
   const destinationDue=new Map()
@@ -78,8 +80,9 @@ export function createPromotionIntegrationV2({db,queue,source,candidates,token,o
     destinationDue.set(language,next)
     return {next,problem}
   }}
-  const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError,stageDestinations})
+  const sharedSelectionBridge=promotionDiagnostics.selectionBridge({store:createSharedPromotionSelectionStore(db),enabled:()=>process.env.SHARED_PROMOTION_UPDATE_TODAY_ENABLED==='true',onError})
+  const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError,stageDestinations,sharedSelectionBridge})
   const editWorker=createPromotionEditWorkerV2({queue:updateQueue,token,onError})
   const reliability=reliabilityEnabled?createPromotionReliabilityV2({db,onError,execute:createPromotionSlotExecutorV2({db,source:dataSource,storySource:source,queue:optionalQueue,messageBuilder,onError})}):null
-    return {reliability,recovery:priority?.recovery,slotAlert,supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,destinations,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
+  return {reliability,recovery:priority?.recovery,slotAlert,supports:language=>['km','en'].includes(language),prepare,optional,completion,worker,editWorker,updateQueue,destinations,slots:promotionSlotsV2,nextSlot:nextPromotionSlotV2}
 }

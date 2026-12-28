@@ -1,7 +1,8 @@
 import { createSocialPromotionRuntime, socialPromotionRuntimeConfig } from './socialPromotionRuntimeGuard.service.js'
-
+import { promotionDiagnostics } from './promotionDiagnosticsInstance.service.js'
 const onError=({code})=>console.error('SOCIAL_PROMOTION_RUNTIME_ERROR',/^SOCIAL_[A-Z0-9_]{1,90}$/.test(code||'')?code:'SOCIAL_RUNTIME_UNKNOWN')
 const enabled=()=>socialPromotionRuntimeConfig(process.env).enabled
+const sharedEnabled=()=>enabled()&&process.env.SHARED_PROMOTION_UPDATE_TODAY_ENABLED==='true'
 const runtime=createSocialPromotionRuntime({onError,async initialize(){
   const [dbModule,integrationModule,schedulerModule,mediaModule,vaultModule,r2Module,memoryModule]=await Promise.all([
     import('../../config/supabase.js'),
@@ -27,8 +28,8 @@ const runtime=createSocialPromotionRuntime({onError,async initialize(){
       return {...admission,allowed:admission.allowed===true&&!admission.active_manga_upload}
     }
   })
-  const integration=integrationModule.createSocialPromotionIntegration({db,decryptToken:vaultModule.decryptSocialToken,prepareMedia})
+  const integration=integrationModule.createSocialPromotionIntegration({db,decryptToken:vaultModule.decryptSocialToken,prepareMedia,sharedEnabled,onError})
   return schedulerModule.createSocialPromotionScheduler({db,integration,enabled,onError})
 }})
-export const startSocialPromotionScheduler=()=>runtime.start()
-export const stopSocialPromotionScheduler=()=>runtime.stop()
+export const startSocialPromotionScheduler=()=>{promotionDiagnostics.lifecycle.start();return runtime.start()}
+export const stopSocialPromotionScheduler=()=>{runtime.stop();return promotionDiagnostics.lifecycle.stop()}

@@ -1,7 +1,6 @@
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const terminal=new Set(['queued','existing','invalid','disabled','stale_rule','invalid_slot','daily_limit','ineligible','duplicate','duplicate_caption','empty'])
 const grace=15*60000
-
 export function createSocialPromotionScheduler({db,integration,enabled,clock=Date.now,onError=()=>{},setTimer=setTimeout,clearTimer=clearTimeout}={}){
   if(!db?.rpc||!integration?.plan||!integration?.runWorker||typeof enabled!=='function'||typeof clock!=='function'||typeof onError!=='function'||typeof setTimer!=='function'||typeof clearTimer!=='function')throw new TypeError('SOCIAL_SCHEDULER_DEPENDENCIES')
   let running=false,timer=null,started=false,wakePending=false
@@ -41,7 +40,10 @@ export function createSocialPromotionScheduler({db,integration,enabled,clock=Dat
       }
       if(data.due.length===0&&!data.hasWork)nextDelay=120000
       return {state:'ok',planned,worker}
-    }catch{report('POLL');return {state:'failed'}}finally{running=false}
+    }catch{report('POLL');return {state:'failed'}}finally{
+      try{if(enabled()&&(started||generation===0)&&typeof integration.runShared==='function')await integration.runShared()}catch{report('SHARED')}
+      running=false
+    }
   }
   function schedule(owner=generation,delay=nextDelay){
     if(!started||owner!==generation)return
