@@ -1,0 +1,23 @@
+name: Promotion Diagnostics Final Verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Diagnostics regression tests
+        run: node --test src/services/socialMedia/promotionDiagnostics*.test.mjs
+      - name: Shared promotion regression tests
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(src/services/socialMedia/sharedPromotion*.test.mjs)
+          if ((${#files[@]})); then node --test "${files[@]}"; else echo 'No matching shared promotion tests'; fi
