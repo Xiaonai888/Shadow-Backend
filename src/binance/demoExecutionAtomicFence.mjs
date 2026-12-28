@@ -9,7 +9,7 @@ export function createExecutionAtomicFence({client,enabled=()=>false}={}) {
   if(!client||typeof enabled!=='function')throw Error('INVALID_DEPENDENCY');
   const claim=createExecutionAtomicClaimAdapter({client,enabled});
   const read=createExecutionClaimReadback({client});
-  const active=()=>{try{return enabled()===true;}catch{return false;}};
+  const active=()=>{try{return enabled()===true;}catch{return false;};};
   let busy=false;
   return Object.freeze({
     capabilities:Object.freeze({submit:false,retry:false,release:false,realTrading:false}),
@@ -24,8 +24,9 @@ export function createExecutionAtomicFence({client,enabled=()=>false}={}) {
         if(!active())return result('RECONCILIATION_REQUIRED');
         if(reservation.status!=='RESERVATION_PERSISTED_HELD')return result(reservation.status);
         const row=await read(intent);
-        if(!active()||row===null)return result('RECONCILIATION_REQUIRED');
-        // Confirmed reservation is still NOT permission to submit.
+        if(!active()||row===null||row.state!=='RESERVED')return result('RECONCILIATION_REQUIRED');
+        // UNKNOWN is unresolved and remains held, but must never be described
+        // as a freshly verified RESERVED claim after an atomic write.
         return result('ATOMIC_RESERVATION_VERIFIED_HELD');
       }catch{return result('RECONCILIATION_REQUIRED');}
       finally{busy=false;}
