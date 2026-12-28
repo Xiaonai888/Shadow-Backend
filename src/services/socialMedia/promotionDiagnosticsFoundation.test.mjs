@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createPromotionDiagnosticsBuffer} from './promotionDiagnosticsBuffer.service.js';
+import {diagnosticsSettings,diagnosticsActive} from './promotionDiagnosticsConfig.service.js';
+import {diagnosticEvent} from './promotionDiagnosticsEvent.service.js';
+import {createPromotionDiagnosticsStore} from './promotionDiagnosticsStore.service.js';
+const event={source:'update_today',stage:'selection',code:'RPC_FAILED',reason:'permission_denied',status:'failed'};
+test('default off and auto expiry',async()=>{let now=0;const b=createPromotionDiagnosticsBuffer({clock:()=>now,writeBatch:async()=>{throw Error('unexpected')}});assert.equal(b.record(event),false);b.setSettings(diagnosticsSettings(true,now));now=86400000;assert.equal(b.record(event),false);await b.stop();});
+test('group repeated errors and separate reasons',async()=>{let batch;const b=createPromotionDiagnosticsBuffer({writeBatch:async x=>{batch=x}});b.setSettings(diagnosticsSettings(true));for(let i=0;i<100;i++)b.record(event);b.record({...event,reason:'timeout'});await b.stop();assert.equal(batch.groups.length,2);assert.equal(batch.groups[0].count,100);});
+test('bounded buffer reports overflow',async()=>{let batch;const b=createPromotionDiagnosticsBuffer({writeBatch:async x=>{batch=x}});b.setSettings(diagnosticsSettings(true));for(let i=0;i<105;i++)b.record({...event,reason:'reason_'+i});await b.stop();assert.equal(batch.groups.length,100);assert.equal(batch.overflow,5);});
+test('raw payload ignored',()=>{const e=diagnosticEvent({...event,token:'secret',message:'secret'});assert.ok(!JSON.stringify(e).includes('secret'));assert.equal(diagnosticEvent({...event,source:'manual'}),null);});
+test('failed flush retains counters',async()=>{let fail=true,batch;const b=createPromotionDiagnosticsBuffer({writeBatch:async x=>{if(fail)throw Error();batch=x}});b.setSettings(diagnosticsSettings(true));b.record(event);assert.equal(await b.flush(),false);b.record(event);fail=false;await b.stop();assert.equal(batch.groups[0].count,2);});
+test('settings fail closed and store errors propagate',async()=>{assert.equal(diagnosticsActive({enabled:true}),false);const s=createPromotionDiagnosticsStore({rpc:async()=>({error:{code:'x'}})});await assert.rejects(s.readSettings(),/DIAGNOSTICS_STORAGE_FAILED/);});
