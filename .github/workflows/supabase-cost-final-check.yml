@@ -80,6 +80,12 @@ jobs:
             tests/authorProfileSummaryCost.test.mjs \
             tests/coalescedReadCache.test.mjs
 
+      - name: Advertisement and Slides Cache Safety and Cost Regression
+        run: |
+          node --test \
+            tests/advertisementResponseCacheCost.test.mjs \
+            tests/slidesResponseCacheBounds.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
