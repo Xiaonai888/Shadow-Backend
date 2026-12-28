@@ -9,8 +9,8 @@ export function createPromotionDiagnosticsBuffer({writeBatch,clock=Date.now}={})
       if(!diagnosticsActive(settings,clock())) return false;
       const event=diagnosticEvent(input,clock()); if(!event)return false;
       const ck=JSON.stringify([event.stage,event.status]);
-      if(counters.has(ck)||counters.size<200){const c=counters.get(ck)||{stage:event.stage,status:event.status,count:0};c.count++;counters.set(ck,c);}
-      if(event.traceId&&traces.length<300)traces.push(event);
+      if(counters.has(ck)||counters.size<200){const c=counters.get(ck)||{stage:event.stage,status:event.status,count:0};c.count++;counters.set(ck,c);}else overflow++;
+      if(event.traceId){if(traces.length<300)traces.push(event);else overflow++;}
       if(event.status==='success')return true;
       const existing=groups.get(event.key);
       if(existing){existing.count++;existing.last=event;return true;}
@@ -25,5 +25,5 @@ export function createPromotionDiagnosticsBuffer({writeBatch,clock=Date.now}={})
     const batch=retry;
     inflight=Promise.resolve().then(()=>writeBatch(batch)).then(()=>{retry=null;return true;},()=>false).finally(()=>{inflight=null;});return inflight;
   }
-  return {record,flush,setSettings(value){settings=value;if(diagnosticsActive(settings,clock())&&!timer){timer=setInterval(()=>{void flush();if(!diagnosticsActive(settings,clock())&&!groups.size&&!overflow&&!counters.size&&!traces.length){clearInterval(timer);timer=null;}},L.flushMs);timer.unref?.();}else if(!diagnosticsActive(settings,clock()))void flush();},stop(){if(timer)clearInterval(timer);timer=null;settings=null;return (async()=>{if(!await flush())return false;return flush();})();}};
+  return {record,flush,setSettings(value){settings=value;if(diagnosticsActive(settings,clock())&&!timer){timer=setInterval(()=>{void flush();if(!diagnosticsActive(settings,clock())&&!groups.size&&!overflow&&!counters.size&&!traces.length&&!retry&&!inflight){clearInterval(timer);timer=null;}},L.flushMs);timer.unref?.();}else if(!diagnosticsActive(settings,clock()))void flush();},stop(){if(timer)clearInterval(timer);timer=null;settings=null;return (async()=>{if(!await flush())return false;return flush();})();}};
 }
