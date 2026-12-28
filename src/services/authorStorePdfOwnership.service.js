@@ -1,13 +1,16 @@
 import { supabase } from '../config/supabase.js'
 
 const MAX_PRODUCTS = 30
+// Internal, server-only recommendation lookups may inspect two batches at once.
+// Checkout and public ownership endpoints retain the original 30-product limit.
+const MAX_RECOMMENDATION_PRODUCTS = 60
 const PDF_PAYMENT_WINDOW_MS = 15 * 60 * 1000
 const PAID_STATUSES = new Set(['confirmed', 'preparing', 'shipped', 'completed'])
 const ENDED_STATUSES = new Set(['cancelled', 'canceled', 'rejected', 'refunded', 'failed', 'amount_mismatch', 'expired'])
 
-function normalizedIds(values) {
-  if (!Array.isArray(values) || !values.length || values.length > MAX_PRODUCTS) {
-    const error = new Error('Select between 1 and 30 products.')
+function normalizedIds(values, maximum = MAX_PRODUCTS) {
+  if (!Array.isArray(values) || !values.length || values.length > maximum) {
+    const error = new Error(`Select between 1 and ${maximum} products.`)
     error.statusCode = 400
     throw error
   }
@@ -43,26 +46,17 @@ function pdfPendingDeadline(order) {
 }
 
 function isSharedAbaOrder(order) {
-  return String(
-    order?.request_payload?.payment_method || ''
-  ).toLowerCase() === 'aba_payment_link'
+  return String(order?.request_payload?.payment_method || '').toLowerCase() === 'aba_payment_link'
 }
 
 function needsSharedAbaReview(order, now) {
   if (!isSharedAbaOrder(order)) return false
-
   const status = String(order?.status || '').toLowerCase()
-  const paymentStatus = String(
-    order?.payment_status || ''
-  ).toLowerCase()
-
+  const paymentStatus = String(order?.payment_status || '').toLowerCase()
   if (paymentStatus !== 'pending') return false
-
   if (status === 'expired') return true
   if (status !== 'waiting_payment') return false
-
   const deadline = pdfPendingDeadline(order)
-
   return Number.isFinite(deadline) && deadline <= now
 }
 
@@ -73,14 +67,14 @@ function isUnverifiedExpiredOrder(order, now) {
   return Number.isFinite(deadline) && deadline <= now
 }
 
-export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
+async function loadAuthorStorePdfOwnership(buyerId, rawProductIds, maxProducts) {
   const userId = String(buyerId || '').trim()
   if (!userId) {
     const error = new Error('Sign in required.')
     error.statusCode = 401
     throw error
   }
-  const ids = normalizedIds(rawProductIds)
+  const ids = normalizedIds(rawProductIds, maxProducts)
   const { data: products, error: productsError } = await supabase
     .from('author_store_products')
     .select('id, product_type')
@@ -103,6 +97,9 @@ export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
   if (!pdfIds.size) return [...state.values()]
 
   const activeIds = [...pdfIds]
+  // The original per-30 order cap stays unchanged for checkout. A 60-item
+  // recommendation lookup receives a proportional cap, never a smaller one.
+  const orderLimit = 300 * Math.ceil(ids.length / MAX_PRODUCTS)
   const [grantsResult, ordersResult] = await Promise.all([
     supabase
       .from('author_store_reader_downloads')
@@ -115,7 +112,7 @@ export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
       .eq('buyer_id', userId)
       .in('items.product_id', activeIds)
       .order('created_at', { ascending: false })
-      .limit(300),
+      .limit(orderLimit),
   ])
   if (grantsResult.error) throw grantsResult.error
   if (ordersResult.error) throw ordersResult.error
@@ -151,7 +148,6 @@ export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
       && String(linkedOrder.pdf_unlock_status || '').toLowerCase() === 'unlocked')
 
     const ownedOrder = linkedOrderIsValid ? linkedOrder : paidOrder
-
     if (grant && ownedOrder) {
       state.set(id, {
         ...state.get(id),
@@ -167,29 +163,31 @@ export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
       })
     } else {
       const pending = itemOrders.find((order) => {
-  if (needsSharedAbaReview(order, now)) return true
-
-  if (
-    ENDED_STATUSES.has(
-      String(order.status || '').toLowerCase()
-    )
-  ) return false
-
-  return !isUnverifiedExpiredOrder(order, now)
-})
-
-if (pending) {
-  state.set(id, {
-    ...state.get(id),
-    state: needsSharedAbaReview(pending, now)
-      ? 'payment_recheck_required'
-      : 'checking_payment',
-    ...normalizeOrder(pending),
-  })
-}
+        if (needsSharedAbaReview(order, now)) return true
+        if (ENDED_STATUSES.has(String(order.status || '').toLowerCase())) return false
+        return !isUnverifiedExpiredOrder(order, now)
+      })
+      if (pending) {
+        state.set(id, {
+          ...state.get(id),
+          state: needsSharedAbaReview(pending, now) ? 'payment_recheck_required' : 'checking_payment',
+          ...normalizeOrder(pending),
+        })
+      }
     }
   }
   return [...state.values()]
+}
+
+// Public and checkout callers remain strictly limited to 30 product IDs.
+export async function getAuthorStorePdfOwnership(buyerId, rawProductIds) {
+  return loadAuthorStorePdfOwnership(buyerId, rawProductIds, MAX_PRODUCTS)
+}
+
+// Internal use by Smart PDF recommendation/delivery only. No cache: payment
+// and ownership state must be rechecked on every selection and at checkout.
+export async function getSmartPdfRecommendationOwnership(buyerId, rawProductIds) {
+  return loadAuthorStorePdfOwnership(buyerId, rawProductIds, MAX_RECOMMENDATION_PRODUCTS)
 }
 
 export function authorStorePdfCheckoutDecision(states) {

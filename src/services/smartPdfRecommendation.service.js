@@ -1,5 +1,8 @@
 import { supabase } from '../config/supabase.js'
-import { getAuthorStorePdfOwnership } from './authorStorePdfOwnership.service.js'
+import {
+  getAuthorStorePdfOwnership,
+  getSmartPdfRecommendationOwnership,
+} from './authorStorePdfOwnership.service.js'
 import { getDiscoverPromotionWindow } from './discoverPromotionLanguageRotation.service.js'
 import { getSmartPdfCatalogCount, readSmartPdfCandidatePage } from './smartPdfCatalog.service.js'
 import { SMART_PDF_POLICY, normalizeSmartPdfLanguage } from './smartPdfPolicy.service.js'
@@ -57,9 +60,15 @@ export async function getSmartPdfRecommendationCandidates({
   })
   if (!readerId) return { ...base, candidates: ranked.slice(0, take), scanned }
   const results = []
-  for (let offset = 0; offset < ranked.length && results.length < take; offset += SMART_PDF_POLICY.ownershipBatchSize) {
-    const batch = ranked.slice(offset, offset + SMART_PDF_POLICY.ownershipBatchSize)
-    const states = await getAuthorStorePdfOwnership(String(readerId), batch.map((item) => item.product_id))
+  // Most readers need only 30 products. If this first group cannot fill the
+  // requested slots, resolve the remaining <= 60 in one internal lookup.
+  const firstSize = Math.min(SMART_PDF_POLICY.ownershipBatchSize, ranked.length)
+  for (let offset = 0; offset < ranked.length && results.length < take;) {
+    const firstBatch = offset === 0
+    const batch = firstBatch ? ranked.slice(0, firstSize) : ranked.slice(offset)
+    const states = firstBatch
+      ? await getAuthorStorePdfOwnership(String(readerId), batch.map((item) => item.product_id))
+      : await getSmartPdfRecommendationOwnership(String(readerId), batch.map((item) => item.product_id))
     const permitted = new Set(states.filter((item) => item.product_type === 'pdf' && item.state === 'available')
       .map((item) => String(item.product_id)))
     for (const item of batch) {
@@ -67,6 +76,7 @@ export async function getSmartPdfRecommendationCandidates({
       results.push(item)
       if (results.length >= take) break
     }
+    offset += batch.length
   }
   return { ...base, candidates: results, scanned }
 }

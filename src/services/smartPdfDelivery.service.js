@@ -1,5 +1,8 @@
 import { supabase } from '../config/supabase.js'
-import { getAuthorStorePdfOwnership } from './authorStorePdfOwnership.service.js'
+import {
+  getAuthorStorePdfOwnership,
+  getSmartPdfRecommendationOwnership,
+} from './authorStorePdfOwnership.service.js'
 import { readSmartPdfCandidatePage, getSmartPdfCatalogCount } from './smartPdfCatalog.service.js'
 import { currentSmartPdfCampaignWindow, priceSmartPdfCandidate, buildSmartPdfCampaignResponse } from './smartPdfCampaign.service.js'
 import { readSmartPdfRecentExposure, readSmartPdfExposureTotals } from './smartPdfExposure.service.js'
@@ -65,9 +68,15 @@ export async function selectSmartPdfPromotion({
       if (offer) chosen.push(offer)
     }
   } else {
-    for (let offset = 0; offset < ordered.length && chosen.length < SMART_PDF_POLICY.maxRecommendations; offset += SMART_PDF_POLICY.ownershipBatchSize) {
-      const batch = ordered.slice(offset, offset + SMART_PDF_POLICY.ownershipBatchSize)
-      const states = await getAuthorStorePdfOwnership(readerId, batch.map((item) => item.product_id))
+    const firstSize = Math.min(SMART_PDF_POLICY.ownershipBatchSize, ordered.length)
+    for (let offset = 0; offset < ordered.length && chosen.length < SMART_PDF_POLICY.maxRecommendations;) {
+      const firstBatch = offset === 0
+      const batch = firstBatch ? ordered.slice(0, firstSize) : ordered.slice(offset)
+      const states = firstBatch
+        ? await getAuthorStorePdfOwnership(readerId, batch.map((item) => item.product_id))
+        : await getSmartPdfRecommendationOwnership(readerId, batch.map((item) => item.product_id))
+      // Preserve existing delivery semantics: only purchased products are hidden.
+      // Payment pending/recovery items are intentionally handled by checkout guards.
       const visible = new Set((Array.isArray(states) ? states : [])
         .filter((item) => item.product_type === 'pdf' && item.state !== 'purchased')
         .map((item) => String(item.product_id)))
@@ -78,6 +87,7 @@ export async function selectSmartPdfPromotion({
         chosen.push(offer)
         if (chosen.length >= SMART_PDF_POLICY.maxRecommendations) break
       }
+      offset += batch.length
     }
   }
   if (currentSmartPdfCampaignWindow().rotation_key !== window.rotation_key) {
