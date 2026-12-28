@@ -74,6 +74,12 @@ jobs:
             tests/telegramPromotionEmptyEditCache.test.mjs \
             tests/telegramPromotionPrepareBackoff.test.mjs
 
+      - name: Duplicate DB Read and Author Income Summary Regression
+        run: |
+          node --test \
+            tests/authorProfileSummaryCost.test.mjs \
+            tests/coalescedReadCache.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
