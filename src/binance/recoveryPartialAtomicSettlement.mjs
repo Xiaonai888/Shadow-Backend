@@ -5,8 +5,8 @@ const ID=/^shd_[0-9a-f]{32}$/;
 const SYMBOL=/^[A-Z0-9]{2,16}USDT$/;
 const denied=status=>Object.freeze({status,executionAllowed:false,safeToRelease:false});
 
-export function createPartialAtomicSettlement({client,enabled=()=>false}={}){
- if(typeof client?.schema!=='function'||typeof enabled!=='function')
+export function createPartialAtomicSettlement({client,enabled=()=>false,sellEnabled=()=>false}={}){
+ if(typeof client?.schema!=='function'||typeof enabled!=='function'||typeof sellEnabled!=='function')
   throw Error('INVALID_SETTLEMENT_CONFIG');
  const attempted=new Set();let busy=false;
  const active=()=>{try{return enabled()===true;}catch{return false;}};
@@ -20,21 +20,20 @@ export function createPartialAtomicSettlement({client,enabled=()=>false}={}){
    ledger?.status!=='PARTIAL_LEDGER_RECORDED_HELD'||
    ledger.executionAllowed!==false||ledger.safeToRelease!==false)
    return denied('RECONCILIATION_REQUIRED');
-  // Even if another application incorrectly grants service_role EXECUTE,
-  // this JS boundary never releases a partially filled SELL.
-  if(reservation.side==='SELL')return denied('PARTIAL_SELL_REVIEW_REQUIRED');
+  const allowed=()=>{try{return active()&&(reservation.side!=='SELL'||sellEnabled()===true);}catch{return false;}};
+  if(!allowed())return denied('PARTIAL_SELL_REVIEW_REQUIRED');
   const key=`${reservation.account_id.toLowerCase()}:${reservation.id}`;
   if(attempted.has(key)||attempted.size>=1000)return denied('RECONCILIATION_REQUIRED');
   attempted.add(key);busy=true; // before RPC; a timeout may mean committed.
   try{
-   if(!active())return denied('RECONCILIATION_REQUIRED');
+   if(!allowed())return denied('RECONCILIATION_REQUIRED');
    const {data,error}=await client.schema('public').rpc(
     'binance_bot_settle_terminal_partial',{
      p_account:reservation.account_id.toLowerCase(),p_reservation:reservation.id
     });
    // SQL owns durable transaction/verification. A true RPC response never
    // independently grants trading permission, merely reports the settlement.
-   return denied(!error&&data===true&&active()?'PARTIAL_SETTLED':'RECONCILIATION_REQUIRED');
+   return denied(!error&&data===true&&allowed()?'PARTIAL_SETTLED':'RECONCILIATION_REQUIRED');
   }catch{return denied('RECONCILIATION_REQUIRED');}
   finally{busy=false;}
  };

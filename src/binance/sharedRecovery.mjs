@@ -19,10 +19,11 @@ import {createPartialAtomicSettlement} from './recoveryPartialAtomicSettlement.m
 // Partial ledger recording is independently opt-in and remains UNRESOLVED.
 export function createSharedRecovery({client,probe,credentialsFor,marketFor,clock=Date.now,
   atomicProtectiveRelease=false,terminalPartialLedgerEnabled=false,
-  terminalPartialSettlementEnabled=false}) {
+  terminalPartialSettlementEnabled=false,terminalPartialSellEnabled=false}) {
  if(typeof atomicProtectiveRelease!=='boolean')throw Error('INVALID_PROTECTIVE_RELEASE_CONFIG');
  if(typeof terminalPartialLedgerEnabled!=='boolean')throw Error('INVALID_PARTIAL_LEDGER_CONFIG');
  if(typeof terminalPartialSettlementEnabled!=='boolean')throw Error('INVALID_PARTIAL_SETTLEMENT_CONFIG');
+ if(typeof terminalPartialSellEnabled!=='boolean'||(terminalPartialSellEnabled&&!terminalPartialSettlementEnabled))throw Error('INVALID_PARTIAL_SELL_CONFIG');
  if(terminalPartialSettlementEnabled&&!terminalPartialLedgerEnabled)
   throw Error('SETTLEMENT_REQUIRES_LEDGER');
  let snapshot,credential,scope,market,proof;
@@ -51,7 +52,7 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
  const partialRecorder=createTerminalPartialLedgerRecorder({client,accounting,ingest,
    enabled:()=>terminalPartialLedgerEnabled});
  const partialSettlement=createPartialAtomicSettlement({client,
-   enabled:()=>terminalPartialSettlementEnabled});
+   enabled:()=>terminalPartialSettlementEnabled,sellEnabled:()=>terminalPartialSellEnabled});
  const verify=createPositionOrderVerifier(client);
  const release=createVerifiedOrderRelease(client);
 
@@ -87,7 +88,7 @@ export function createSharedRecovery({client,probe,credentialsFor,marketFor,cloc
      if(recorded.status==='PARTIAL_LEDGER_RECORDED_HELD'&&terminalPartialSettlementEnabled){
        const settled=await partialSettlement({reservation:row,ledger:recorded});
        // No fallback to the full-fill release path, even if the SQL RPC fails.
-       // SQL 197 explicitly holds partial SELL regardless of runtime settings.
+       // SQL 199 and explicit SELL opt-in are required; no legacy fallback.
        return {status:'RECONCILIATION_REQUIRED',
          reviewStatus:settled.status==='PARTIAL_SETTLED'
            ? 'PARTIAL_ATOMIC_SETTLED':'PARTIAL_SETTLEMENT_REVIEW_REQUIRED',
