@@ -32,7 +32,6 @@ export function createDemoRiskProtectedHandoffAssembly({
   const validPlan=p=>p&&typeof p==='object'&&!Array.isArray(p)&&
     [p.entryPrice,p.stopPrice,p.targetPrice].every(v=>
       typeof v==='string'&&/^\d{1,16}(\.\d{1,16})?$/.test(v)&&/[1-9]/.test(v))&&
-    // SQL 099 checks geometry atomically; independently refuse malformed plans.
     decimalValue(p.stopPrice)<decimalValue(p.entryPrice)&&
     decimalValue(p.entryPrice)<decimalValue(p.targetPrice);
   async function readProtectedDraft(intent,plan){
@@ -57,8 +56,6 @@ export function createDemoRiskProtectedHandoffAssembly({
         if(intent.accountId!==trustedAccount||intent.side!=='BUY'||
           (input?.id!==undefined&&input.id!==intent.id))return deny('INVALID_SCOPE');
         if(!await accountCurrent())return deny('ACCOUNT_CHANGED');
-        // Read existing durable pending state BEFORE any new write. SQL 069's
-        // unresolved global unique index is still the cross-process authority.
         const pending=await recoveryStore.pending();
         if(!Array.isArray(pending)||pending.length!==0)return deny('RECOVERY_REQUIRED');
         if(!await accountCurrent())return deny('ACCOUNT_CHANGED');
@@ -67,7 +64,7 @@ export function createDemoRiskProtectedHandoffAssembly({
         if(await riskChecks.beforeReservation(intent)!==true||!active())
           return deny('RISK_BLOCKED');
         if(!await accountCurrent())return deny('ACCOUNT_CHANGED');
-        // A DB timeout may have committed. Never make a second attempt.
+        // From here a database timeout can mean commit. Never retry.
         held=true;
         if(await reserve(intent,plan)!==true||!active())
           return deny('RECONCILIATION_REQUIRED');
@@ -75,6 +72,11 @@ export function createDemoRiskProtectedHandoffAssembly({
         if(claim?.state!=='RESERVED'||!equalDecimal(claim.quantity,intent.quantity)||
           !await readProtectedDraft(intent,plan)||!await accountCurrent())
           return deny('RECONCILIATION_REQUIRED');
+        // Existing post-reservation risk check was required by construction but
+        // previously never used. It must pass after the durable readback;
+        // this is still only an isolated review, NOT submission approval.
+        if(await riskChecks.beforeSubmission(intent)!==true||!active()||
+           !await accountCurrent())return deny('RECONCILIATION_REQUIRED');
         return deny('PROTECTED_RESERVATION_VERIFIED_HELD');
       }catch{return deny(held?'RECONCILIATION_REQUIRED':'PREFLIGHT_UNAVAILABLE');}
       finally{busy=false;}
