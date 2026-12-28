@@ -1,15 +1,16 @@
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const terminal=new Set(['queued','existing','invalid','disabled','stale_rule','invalid_slot','daily_limit','ineligible','duplicate','duplicate_caption','empty'])
 const grace=15*60000
-export function createSocialPromotionScheduler({db,integration,enabled,clock=Date.now,onError=()=>{}}={}){
-  if(!db?.rpc||!integration?.plan||!integration?.runWorker||typeof enabled!=='function'||typeof clock!=='function'||typeof onError!=='function')throw new TypeError('SOCIAL_SCHEDULER_DEPENDENCIES')
-  let running=false,timer=null,started=false
-  let nextDelay=60000, generation=0
+
+export function createSocialPromotionScheduler({db,integration,enabled,clock=Date.now,onError=()=>{},setTimer=setTimeout,clearTimer=clearTimeout}={}){
+  if(!db?.rpc||!integration?.plan||!integration?.runWorker||typeof enabled!=='function'||typeof clock!=='function'||typeof onError!=='function'||typeof setTimer!=='function'||typeof clearTimer!=='function')throw new TypeError('SOCIAL_SCHEDULER_DEPENDENCIES')
+  let running=false,timer=null,started=false,wakePending=false
+  let nextDelay=60000,generation=0
   const attempted=new Map()
   const report=stage=>{try{onError({code:`SOCIAL_SCHEDULER_${stage}_FAILED`})}catch{}}
   async function tick(){
     if(!enabled())return {state:'disabled'}
-    if(running)return {state:'busy'}
+    if(running){wakePending=true;return {state:'busy'}}
     running=true
     nextDelay=60000
     try{
@@ -20,7 +21,7 @@ export function createSocialPromotionScheduler({db,integration,enabled,clock=Dat
       if(error||!Array.isArray(data?.due)||data.due.length>12||typeof data.hasWork!=='boolean')throw new Error('SOCIAL_SCHEDULER_POLL_FAILED')
       let planned=0,queued=false
       for(const item of data.due){
-        if(planned>=3||!enabled())break
+        if(planned>=3||!enabled()||!started&&generation!==0)break
         const r=item?.rule,stamp=Date.parse(item?.slot)
         if(!uuid.test(r?.id||'')||r.owner_type!=='admin'||r.owner_id!=='shadow'||r.enabled!==true||!Number.isFinite(stamp)||stamp%60000!==0||stamp>now||now-stamp>grace)continue
         const slot=new Date(stamp).toISOString(),key=`${r.id}:${slot}`
@@ -35,22 +36,32 @@ export function createSocialPromotionScheduler({db,integration,enabled,clock=Dat
         }catch{report('PLAN')}
       }
       let worker=null
-      if(enabled()&&(queued||data.hasWork)){
+      if(enabled()&&(queued||data.hasWork)&&(started||generation===0)){
         try{worker=await integration.runWorker()}catch{report('WORKER')}
       }
       if(data.due.length===0&&!data.hasWork)nextDelay=120000
       return {state:'ok',planned,worker}
     }catch{report('POLL');return {state:'failed'}}finally{running=false}
   }
-  function schedule(owner=generation){
+  function schedule(owner=generation,delay=nextDelay){
     if(!started||owner!==generation)return
     if(!enabled()){started=false;timer=null;return}
-    timer=setTimeout(async()=>{
+    if(timer!==null)clearTimer(timer)
+    timer=setTimer(async()=>{
       if(!started||owner!==generation)return
       timer=null
-      try{await tick()}finally{schedule(owner)}
-    },nextDelay)
-    timer.unref?.()
+      try{await tick()}finally{
+        if(owner!==generation||!started)return
+        const wake=wakePending;wakePending=false
+        schedule(owner,wake?1000:nextDelay)
+      }
+    },delay)
+    timer?.unref?.()
   }
-  return {tick,start(){if(started||!enabled())return false;started=true;nextDelay=60000;schedule(++generation);return true},stop(){started=false;generation++;clearTimeout(timer);timer=null;attempted.clear()}}
+  return {
+    tick,
+    start(){if(started||!enabled())return false;started=true;wakePending=false;nextDelay=60000;schedule(++generation);return true},
+    wake(){if(!started||!enabled())return false;if(running){wakePending=true;return true}schedule(generation,1000);return true},
+    stop(){started=false;generation++;if(timer!==null)clearTimer(timer);timer=null;wakePending=false;attempted.clear()}
+  }
 }
