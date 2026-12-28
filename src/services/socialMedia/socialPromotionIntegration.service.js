@@ -32,7 +32,7 @@ export function createSocialPromotionIntegration({db,decryptToken,prepareMedia,c
   const workerOptions={loadPost,decryptToken,prepareMedia,publishFacebook:publishFacebookPromotion,prepareInstagram:prepareInstagramPromotion,createInstagramCarousel,publishInstagramContainer,threadsPublisher:createThreadsPromotionPublisher()}
   const worker=createSocialPromotionWorker({store,...workerOptions})
   const dispatcher=createSharedPromotionDispatcher({store:promotionDiagnostics.dispatchStore(createSharedPromotionDispatchStore(db)),enabled:sharedEnabled,onError})
-  const publisher=createSharedPromotionPublisher({store:promotionDiagnostics.publisherStore(createSharedPromotionPublisherStore(db)),workerOptions,enabled:sharedEnabled,onError})
+  const publisher=createSharedPromotionPublisher({store:promotionDiagnostics.publisherStore(createSharedPromotionPublisherStore(db)),workerOptions,enabled:sharedEnabled,onError,diagnostics:promotionDiagnostics.runtime})
   return {
     plan(options){return planner.plan({...options,now:clock()})},
     runWorker(){return worker.run()},

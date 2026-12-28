@@ -1,8 +1,9 @@
 import {createSocialPromotionWorker} from './socialPromotionWorker.service.js'
-export function createSharedPromotionPublisher({store,workerOptions,enabled=()=>false,onError=()=>{}}={}){
+import {createWorkerStageObserver} from './promotionDiagnosticsWorkerStages.service.js'
+export function createSharedPromotionPublisher({store,workerOptions,enabled=()=>false,onError=()=>{},diagnostics=null}={}){
   if(![store?.linkNext,store?.claim,store?.context,store?.finish,enabled,onError].every(f=>typeof f==='function')||!workerOptions)throw new TypeError('SOCIAL_SHARED_PUBLISHER_DEPENDENCIES')
   const guardedStore={claim:()=>enabled()?store.claim():null,context:job=>enabled()?store.context(job):null,finish:(...args)=>store.finish(...args)}
-  const worker=createSocialPromotionWorker({...workerOptions,store:guardedStore})
+  const worker=createSocialPromotionWorker({...workerOptions,store:guardedStore,observeStage:createWorkerStageObserver(diagnostics)})
   let running=false
   const report=code=>{try{onError({code})}catch{}}
   return {async run(){

@@ -2,7 +2,7 @@ const idPattern=/^\d{1,40}(?:_\d{1,40})?$/
 const codePattern=/^SOCIAL_[A-Z0-9_]{1,90}$/
 function safeCode(error){return typeof error?.code==='string'&&codePattern.test(error.code)?error.code:'SOCIAL_WORKER_OPERATION_FAILED'}
 function stop(code){const e=new Error(code);e.code=code;return e}
-export function createSocialPromotionWorker({store,loadPost,decryptToken,publishFacebook,prepareInstagram,createInstagramCarousel,publishInstagramContainer,threadsPublisher=null,prepareMedia,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+export function createSocialPromotionWorker({store,loadPost,decryptToken,publishFacebook,prepareInstagram,createInstagramCarousel,publishInstagramContainer,threadsPublisher=null,prepareMedia,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),observeStage=null}){
   if(!store?.claim||!store?.context||!store?.finish||![loadPost,decryptToken,publishFacebook,prepareInstagram,createInstagramCarousel,publishInstagramContainer,prepareMedia,wait].every(fn=>typeof fn==='function'))throw new TypeError('SOCIAL_WORKER_DEPENDENCIES')
   if(threadsPublisher!==null&&![threadsPublisher?.prepare,threadsPublisher?.carousel,threadsPublisher?.publish].every(fn=>typeof fn==='function'))throw new TypeError('SOCIAL_WORKER_THREADS_DEPENDENCIES')
   let running=false
@@ -12,23 +12,30 @@ export function createSocialPromotionWorker({store,loadPost,decryptToken,publish
     try{
       const claimed=await store.claim();if(!claimed)return {state:'idle'}
       const {job,items}=claimed
-      let outcome,postId=null,errorCode=null,attempted=false
+      let outcome,postId=null,errorCode=null,attempted=false,stage='worker_context_validation'
+      const emit=(status,code)=>{try{observeStage?.(job,stage,status,code)}catch{}}
+      const advance=next=>{emit('success');stage=next}
       try{
         const context=await store.context(job)
         if(!context)throw stop('SOCIAL_WORKER_CONTEXT_CHANGED')
         const {connection,rule}=context
         const platform=connection.platform
         if(!['facebook','instagram','threads'].includes(platform)||(platform==='threads'&&!threadsPublisher))throw stop('SOCIAL_WORKER_PLATFORM_INVALID')
+        advance('worker_content')
         let post=await loadPost({job,items,rule,platform})
         if(!post||post.platform!==platform||post.language!==job.language||!['cover','short_preview','cover_group','manga_preview'].includes(post.format)||!Array.isArray(post.storyIds)||!Array.isArray(post.episodeIds)||post.storyIds.length!==items.length||post.episodeIds.length!==items.length||items.some((x,i)=>x.story_id!==post.storyIds[i]||x.episode_id!==post.episodeIds[i])||(job.caption_id??null)!==(post.captionId??null))throw stop('SOCIAL_WORKER_CONTENT_CHANGED')
+        advance('worker_media')
         post=await prepareMedia({platform,post})
         if(!post||post.platform!==platform)throw stop('SOCIAL_WORKER_MEDIA_INVALID')
+        advance('worker_token')
         const token=decryptToken(connection.token_ciphertext,{ownerType:'admin',ownerId:'shadow',platform,externalId:connection.external_id})
         const verify=async()=>{
           const fresh=await store.context(job)
           if(!fresh||fresh.connection.platform!==platform||fresh.connection.external_id!==connection.external_id||fresh.connection.token_ciphertext!==connection.token_ciphertext)throw stop('SOCIAL_WORKER_CONTEXT_CHANGED')
         }
+        advance('worker_revalidate')
         await verify()
+        advance(platform==='facebook'?'facebook_publish':'worker_platform_publish')
         if(platform==='facebook'){
           attempted=true
           const result=await publishFacebook({pageId:connection.external_id,pageToken:token,post})
@@ -63,9 +70,11 @@ export function createSocialPromotionWorker({store,loadPost,decryptToken,publish
           if(!postId)throw stop(notReady)
         }
         if(typeof postId!=='string'||!idPattern.test(postId))throw stop('SOCIAL_WORKER_POST_ID_UNKNOWN')
+        emit('success')
         outcome='published'
       }catch(error){
         errorCode=safeCode(error)
+        emit('failed',errorCode)
         postId=null
         outcome=error?.uncertain===true||attempted?'needs_review':['SOCIAL_WORKER_CONTEXT_CHANGED','SOCIAL_WORKER_CONTENT_CHANGED'].includes(errorCode)?'cancelled':'failed'
       }
