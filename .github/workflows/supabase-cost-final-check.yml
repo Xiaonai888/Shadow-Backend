@@ -92,6 +92,12 @@ jobs:
             tests/smartCatalogEgressCost.test.mjs \
             src/tests/smartAdEngineCore.validation.test.js
 
+      - name: Content Version Memory and Public Input Bounds Regression
+        run: |
+          node --test \
+            tests/contentVersionMemoryBounds.test.mjs \
+            tests/contentVersionPublicRouteBounds.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
