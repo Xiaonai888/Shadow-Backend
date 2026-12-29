@@ -1,5 +1,66 @@
 import { supabase } from '../config/supabase.js'
 
+
+// Passive, process-local timing only. Does not emit network requests, timers,
+// logs, or persistence writes. These counts are operation invocations, not bills.
+const OBSERVED_OPERATION_LIMIT = 16
+const observedCostStartedAt = Date.now()
+const observedOperationCosts = new Map()
+
+async function observeOperation(label, run) {
+  let metric = observedOperationCosts.get(label)
+  if (!metric) {
+    if (observedOperationCosts.size >= OBSERVED_OPERATION_LIMIT) return run()
+    metric = { attempts: 0, successes: 0, errors: 0, in_flight: 0,
+      elapsed_ns: 0n, max_ns: 0n, observed_bytes: 0 }
+    observedOperationCosts.set(label, metric)
+  }
+  metric.attempts += 1
+  metric.in_flight += 1
+  const started = process.hrtime.bigint()
+  try {
+    const result = await run()
+    metric.successes += 1
+    return result
+  } catch (error) {
+    metric.errors += 1
+    throw error
+  } finally {
+    const elapsed = process.hrtime.bigint() - started
+    metric.elapsed_ns += elapsed
+    if (elapsed > metric.max_ns) metric.max_ns = elapsed
+    metric.in_flight -= 1
+  }
+}
+
+function observeBytes(label, bytes) {
+  const metric = observedOperationCosts.get(label)
+  if (metric && Number.isSafeInteger(bytes) && bytes >= 0) {
+    metric.observed_bytes += bytes
+  }
+}
+
+export function getSystemUsageArchiveIndexSelfCost() {
+  return {
+    process_started_at: new Date(observedCostStartedAt).toISOString(),
+    measurement: 'operation_wall_time_process_local',
+    provider_requests_measured: false,
+    billed_cost_measured: false,
+    new_timers: 0,
+    new_network_requests: 0,
+    operations: Object.fromEntries([...observedOperationCosts].map(([name, m]) => [name, {
+      attempts: m.attempts,
+      successes: m.successes,
+      errors: m.errors,
+      in_flight: m.in_flight,
+      elapsed_ms: Number(m.elapsed_ns) / 1e6,
+      max_ms: Number(m.max_ns) / 1e6,
+      average_ms: m.attempts ? Number(m.elapsed_ns) / 1e6 / m.attempts : 0,
+      observed_bytes: m.observed_bytes,
+    }])),
+  }
+}
+
 const TABLE = 'system_usage_archives'
 const COLUMNS = 'archive_key,bucket,object_path,window_from,window_to,source_kind,source_complete,source_rows,group_count,totals,coverage,manifest,created_at'
 
@@ -33,14 +94,14 @@ function dates(from, to) {
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString() }
 }
 
-export async function getSystemUsageArchiveIndex(key, { client = supabase } = {}) {
+async function getSystemUsageArchiveIndexImpl(key, { client = supabase } = {}) {
   validKey(key)
   const { data, error } = await client.from(TABLE).select(COLUMNS).eq('archive_key', key).maybeSingle()
   if (error) throw new Error('System usage archive index lookup failed.', { cause: error })
   return data || null
 }
 
-export async function saveSystemUsageArchiveIndex(entry, { client = supabase } = {}) {
+async function saveSystemUsageArchiveIndexImpl(entry, { client = supabase } = {}) {
   validKey(entry?.archive_key)
   const range = dates(entry.window_from, entry.window_to)
   if (entry.manifest?.sha256 == null || entry.source_rows !== entry.manifest.source_rows ||
@@ -80,7 +141,7 @@ export async function saveSystemUsageArchiveIndex(entry, { client = supabase } =
   return existing
 }
 
-export async function listSystemUsageArchiveIndex({ from, to, offset = 0, limit = 50, client = supabase } = {}) {
+async function listSystemUsageArchiveIndexImpl({ from, to, offset = 0, limit = 50, client = supabase } = {}) {
   const range = dates(from, to)
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw new RangeError('Invalid system usage archive pagination.')
@@ -99,3 +160,17 @@ export async function listSystemUsageArchiveIndex({ from, to, offset = 0, limit 
     next_offset: count !== null && offset + (data || []).length < count ? offset + (data || []).length : null,
   }
 }
+
+// Keep the existing public signatures and return values.
+export async function getSystemUsageArchiveIndex(...args) {
+  return observeOperation('getSystemUsageArchiveIndex', () => getSystemUsageArchiveIndexImpl(...args))
+}
+
+export async function saveSystemUsageArchiveIndex(...args) {
+  return observeOperation('saveSystemUsageArchiveIndex', () => saveSystemUsageArchiveIndexImpl(...args))
+}
+
+export async function listSystemUsageArchiveIndex(...args) {
+  return observeOperation('listSystemUsageArchiveIndex', () => listSystemUsageArchiveIndexImpl(...args))
+}
+

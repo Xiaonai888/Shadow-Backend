@@ -11,6 +11,49 @@ const FORMATS = Object.freeze({
 })
 const RENDERERS = ['summaryMd', 'problemsMd', 'csv', 'breakdownCsv', 'json']
 
+
+// Passive process-local report measurements, with bounded metric names.
+const reportCostSince = Date.now()
+const reportCost = new Map()
+async function measureReportPart(name, operation) {
+  let item = reportCost.get(name)
+  if (!item) {
+    if (reportCost.size >= 24) return operation()
+    item = { calls: 0, success: 0, errors: 0, in_flight: 0, ns: 0n, max_ns: 0n }
+    reportCost.set(name, item)
+  }
+  item.calls += 1
+  item.in_flight += 1
+  const start = process.hrtime.bigint()
+  try {
+    const result = await operation()
+    item.success += 1
+    return result
+  } catch (error) {
+    item.errors += 1
+    throw error
+  } finally {
+    const ns = process.hrtime.bigint() - start
+    item.ns += ns
+    if (ns > item.max_ns) item.max_ns = ns
+    item.in_flight -= 1
+  }
+}
+export function getSystemUsageReportBundleSelfCost() {
+  return {
+    process_started_at: new Date(reportCostSince).toISOString(),
+    measurement: 'wall_time_process_local',
+    provider_requests_measured: false,
+    new_network_requests: 0,
+    new_timers: 0,
+    operations: Object.fromEntries([...reportCost].map(([name, m]) => [name, {
+      calls: m.calls, success: m.success, errors: m.errors,
+      in_flight: m.in_flight, total_ms: Number(m.ns) / 1e6,
+      max_ms: Number(m.max_ns) / 1e6,
+    }])),
+  }
+}
+
 export function createSystemUsageReportBundleBuilder({
   normalizeRange, loadHistory, loadIncidents, buildStats, renderers, maxPending = 4,
 } = {}) {
@@ -19,12 +62,12 @@ export function createSystemUsageReportBundleBuilder({
     throw new TypeError('Invalid system report bundle configuration.')
   }
   const pending = new Map()
-  const loadUsage = range => loadHistory({ from: range.from, to: range.to })
+  const loadUsage = range => measureReportPart('load_history', () => loadHistory({ from: range.from, to: range.to }))
   async function loadContext(range) {
     const [history, incidents] = await Promise.all([
-      loadUsage(range), loadIncidents(range.from, range.to),
+      loadUsage(range), measureReportPart('load_incidents', () => loadIncidents(range.from, range.to)),
     ])
-    return { range, history, incidents, stats: await buildStats(range, history, incidents) }
+    return { range, history, incidents, stats: await measureReportPart('build_stats', () => buildStats(range, history, incidents)) }
   }
   async function sharedContext(range) {
     const key = JSON.stringify([range.from, range.to, range.requested_to])
@@ -38,6 +81,7 @@ export function createSystemUsageReportBundleBuilder({
     finally { if (pending.get(key) === job) pending.delete(key) }
   }
   return async function buildReportBundle(from, to, kind) {
+    return measureReportPart('bundle', async () => {
     if (!Object.hasOwn(FORMATS, kind)) throw new Error('Unsupported report type.')
     const range = normalizeRange(from, to)
     const formats = FORMATS[kind]
@@ -47,7 +91,8 @@ export function createSystemUsageReportBundleBuilder({
       ? { range, history: await loadUsage(range) }
       : await sharedContext(range)
     const bundle = { range }
-    for (const format of formats) bundle[format] = await renderers[format](context)
+    for (const format of formats) bundle[format] = await measureReportPart(`render_${format}`, () => renderers[format](context))
     return bundle
+    })
   }
 }
