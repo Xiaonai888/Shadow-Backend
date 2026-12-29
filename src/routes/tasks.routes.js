@@ -21,6 +21,7 @@ import {
   getTaskOverview,
 } from '../controllers/tasks.controller.js'
 import { getWeeklyReading, claimWeeklyReadingReward } from '../controllers/weeklyReading.controller.js'
+import dailySpinRoutes from './dailySpin.routes.js'
 
 const router = express.Router()
 const OVERVIEW_CACHE_TTL_MS = 2000
@@ -174,6 +175,9 @@ function cacheTaskOverview(req, res, next) {
 router.use(invalidateOverviewOnMutation)
 
 router.get('/overview', overviewIpRateLimit, requireUser, taskRateLimit, cacheTaskOverview, getTaskOverview)
+
+// Daily Spin shares Task Center authentication and request protections.
+router.use('/spin', dailySpinRoutes)
 
 router.get('/check-in', requireUser, taskRateLimit, getTaskCheckIn)
 router.post('/check-in/claim', requireUser, taskRateLimit, claimTaskCheckIn)

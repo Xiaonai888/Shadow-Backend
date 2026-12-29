@@ -1,7 +1,7 @@
 // Daily Spin policy only. The production RPC must remain the sole authority
 // for eligibility, reward selection, and wallet/voucher credit.
 export const DAILY_SPIN_POLICY = Object.freeze({
-  enabled: false, // Fail closed until atomic SQL RPC and unlock integration are deployed.
+  enabled: process.env.SHADOW_DAILY_SPIN_ENABLED === 'true', // Explicit opt-in only, after SQL and API verification.
   timeZone: 'Asia/Phnom_Penh',
   freeSpins: 1,
   maxDiamondUnlockSpins: 5,
