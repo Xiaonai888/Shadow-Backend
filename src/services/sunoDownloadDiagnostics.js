@@ -1,5 +1,6 @@
 // Owner-only, read-only diagnostic for a public Suno song page.
-// No media is downloaded, no provider credentials are used or logged.
+// No media bodies are downloaded, no provider credentials are used or logged.
+import {probeSunoMediaCandidates, validateSunoMediaCandidate} from './sunoMediaAccessProbe.js'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MAX_HTML_BYTES = 512 * 1024
 const STAGES = Object.freeze(['VALIDATE_URL','FETCH_SONG_PAGE','PARSE_PAGE','LOCATE_AUDIO','DOWNLOAD_READINESS'])
@@ -57,7 +58,10 @@ function audioValues(html) {
     if(!value){nullCount++;continue}
     try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)throw Error();values.push(u)}catch{invalidCount++}
   }
-  return {nullCount,invalidCount,placeholderCount:values.filter(u=>/\/sil-100\.mp3$/i.test(u.pathname)).length,candidateCount:values.filter(u=>!/\/sil-100\.mp3$/i.test(u.pathname)).length}
+  const placeholder=u=>/\/(?:sil-100|silence|placeholder)(?:\.|\/)/i.test(u.pathname)
+  const candidates=values.filter(u=>!placeholder(u))
+  return {summary:{nullCount,invalidCount,placeholderCount:values.filter(placeholder).length,candidateCount:candidates.length},
+    approvedCandidates:candidates.filter(u=>validateSunoMediaCandidate(u.href)).map(u=>u.href)}
 }
 
 const event = (stage,status,code=null,details={}) => ({stage,status,...(code?{code}:{}),...details})
@@ -117,16 +121,19 @@ export async function inspectSunoSongPage(link, {fetchImpl=globalThis.fetch, tim
     mp3MarkerCount:count(html,/\.mp3\b/gi),placeholderPresent:/sil-100\.mp3/i.test(html)}
   stages.push(event('PARSE_PAGE',metadata.songIdPresent?'pass':'fail',metadata.songIdPresent?null:'SUNO_SONG_ID_NOT_IN_PAGE'))
   if(!metadata.songIdPresent) return {ok:false,code:'SUNO_SONG_ID_NOT_IN_PAGE',stage:'PARSE_PAGE',stages,metadata}
-  metadata.audioValues=audioValues(html)
+  const parsed=audioValues(html)
+  metadata.audioValues=parsed.summary
   const candidateFound=metadata.audioKeyCount>0 || metadata.mp3MarkerCount>0
-  const placeholderOnly = metadata.placeholderPresent && metadata.mp3MarkerCount === 1
+  const placeholderOnly = metadata.placeholderPresent && metadata.mp3MarkerCount === 1 && metadata.audioValues.candidateCount === 0
   const locateCode = !candidateFound ? 'SUNO_AUDIO_URL_NOT_FOUND' :
     metadata.audioValues.candidateCount>0 ? 'SUNO_AUDIO_VALUE_UNVERIFIED' :
     placeholderOnly ? 'SUNO_PLACEHOLDER_AUDIO_DETECTED' : metadata.audioValues.nullCount>0 ? 'SUNO_AUDIO_VALUE_EMPTY' : 'SUNO_AUDIO_MARKER_UNVERIFIED'
   stages.push(event('LOCATE_AUDIO',candidateFound?'warning':'fail',locateCode))
-  // HTML markers are not download rights or proof of a real song audio URL.
-  stages.push(event('MEDIA_ACCESS','unknown','SUNO_MEDIA_PERMISSION_UNVERIFIED'))
+  // HEAD-only: no audio body; no redirects; no signed URLs in the result.
+  const media=await probeSunoMediaCandidates(parsed.approvedCandidates,{fetchImpl})
+  stages.push(event('MEDIA_ACCESS',media.status,media.code,{checked:media.checked,results:media.results}))
+  // Headers do not imply valid audio content, authorization or a successful download.
   stages.push(event('DOWNLOAD_READINESS','unknown','SUNO_REAL_AUDIO_UNVERIFIED'))
   return {ok:true,code:'SUNO_DIAGNOSTICS_COMPLETE',stage:'DOWNLOAD_READINESS',stages,metadata,songUrl:target,
-    realAudioConfirmed:false,downloadTested:false,help:'Public HTML markers do not establish a valid downloadable song file.'}
+    realAudioConfirmed:false,downloadTested:false,help:'Media header checks do not establish a valid downloadable song file.'}
 }
