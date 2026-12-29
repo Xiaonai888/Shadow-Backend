@@ -26,6 +26,40 @@ export function parseSunoSongId(link) {
   return match[1].toLowerCase()
 }
 
+// Resolve only provider-owned share redirects, never arbitrary URLs.
+async function resolveLink(link, fetchImpl, signal) {
+  try { return {id:parseSunoSongId(link),redirects:0} } catch {}
+  let u; try {u=new URL(link)} catch {throw new SunoDiagnosticError('SUNO_SONG_LINK_INVALID','VALIDATE_URL')}
+  const valid=u=>u.protocol==='https:' && ['suno.com','www.suno.com'].includes(u.hostname) && !u.username && !u.password && !u.port && !u.hash
+  if(typeof link!=='string'||link.length>2048||!valid(u)||!/^\/s\/[A-Za-z0-9_-]{1,128}\/?$/.test(u.pathname))throw new SunoDiagnosticError('SUNO_SONG_LINK_INVALID','VALIDATE_URL')
+  u.search=''
+  for(let i=1;i<=4;i++) {
+    let r;try{r=await fetchImpl(u.href,{redirect:'manual',signal,headers:{Accept:'text/html'}})}catch{throw new SunoDiagnosticError(signal.aborted?'SUNO_SHORT_LINK_TIMEOUT':'SUNO_SHORT_LINK_NETWORK_FAILED','RESOLVE_SHORT_LINK',502)}
+    await r.body?.cancel().catch(()=>{})
+    if(![301,302,303,307,308].includes(r.status))throw new SunoDiagnosticError('SUNO_SHORT_LINK_HTTP_ERROR','RESOLVE_SHORT_LINK',r.status)
+    const location=r.headers.get('location');let next
+    try{if(!location)throw Error();next=new URL(location,u)}catch{throw new SunoDiagnosticError('SUNO_SHORT_LINK_LOCATION_INVALID','RESOLVE_SHORT_LINK',502)}
+    if(!valid(next))throw new SunoDiagnosticError('SUNO_SHORT_LINK_REDIRECT_DENIED','RESOLVE_SHORT_LINK',502)
+    try{return {id:parseSunoSongId(next.href),redirects:i}}catch{}
+    if(!/^\/s\/[A-Za-z0-9_-]{1,128}\/?$/.test(next.pathname))throw new SunoDiagnosticError('SUNO_SHORT_LINK_TARGET_INVALID','RESOLVE_SHORT_LINK',502)
+    u=next
+  }
+  throw new SunoDiagnosticError('SUNO_SHORT_LINK_REDIRECT_LIMIT','RESOLVE_SHORT_LINK',502)
+}
+
+// Inspect explicit JSON string values only. Never guess CDN paths or expose URLs.
+function audioValues(html) {
+  const normalized=html.replace(/&quot;|&#34;/gi,'"').replace(/\\"/g,'"')
+  const values=[];let nullCount=0, invalidCount=0
+  for(const m of normalized.matchAll(/"audio_url"\s*:\s*(null|"(?:\\.|[^"\\])*")/gi)) {
+    if(m[1]==='null'){nullCount++;continue}
+    let value;try{value=JSON.parse(m[1])}catch{invalidCount++;continue}
+    if(!value){nullCount++;continue}
+    try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||u.port)throw Error();values.push(u)}catch{invalidCount++}
+  }
+  return {nullCount,invalidCount,placeholderCount:values.filter(u=>/\/sil-100\.mp3$/i.test(u.pathname)).length,candidateCount:values.filter(u=>!/\/sil-100\.mp3$/i.test(u.pathname)).length}
+}
+
 const event = (stage,status,code=null,details={}) => ({stage,status,...(code?{code}:{}),...details})
 const count = (html, pattern) => (html.match(pattern)||[]).length
 
@@ -50,13 +84,20 @@ async function readHtml(response) {
 
 export async function inspectSunoSongPage(link, {fetchImpl=globalThis.fetch, timeoutMs=12000}={}) {
   const stages=[]
-  let id
-  try { id=parseSunoSongId(link);stages.push(event(STAGES[0],'pass')) }
-  catch(error) { stages.push(event(STAGES[0],'fail',error.code));return {ok:false,code:error.code,stage:error.stage,stages} }
-  const target=`https://suno.com/song/${id}`
-  let response, content
+  let id, response, content
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),Math.min(Math.max(timeoutMs,1000),20000))
+  try {
+    const resolved=await resolveLink(link,fetchImpl,controller.signal);id=resolved.id
+    stages.push(event('VALIDATE_URL','pass'))
+    if(resolved.redirects)stages.push(event('RESOLVE_SHORT_LINK','pass',null,{redirects:resolved.redirects}))
+  } catch(error) {
+    clearTimeout(timer)
+    if(error.stage==='RESOLVE_SHORT_LINK')stages.push(event('VALIDATE_URL','pass'))
+    stages.push(event(error.stage||'VALIDATE_URL','fail',error.code,{httpStatus:error.httpStatus}))
+    return {ok:false,code:error.code,stage:error.stage,stages}
+  }
+  const target=`https://suno.com/song/${id}`
   try {
     try {response=await fetchImpl(target,{redirect:'error',signal:controller.signal,headers:{Accept:'text/html'}})}
     catch {throw new SunoDiagnosticError(controller.signal.aborted?'SUNO_PAGE_TIMEOUT':'SUNO_PAGE_NETWORK_FAILED','FETCH_SONG_PAGE',502)}
@@ -76,13 +117,16 @@ export async function inspectSunoSongPage(link, {fetchImpl=globalThis.fetch, tim
     mp3MarkerCount:count(html,/\.mp3\b/gi),placeholderPresent:/sil-100\.mp3/i.test(html)}
   stages.push(event('PARSE_PAGE',metadata.songIdPresent?'pass':'fail',metadata.songIdPresent?null:'SUNO_SONG_ID_NOT_IN_PAGE'))
   if(!metadata.songIdPresent) return {ok:false,code:'SUNO_SONG_ID_NOT_IN_PAGE',stage:'PARSE_PAGE',stages,metadata}
+  metadata.audioValues=audioValues(html)
   const candidateFound=metadata.audioKeyCount>0 || metadata.mp3MarkerCount>0
   const placeholderOnly = metadata.placeholderPresent && metadata.mp3MarkerCount === 1
   const locateCode = !candidateFound ? 'SUNO_AUDIO_URL_NOT_FOUND' :
-    placeholderOnly ? 'SUNO_PLACEHOLDER_AUDIO_DETECTED' : 'SUNO_AUDIO_MARKER_UNVERIFIED'
+    metadata.audioValues.candidateCount>0 ? 'SUNO_AUDIO_VALUE_UNVERIFIED' :
+    placeholderOnly ? 'SUNO_PLACEHOLDER_AUDIO_DETECTED' : metadata.audioValues.nullCount>0 ? 'SUNO_AUDIO_VALUE_EMPTY' : 'SUNO_AUDIO_MARKER_UNVERIFIED'
   stages.push(event('LOCATE_AUDIO',candidateFound?'warning':'fail',locateCode))
   // HTML markers are not download rights or proof of a real song audio URL.
+  stages.push(event('MEDIA_ACCESS','unknown','SUNO_MEDIA_PERMISSION_UNVERIFIED'))
   stages.push(event('DOWNLOAD_READINESS','unknown','SUNO_REAL_AUDIO_UNVERIFIED'))
-  return {ok:true,code:'SUNO_DIAGNOSTICS_COMPLETE',stage:'DOWNLOAD_READINESS',stages,metadata,
+  return {ok:true,code:'SUNO_DIAGNOSTICS_COMPLETE',stage:'DOWNLOAD_READINESS',stages,metadata,songUrl:target,
     realAudioConfirmed:false,downloadTested:false,help:'Public HTML markers do not establish a valid downloadable song file.'}
 }

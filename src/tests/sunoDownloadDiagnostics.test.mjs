@@ -54,3 +54,7 @@ test('MCP rejects malformed provider result with parse stage',async()=>{
  const broken=async()=>new Response('{not-json',{headers:{'content-type':'application/json'}})
  await assert.rejects(callSunoAccountTool({...props,fetchImpl:broken}),e=>e.code==='SUNO_MCP_RESPONSE_INVALID'&&e.stage==='MCP_RESPONSE_PARSE')
 })
+
+test('short links resolve manually to canonical song',async()=>{let calls=0;const r=await inspectSunoSongPage('https://suno.com/s/abc',{fetchImpl:async(url,opts)=>{calls++;if(calls===1){assert.equal(opts.redirect,'manual');return new Response(null,{status:307,headers:{location:'/song/'+id+'?sh=abc'}})}assert.equal(url,song);return html(id+' {"audio_url":null}') }});assert.equal(r.songUrl,song);assert.equal(r.metadata.audioValues.nullCount,1);assert.equal(r.realAudioConfirmed,false)})
+test('external redirect is blocked before request',async()=>{let calls=0;const r=await inspectSunoSongPage('https://suno.com/s/abc',{fetchImpl:async()=>{calls++;return new Response(null,{status:302,headers:{location:'https://evil.test/song/'+id}})}});assert.equal(calls,1);assert.equal(r.code,'SUNO_SHORT_LINK_REDIRECT_DENIED')})
+test('explicit candidate is counted but never exposed or considered authorized',async()=>{const r=await inspectSunoSongPage(song,{fetchImpl:async()=>html(id+' {"audio_url":"https://cdn.example/song.mp3?secret=private"}')});assert.equal(r.metadata.audioValues.candidateCount,1);assert.equal(r.realAudioConfirmed,false);assert.ok(!JSON.stringify(r).includes('private'))})
