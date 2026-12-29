@@ -1,3 +1,4 @@
+import { getSystemUsageIncidentCounts } from '../services/systemUsageIncidentCounts.service.js'
 import { getRuntimeMemoryInspector } from '../services/runtimeMemoryInspector.service.js'
 import { getResourceSystemControlSnapshot } from '../services/resourceController/resourceSystemControlBridge.js'
 import { inspectResourceWorkerReadiness } from '../services/resourceController/resourceWorkerReadiness.js'
@@ -548,7 +549,14 @@ router.get('/incident-overview', systemControlGuard, viewSystemControl, async (r
       return result.count
     }
     // Fixed-size count-only requests. No incident data or evidence is downloaded.
-    const [total, critical, high, medium, resolved] = await Promise.all([
+    const incidentRollup = await getSystemUsageIncidentCounts({
+      db: supabase, mode: 'overview', from, to,
+      dayStart: new Date(start).toISOString(), now: new Date(now).toISOString(),
+    })
+    const [total, critical, high, medium, resolved] = incidentRollup
+      ? [incidentRollup.total, incidentRollup.critical, incidentRollup.high,
+         incidentRollup.medium, incidentRollup.resolved_today]
+      : await Promise.all([
       count(active()),
       count(active().eq('severity', 'critical')),
       count(active().eq('severity', 'high')),
@@ -616,7 +624,14 @@ router.get('/problem-center', systemControlGuard, viewSystemControl, async (req,
     }
 
     if (summary) {
-      const [newCount, active, monitoring, resolved, recovered, resolvedNew] = await Promise.all([
+      const incidentRollup = await getSystemUsageIncidentCounts({
+        db: supabase, mode: 'problem_center', from, to,
+        now: new Date(now).toISOString(),
+      })
+      const [newCount, active, monitoring, resolved, recovered, resolvedNew] = incidentRollup
+        ? [incidentRollup.new, incidentRollup.active, incidentRollup.monitoring,
+           incidentRollup.resolved, incidentRollup.recovered, incidentRollup.resolved_new]
+        : await Promise.all([
         count(onDate(countOnly(), 'first_seen_at')),
         count(overlap(countOnly().in('status', groups.ACTIVE))),
         count(overlap(countOnly().eq('status', 'FIX_APPLIED'))),
