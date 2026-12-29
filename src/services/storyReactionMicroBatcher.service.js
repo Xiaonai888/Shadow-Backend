@@ -3,6 +3,7 @@ import { incrementAuthorPageAnalytics } from './authorAnalytics.service.js'
 
 const MICRO_BATCH_WINDOW_MS = 150
 const MICRO_BATCH_MAX_ITEMS = 500
+const MICRO_BATCH_MAX_PENDING_ITEMS = 2000
 
 let pendingJobs = []
 let flushTimer = null
@@ -334,6 +335,22 @@ export function enqueueStoryReactionBatch({
       processed_at:
         new Date().toISOString(),
     })
+  }
+
+  const queuedEventCount = pendingJobs.reduce(
+    (total, job) => total + job.events.length,
+    0
+  )
+
+  if (
+    queuedEventCount + normalizedEvents.length >
+    MICRO_BATCH_MAX_PENDING_ITEMS
+  ) {
+    const error = new Error(
+      'Reaction queue is busy. Please retry.'
+    )
+    error.code = 'REACTION_QUEUE_BUSY'
+    return Promise.reject(error)
   }
 
   const promise =
