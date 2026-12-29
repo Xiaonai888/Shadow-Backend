@@ -140,6 +140,9 @@ async function processAuthorStoryPushQueue() {
   } catch (error) {
     consecutiveFailures = Math.min(10, consecutiveFailures + 1)
     retryNotBefore = Date.now() + Math.min(MAX_ERROR_RETRY_MS, ERROR_RETRY_MS * (2 ** (consecutiveFailures - 1)))
+    // Do not override the error backoff with the ten-minute healthy idle delay.
+    // The existing retryNotBefore floor also protects a wake while the provider is down.
+    nextDelay = Math.max(0, retryNotBefore - Date.now())
     console.error('AUTHOR STORY PUSH QUEUE ERROR:', error?.message || error)
   } finally {
     running = false
