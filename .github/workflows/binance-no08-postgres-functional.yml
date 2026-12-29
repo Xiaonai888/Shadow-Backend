@@ -2,6 +2,22 @@ name: Binance No08 PostgreSQL Functional
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'sql/075_verified_order_release.sql'
+      - 'sql/079_order_security_guards.sql'
+      - 'sql/101_demo_protective_state.sql'
+      - 'sql/114_protective_arm_state.sql'
+      - 'sql/118_atomic_protective_recovery.sql'
+      - 'sql/192_demo_dispatch_claim_STAGING.sql'
+      - 'sql/193_demo_limit_dispatch_authorization_STAGING.sql'
+      - 'sql/194_demo_terminal_partial_ledger_verifier_STAGING.sql'
+      - 'sql/195_demo_partial_atomic_buy_STAGING.sql'
+      - 'tests/binance-no08-postgres-*.sql'
+      - 'tests/binance-no08-postgres-check.sh'
+      - 'src/binance/demoLimitTestnetSubmit*.mjs'
+      - '.github/workflows/binance-no08-postgres-functional.yml'
   pull_request:
     paths:
       - 'sql/075_verified_order_release.sql'
@@ -9,10 +25,13 @@ on:
       - 'sql/101_demo_protective_state.sql'
       - 'sql/114_protective_arm_state.sql'
       - 'sql/118_atomic_protective_recovery.sql'
+      - 'sql/192_demo_dispatch_claim_STAGING.sql'
+      - 'sql/193_demo_limit_dispatch_authorization_STAGING.sql'
       - 'sql/194_demo_terminal_partial_ledger_verifier_STAGING.sql'
       - 'sql/195_demo_partial_atomic_buy_STAGING.sql'
       - 'tests/binance-no08-postgres-*.sql'
       - 'tests/binance-no08-postgres-check.sh'
+      - 'src/binance/demoLimitTestnetSubmit*.mjs'
       - '.github/workflows/binance-no08-postgres-functional.yml'
 
 permissions:
@@ -30,7 +49,12 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16
-      - name: Test full-fill release, rollback, and partial BUY against real SQL
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Offline signed LIMIT timestamp and authorization regression
+        run: node --test src/binance/demoLimitTestnetSubmit.test.mjs src/binance/demoLimitTestnetTimestamp.regression.test.mjs
+      - name: Test full-fill release, rollback, partial BUY and durable authorization against real SQL
         shell: bash
         env:
           PG_BINDIR: /usr/lib/postgresql/16/bin
