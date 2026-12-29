@@ -1,0 +1,37 @@
+name: Binance No08 PostgreSQL Functional
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'sql/075_verified_order_release.sql'
+      - 'sql/079_order_security_guards.sql'
+      - 'sql/101_demo_protective_state.sql'
+      - 'sql/114_protective_arm_state.sql'
+      - 'sql/118_atomic_protective_recovery.sql'
+      - 'sql/194_demo_terminal_partial_ledger_verifier_STAGING.sql'
+      - 'sql/195_demo_partial_atomic_buy_STAGING.sql'
+      - 'tests/binance-no08-postgres-*.sql'
+      - 'tests/binance-no08-postgres-check.sh'
+      - '.github/workflows/binance-no08-postgres-functional.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  functional-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install isolated PostgreSQL 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16 postgresql-client-16
+      - name: Test full-fill release, rollback, and partial BUY against real SQL
+        shell: bash
+        env:
+          PG_BINDIR: /usr/lib/postgresql/16/bin
+        run: bash tests/binance-no08-postgres-check.sh
