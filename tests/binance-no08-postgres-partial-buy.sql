@@ -28,9 +28,8 @@ INSERT INTO public.binance_bot_position_events VALUES
  ('shd_cccccccccccccccccccccccccccccccc','33333333-3333-4333-8333-333333333333','SOLUSDT','BUY',31,'2026-01-02 00:00:00+00',0.5,50,'SOL',0.005),
  ('shd_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','44444444-4444-4444-8444-444444444444','AVAXUSDT','BUY',41,'2026-01-02 00:00:00+00',0.5,50,'AVAX',0.005),
  ('shd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','55555555-5555-4555-8555-555555555555','XRPUSDT','BUY',51,'2026-01-02 00:00:00+00',0.5,50,'XRP',0.005);
--- Conflict for the second partial creates an arm failure after receipt insert.
-INSERT INTO public.binance_bot_protective_exit_claims VALUES
- ('shd_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','44444444-4444-4444-8444-444444444444','AVAXUSDT','shd_99999999999999999999999999999999');
+-- Other unresolved reservations intentionally prevent protective arming.
+-- No exit claim: SQL 195 would reject it before settlement.
 DO $test$
 DECLARE a uuid:='33333333-3333-4333-8333-333333333333';
         b uuid:='44444444-4444-4444-8444-444444444444';
@@ -52,6 +51,8 @@ BEGIN
  -- Expected exception is a nested subtransaction: receipt, release and bind
  -- must all roll back, without falling back to a plain release.
  BEGIN
+   IF public.binance_bot_verify_terminal_partial_ledger(b,blocked) IS DISTINCT FROM true
+   THEN RAISE EXCEPTION 'ROLLBACK_FIXTURE_INVALID'; END IF;
    PERFORM public.binance_bot_settle_partial_buy(b,blocked);
    RAISE EXCEPTION 'EXPECTED_PARTIAL_ARM_EXCEPTION';
  EXCEPTION WHEN OTHERS THEN
@@ -62,7 +63,6 @@ BEGIN
  OR EXISTS(SELECT 1 FROM public.binance_bot_protective_state WHERE reservation_id=blocked)
  THEN RAISE EXCEPTION 'PARTIAL_TRANSACTION_NOT_ROLLED_BACK'; END IF;
  -- Clean unresolved negative fixtures before arming successful partial BUY.
- DELETE FROM public.binance_bot_protective_exit_claims WHERE entry_reservation_id=blocked;
  DELETE FROM public.binance_bot_position_events WHERE reservation_id IN (blocked,invalid);
  DELETE FROM public.binance_bot_positions WHERE account_id IN (b,c);
  DELETE FROM public.binance_bot_fill_summaries WHERE reservation_id IN (blocked,invalid);
