@@ -98,8 +98,15 @@ jobs:
             tests/contentVersionMemoryBounds.test.mjs \
             tests/contentVersionPublicRouteBounds.test.mjs
 
-            - name: Story Reaction Queue Regression
+      - name: Story Reaction Queue Regression
         run: node --test tests/storyReactionQueueBounds.test.mjs
+
+      - name: OneSignal Push Queue and Delivery Regression
+        run: |
+          node --test \
+            tests/authorStoryPushQueueBackoff.test.mjs \
+            tests/authorStoryPushQueueOutcomes.test.mjs \
+            tests/authorStoryPushDeliveryIdempotency.test.mjs
 
       - name: Final Summary
         if: always()
