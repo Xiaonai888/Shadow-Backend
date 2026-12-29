@@ -430,6 +430,15 @@ async function handleStoryReactionBatch(req, res) {
       provider_code: error?.code || '',
     })
 
+    if (error?.code === 'REACTION_QUEUE_BUSY') {
+      res.setHeader('Retry-After', '2')
+      return res.status(503).json({
+        ok: false,
+        code: 'REACTION_QUEUE_BUSY',
+        message: 'Reaction queue is busy. Please retry.',
+      })
+    }
+
     return res.status(500).json({
       ok: false,
       message:
@@ -553,12 +562,21 @@ export async function toggleStoryReaction(
       !result ||
       result.ok === false
     ) {
-      return res.status(500).json({
+      if (error?.code === 'REACTION_QUEUE_BUSY') {
+      res.setHeader('Retry-After', '2')
+      return res.status(503).json({
         ok: false,
-        message:
-          result?.message ||
-          'Failed to update reaction',
+        code: 'REACTION_QUEUE_BUSY',
+        message: 'Reaction queue is busy. Please retry.',
       })
+    }
+
+    return res.status(500).json({
+      ok: false,
+      message:
+        error.message ||
+        'Failed to update reaction',
+    })
     }
 
     return res.status(200).json({
