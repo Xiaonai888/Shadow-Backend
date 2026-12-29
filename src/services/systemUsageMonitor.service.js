@@ -25,6 +25,54 @@ const monitorStats = {
   minute_archive_capture_failures: 0,
 }
 
+// Fixed-size, process-local elapsed-time counters; no I/O or new timers.
+const monitorSelfCost = {
+  timer: { calls: 0, totalNs: 0n, maxNs: 0n },
+  currentSnapshot: { calls: 0, totalNs: 0n, maxNs: 0n },
+  historySnapshot: { calls: 0, totalNs: 0n, maxNs: 0n },
+  archiveRead: { calls: 0, totalNs: 0n, maxNs: 0n },
+}
+
+function measureMonitorCost(operation, callback) {
+  const startedAt = process.hrtime.bigint()
+  try {
+    return callback()
+  } finally {
+    const elapsed = process.hrtime.bigint() - startedAt
+    const metric = monitorSelfCost[operation]
+    metric.calls += 1
+    metric.totalNs += elapsed
+    if (elapsed > metric.maxNs) metric.maxNs = elapsed
+  }
+}
+
+export function getSystemUsageSelfCost() {
+  const operations = {}
+  for (const [name, metric] of Object.entries(monitorSelfCost)) {
+    const totalMs = Number(metric.totalNs) / 1e6
+    operations[name] = {
+      calls: metric.calls,
+      total_ms: totalMs,
+      average_ms: metric.calls ? totalMs / metric.calls : 0,
+      max_ms: Number(metric.maxNs) / 1e6,
+    }
+  }
+  return {
+    started_at: monitorStats.started_at,
+    measured_at: Date.now(),
+    scope: 'current_process',
+    measurement: 'elapsed_time',
+    event_processing: {
+      calls: monitorStats.events_recorded,
+      total_ms: Number(monitorStats.processing_ns) / 1e6,
+    },
+    operations,
+    additional_db_requests: 0,
+    additional_timers: 0,
+    persistent: false,
+  }
+}
+
 function floorWindow(now, intervalMs) {
   return Math.floor(now / intervalMs) * intervalMs
 }
@@ -447,7 +495,7 @@ function cloneHistory(items) {
   }))
 }
 
-export function getSystemUsageArchiveMinutes({ from, to } = {}) {
+function buildSystemUsageArchiveMinutes({ from, to } = {}) {
   const start = new Date(from).getTime()
   const end = new Date(to).getTime()
   if (!Number.isFinite(start) || !Number.isFinite(end) ||
@@ -504,7 +552,7 @@ export function recordSystemUsage(input = {}) {
   }
 }
 
-export function getSystemUsageCurrentSnapshot() {
+function buildSystemUsageCurrentSnapshot() {
   rotateWindows()
 
   return {
@@ -521,7 +569,7 @@ export function getSystemUsageCurrentSnapshot() {
   }
 }
 
-export function getSystemUsageSnapshot({
+function buildSystemUsageSnapshot({
   completedMinutesOnly = false,
   from = -Infinity,
   to = Infinity,
@@ -555,8 +603,24 @@ export function getSystemUsageSnapshot({
   }
 }
 
+export function getSystemUsageArchiveMinutes(options = {}) {
+  return measureMonitorCost('archiveRead', () => buildSystemUsageArchiveMinutes(options))
+}
+
+export function getSystemUsageCurrentSnapshot() {
+  const snapshot = measureMonitorCost('currentSnapshot', buildSystemUsageCurrentSnapshot)
+  snapshot.monitor.self_cost = getSystemUsageSelfCost()
+  return snapshot
+}
+
+export function getSystemUsageSnapshot(options = {}) {
+  const snapshot = measureMonitorCost('historySnapshot', () => buildSystemUsageSnapshot(options))
+  snapshot.monitor.self_cost = getSystemUsageSelfCost()
+  return snapshot
+}
+
 const rotateTimer = setInterval(
-  rotateWindows,
+  () => measureMonitorCost('timer', rotateWindows),
   5 * 1000
 )
 
