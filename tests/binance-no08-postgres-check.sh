@@ -46,6 +46,7 @@ STARTED=1
 PSQL=("$BINDIR/psql" -X --no-password -v ON_ERROR_STOP=1 -h "$SOCKET" -p "$PORT" -U shadow_no08_fixture_owner)
 "${PSQL[@]}" -d postgres -c 'CREATE DATABASE shadow_binance_no08_fixture;'
 FILES=(tests/binance-no08-postgres-fixture.sql "${MIGRATIONS[@]}" tests/binance-no08-postgres-full-atomic.sql tests/binance-no08-postgres-partial-buy.sql)
+FILES+=(tests/binance-no08-postgres-dispatch.sql)
 for file in "${FILES[@]}"; do
   echo "NO08 PostgreSQL: $file"
   "${PSQL[@]}" -d shadow_binance_no08_fixture -f "$ROOT/$file"
