@@ -108,6 +108,24 @@ jobs:
             tests/authorStoryPushQueueOutcomes.test.mjs \
             tests/authorStoryPushDeliveryIdempotency.test.mjs
 
+      - name: Final Incident Count Regression
+        run: node --test tests/systemUsageIncidentCounts.test.mjs
+
+      - name: Auto Post Scheduler Regression
+        run: |
+          node --test \
+            tests/authorAutoPostRuntimeAssembly.test.mjs \
+            tests/authorAutoPostScheduler.test.mjs
+
+      - name: Summary Backfill Regression
+        env:
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: test-only-key
+        run: node --test tests/systemUsageSummaryBackfillQueue.test.mjs
+
+      - name: Spam Guard Dual RPC Regression
+        run: node --test tests/spamGuardDualRpc.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
