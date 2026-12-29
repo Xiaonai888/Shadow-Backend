@@ -1,0 +1,56 @@
+name: System Control Incident Count Finalize
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_changes:
+        description: 'Commit the two guarded Admin route changes after tests pass'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: system-control-incident-count-finalize
+  cancel-in-progress: false
+
+jobs:
+  incident-rollup:
+    name: Validate and optionally apply incident count optimization
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: true
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test count wrapper and safe patch
+        run: node --test tests/systemUsageIncidentCounts.test.mjs
+      - name: Verify existing route anchors
+        run: node scripts/applyIncidentCountsRouting.mjs --check
+      - name: Apply requested route change
+        if: ${{ inputs.apply_changes }}
+        run: |
+          node scripts/applyIncidentCountsRouting.mjs --apply
+          node --check src/routes/adminSystemControl.routes.js
+          node --check src/services/systemUsageIncidentCounts.service.js
+          git diff --check
+      - name: Commit route change only
+        if: ${{ inputs.apply_changes }}
+        run: |
+          if git diff --quiet -- src/routes/adminSystemControl.routes.js; then
+            echo 'Route already up to date.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/routes/adminSystemControl.routes.js
+          git commit -m 'Optimize System Control incident count requests'
+          git push origin HEAD:main
