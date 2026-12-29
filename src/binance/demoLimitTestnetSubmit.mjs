@@ -35,8 +35,11 @@ export function createLimitTestnetSubmit({
       throw Error('INVALID_CREDENTIALS');
     if(typeof authorizationFor!=='function')throw Error('DISPATCH_AUTHORIZATION_REQUIRED');
     if(attempted.has(payload.newClientOrderId))throw Error('RECONCILIATION_REQUIRED');
-    const timestamp=clock();
-    if(!Number.isSafeInteger(timestamp)||timestamp<=0)throw Error('INVALID_CLOCK');
+
+    // Check the clock before consuming the one-shot authorization. An invalid
+    // local clock must not create an unusable durable dispatch claim.
+    const preflightClock=clock();
+    if(!Number.isSafeInteger(preflightClock)||preflightClock<=0)throw Error('INVALID_CLOCK');
     attempted.add(payload.newClientOrderId); // No retry after auth or network ambiguity.
 
     let authorization;
@@ -51,6 +54,15 @@ export function createLimitTestnetSubmit({
        authorization.quantity!==payload.quantity||
        authorization.price!==payload.price)
       throw Error('RECONCILIATION_REQUIRED');
+    if(!active())throw Error('DISABLED');
+
+    // A SQL claim/readback can take seconds. Sample a FRESH timestamp only
+    // after authorization, immediately before signing the single POST.
+    // A broken clock after a possibly committed claim must fail closed.
+    let timestamp;
+    try{timestamp=clock();}catch{throw Error('SUBMISSION_UNCERTAIN');}
+    if(!Number.isSafeInteger(timestamp)||timestamp<=0)
+      throw Error('SUBMISSION_UNCERTAIN');
     if(!active())throw Error('DISABLED');
 
     const body=new URLSearchParams({
