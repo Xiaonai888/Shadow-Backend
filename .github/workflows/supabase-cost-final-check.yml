@@ -98,6 +98,9 @@ jobs:
             tests/contentVersionMemoryBounds.test.mjs \
             tests/contentVersionPublicRouteBounds.test.mjs
 
+            - name: Story Reaction Queue Regression
+        run: node --test tests/storyReactionQueueBounds.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
