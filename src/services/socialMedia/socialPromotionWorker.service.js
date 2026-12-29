@@ -13,7 +13,7 @@ export function createSocialPromotionWorker({store,loadPost,decryptToken,publish
       const claimed=await store.claim();if(!claimed)return {state:'idle'}
       const {job,items}=claimed
       let outcome,postId=null,errorCode=null,attempted=false,stage='worker_context_validation'
-      const emit=(status,code)=>{try{observeStage?.(job,stage,status,code)}catch{}}
+      const emit=(status,code,error)=>{try{observeStage?.(job,stage,status,code,error)}catch{}}
       const advance=next=>{emit('success');stage=next}
       try{
         const context=await store.context(job)
@@ -74,7 +74,7 @@ export function createSocialPromotionWorker({store,loadPost,decryptToken,publish
         outcome='published'
       }catch(error){
         errorCode=safeCode(error)
-        emit('failed',errorCode)
+        emit('failed',errorCode,error)
         postId=null
         outcome=error?.uncertain===true||attempted?'needs_review':['SOCIAL_WORKER_CONTEXT_CHANGED','SOCIAL_WORKER_CONTENT_CHANGED'].includes(errorCode)?'cancelled':'failed'
       }
