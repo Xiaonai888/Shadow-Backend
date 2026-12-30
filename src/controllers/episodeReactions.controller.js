@@ -128,42 +128,6 @@ async function updateEpisodeLikeNotificationReactionSafely(
     return null
   }
 }
- async function updateEpisodeLikeNotificationReactionSafely(
-  episodeId,
-  userId,
-  reactionType
-) {
-  try {
-    const { data, error } = await supabase.rpc(
-      'update_episode_reaction_notification_v1',
-      {
-        p_source_key: `episode-like:${episodeId}:${userId}`,
-        p_reaction_type: reactionType,
-      }
-    )
-
-    if (error) throw error
-
-    return data === true
-  } catch (error) {
-    console.error(
-      'UPDATE EPISODE LIKE NOTIFICATION ERROR:',
-      error
-    )
-    return null
-  }
-}
-
-async function getEpisode(episodeId) {
-  const { data, error } = await supabase
-    .from('episodes')
-    .select('id, story_id, author_id, user_id, title, total_likes')
-    .eq('id', episodeId)
-    .maybeSingle()
-
-  if (error) throw error
-  return data
-}
 
 async function getEpisode(episodeId) {
   const { data, error } = await supabase
