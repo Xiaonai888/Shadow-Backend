@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectiveSellRecoveryHandoff as create} from './protectiveSellRecoveryHandoff.mjs';
+const accountId='77777777-7777-4777-8777-777777777777',id='shd_'+'8'.repeat(32),input={accountId,plan:{id,side:'SELL',symbol:'SOLUSDT'},held:{status:'RECOVERY_LOOKUP_REQUIRED',executionAllowed:false,orderId:id,symbol:'SOLUSDT'}};
+const claim={account_id:accountId,order_id:id};const on=()=>true;
+const setup=(over={})=>create({readClaim:async()=>claim,recovery:{run:async scope=>{assert.deepEqual(scope,{accountId,reservationId:id});return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}},enabled:on,isolatedStaging:on,...over});
+test('default off',async()=>{const h=setup({enabled:undefined,readClaim:()=>assert.fail()});assert.equal((await h.run(input)).status,'DISABLED_OR_BUSY');});
+test('exact scope handoff',async()=>{assert.deepEqual(await setup().run(input),{status:'RECONCILIATION_REQUIRED',executionAllowed:false});});
+test('wrong claim blocks recovery',async()=>{for(const c of [null,{...claim,account_id:'other'},{...claim,order_id:'other'}])assert.equal((await setup({readClaim:async()=>c,recovery:{run:()=>assert.fail()}}).run(input)).status,'CLAIM_UNVERIFIED');});
+test('invalid scope blocks read',async()=>{assert.equal((await setup({readClaim:()=>assert.fail()}).run({...input,plan:{...input.plan,side:'BUY'}})).status,'INVALID_SCOPE');});
+test('revoke and concurrent call during claim read',async()=>{let resolve;const h=setup({readClaim:()=>new Promise(r=>resolve=r),recovery:{run:()=>assert.fail()}});const pending=h.run(input);assert.equal((await h.run(input)).status,'DISABLED_OR_BUSY');h.revoke();resolve(claim);assert.equal((await pending).status,'CLAIM_UNVERIFIED');});
+test('unsafe response fails closed',async()=>{assert.equal((await setup({recovery:{run:async()=>({status:'COMPLETE',executionAllowed:true})}}).run(input)).status,'RECONCILIATION_REQUIRED');});
