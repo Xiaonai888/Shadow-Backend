@@ -1,0 +1,28 @@
+name: Resource Cost Monitoring Verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Monitoring regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(src/tests/resourceCost*.test.mjs src/tests/monitoringSelfCost*.test.mjs src/tests/systemUsage*.test.js tests/resourceCost*.test.* tests/systemUsage*.test.*)
+          if (( ${#files[@]} == 0 )); then
+            echo 'No monitoring tests found' >&2
+            exit 1
+          fi
+          printf '%s\n' "${files[@]}"
+          node --test --test-concurrency=1 "${files[@]}"
