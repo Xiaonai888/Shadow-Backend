@@ -126,6 +126,13 @@ jobs:
       - name: Spam Guard Dual RPC Regression
         run: node --test tests/spamGuardDualRpc.test.mjs
 
+      - name: Story Distribution Pool Race and Recovery Regression
+        run: |
+          node --test \
+            tests/storyDistributionPoolCore.test.mjs \
+            tests/storyDistributionPoolInvalidationRace.test.mjs \
+            tests/storyDistributionPoolRefreshAtomicity.test.mjs
+
       - name: Final Summary
         if: always()
         run: |
