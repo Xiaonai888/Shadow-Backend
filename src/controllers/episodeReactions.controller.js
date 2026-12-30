@@ -109,6 +109,30 @@ async function updateEpisodeLikeNotificationReactionSafely(
   reactionType
 ) {
   try {
+    const { data, error } = await supabase.rpc(
+      'update_episode_reaction_notification_v1',
+      {
+        p_source_key: `episode-like:${episodeId}:${userId}`,
+        p_reaction_type: reactionType,
+      }
+    )
+
+    if (error) throw error
+
+    return data === true
+  } catch (error) {
+    console.error(
+      'UPDATE EPISODE LIKE NOTIFICATION ERROR:',
+      error
+    )
+    return null
+  }
+}
+  episodeId,
+  userId,
+  reactionType
+) {
+  try {
     const sourceKey = `episode-like:${episodeId}:${userId}`
     const { data, error } = await supabase
       .from('author_story_notifications')
