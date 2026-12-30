@@ -69,3 +69,10 @@ test('reader error remains fail-closed',async()=>{
 test('invalid required dependencies rejected',()=>{
  assert.throws(()=>create({readClaim:async()=>claim,recovery:{run:async()=>({})}}),/INVALID_RECOVERY_HANDOFF/);
 });
+
+test('mutable caller input cannot change symbol after claim read starts',async()=>{
+ const mutable=structuredClone(input);let resolve;let seen;
+ const h=setup({readClaim:()=>new Promise(r=>{resolve=r;}),readReservation:async(a,o,s)=>{seen=s;return reservation;}});
+ const pending=h.run(mutable);mutable.plan.symbol='BTCUSDT';resolve(claim);
+ assert.equal((await pending).status,'RECONCILIATION_REQUIRED');assert.equal(seen,'SOLUSDT');
+});

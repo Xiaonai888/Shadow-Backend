@@ -14,8 +14,11 @@ export function createProtectiveSellRecoveryHandoff({
   revoke(){stopped=true;},
   async run(input){
    if(!active()||busy)return result('DISABLED_OR_BUSY');
-   let scope;
-   try{scope=protectiveSellRecoveryScope(input);}catch{return result('INVALID_SCOPE');}
+   let scope,symbol;
+   try{
+    const snapshot={accountId:input?.accountId,plan:{...input?.plan},held:{...input?.held}};
+    scope=protectiveSellRecoveryScope(snapshot);symbol=snapshot.plan.symbol;
+   }catch{return result('INVALID_SCOPE');}
    if(!scope)return result('INVALID_SCOPE');
    busy=true;
    try{
@@ -23,9 +26,9 @@ export function createProtectiveSellRecoveryHandoff({
     if(!active()||claim?.account_id!==scope.accountId||
        claim?.order_id!==scope.reservationId)return result('CLAIM_UNVERIFIED');
     // Existing durable reservation must still be pending, SELL and same symbol.
-    const reservation=await readReservation(scope.accountId,scope.reservationId,input.plan.symbol);
+    const reservation=await readReservation(scope.accountId,scope.reservationId,symbol);
     if(!active()||reservation?.id!==scope.reservationId||
-       reservation.account_id!==scope.accountId||reservation.symbol!==input.plan.symbol||
+       reservation.account_id!==scope.accountId||reservation.symbol!==symbol||
        reservation.side!=='SELL'||!['RESERVED','UNKNOWN'].includes(reservation.state))
      return result('RESERVATION_UNVERIFIED');
     if(!active())return result('DISABLED_OR_BUSY');
