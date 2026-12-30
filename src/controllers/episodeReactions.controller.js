@@ -128,44 +128,41 @@ async function updateEpisodeLikeNotificationReactionSafely(
     return null
   }
 }
+ async function updateEpisodeLikeNotificationReactionSafely(
   episodeId,
   userId,
   reactionType
 ) {
   try {
-    const sourceKey = `episode-like:${episodeId}:${userId}`
-    const { data, error } = await supabase
-      .from('author_story_notifications')
-      .select('id, metadata')
-      .eq('source_key', sourceKey)
-      .maybeSingle()
+    const { data, error } = await supabase.rpc(
+      'update_episode_reaction_notification_v1',
+      {
+        p_source_key: `episode-like:${episodeId}:${userId}`,
+        p_reaction_type: reactionType,
+      }
+    )
 
     if (error) throw error
-    if (!data) return null
 
-    const metadata =
-      data.metadata && typeof data.metadata === 'object'
-        ? data.metadata
-        : {}
-
-    const { data: updated, error: updateError } = await supabase
-      .from('author_story_notifications')
-      .update({
-        metadata: {
-          ...metadata,
-          reaction_type: reactionType,
-        },
-      })
-      .eq('id', data.id)
-      .select('id')
-      .maybeSingle()
-
-    if (updateError) throw updateError
-    return updated || null
+    return data === true
   } catch (error) {
-    console.error('UPDATE EPISODE LIKE NOTIFICATION ERROR:', error)
+    console.error(
+      'UPDATE EPISODE LIKE NOTIFICATION ERROR:',
+      error
+    )
     return null
   }
+}
+
+async function getEpisode(episodeId) {
+  const { data, error } = await supabase
+    .from('episodes')
+    .select('id, story_id, author_id, user_id, title, total_likes')
+    .eq('id', episodeId)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
 }
 
 async function getEpisode(episodeId) {
