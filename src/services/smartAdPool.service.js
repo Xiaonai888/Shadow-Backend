@@ -162,8 +162,19 @@ async function readSmartAdActiveCatalogPageOnce({
   if (epoch !== localEpoch) return null
   const key = `${epoch}:${state.catalog_version}:${language}:${offset}:${take}:${includeMedia ? 'full' : 'lite'}`
   const cached = catalogPageCache.get(key)
-  if (cached && cached.expiresAt > Date.now()) return cached.value
-  if (inFlightPages.has(key)) return inFlightPages.get(key)
+
+  if (cached) {
+    catalogPageCache.delete(key)
+
+    if (cached.expiresAt > Date.now()) {
+      catalogPageCache.set(key, cached)
+      return cached.value
+    }
+  }
+
+  if (inFlightPages.has(key)) {
+    return inFlightPages.get(key)
+  }
   const promise = (async () => {
     const rows = verify(await db.from('smart_ad_active_pool')
       .select(`story_id,stories!inner(${STORY_SELECT})`)
@@ -184,8 +195,26 @@ const eligible = await enrichSmartAdCandidates(sourceStories, { db, now, include
       next_cursor: rows.length === take ? String(offset + take) : null,
     }
     if (epoch !== localEpoch || String(stateCache.get(db)?.value?.catalog_version) !== String(state.catalog_version)) return null
-    if (catalogPageCache.size >= 24) catalogPageCache.delete(catalogPageCache.keys().next().value)
-    catalogPageCache.set(key, { value: result, expiresAt: Date.now() + CATALOG_TTL_MS })
+    const cacheNow = Date.now()
+
+    for (const [cacheKey, entry] of catalogPageCache) {
+      if (entry.expiresAt <= cacheNow) {
+        catalogPageCache.delete(cacheKey)
+      }
+    }
+
+    catalogPageCache.delete(key)
+
+    while (catalogPageCache.size >= 24) {
+      catalogPageCache.delete(
+        catalogPageCache.keys().next().value
+      )
+    }
+
+    catalogPageCache.set(key, {
+      value: result,
+      expiresAt: cacheNow + CATALOG_TTL_MS,
+    })
     return result
   })().finally(() => {
     if (inFlightPages.get(key) === promise) inFlightPages.delete(key)
