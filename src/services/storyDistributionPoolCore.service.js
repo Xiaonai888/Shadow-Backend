@@ -27,17 +27,24 @@ export function mergeDistinct(groups, limit, key = item => String(item?.id ?? it
   return rows
 }
 
+const MAX_INVALIDATION_RETRIES = 3
+
 export function createDistributionPoolCache({ loadBase, loadMetadata, now = Date.now }) {
   const scopes = new Map()
   let generation = 0
+
   function invalidate() {
     generation++
-    for (const entry of scopes.values()) entry.expiresAt = 0
-  }
-  async function read(language, type) {
-    if (!DISTRIBUTION_LANGUAGES.includes(language) || !DISTRIBUTION_TYPES.includes(type)) {
-      throw new TypeError('Invalid distribution scope')
+    for (const entry of scopes.values()) {
+      // A pre-invalidation request must not block a fresh one or impose
+      // its failure cooldown on the newly invalidated generation.
+      entry.expiresAt = 0
+      entry.retryAt = 0
+      entry.pending = null
     }
+  }
+
+  async function readOnce(language, type, version) {
     const key = language + ':' + type
     const capacity = DISTRIBUTION_POLICY.capacities[type]
     const recentCapacity = Math.ceil(capacity * 0.2)
@@ -50,23 +57,32 @@ export function createDistributionPoolCache({ loadBase, loadMetadata, now = Date
     if (entry.rows && time < entry.expiresAt && time < entry.baseExpires) return entry.rows
     if (entry.pending) return entry.pending
     if (time < entry.retryAt) throw new Error('Distribution refresh temporarily unavailable')
-    const version = generation
+
     const pending = (async () => {
+      // Build a candidate snapshot locally. Do not commit a new weekly pool
+      // if metadata fails or an invalidation happens during the refresh.
+      let baseIds = entry.baseIds
+      let baseExpires = entry.baseExpires
       if (time >= entry.baseExpires) {
         const ids = await loadBase({ language, type, limit: capacity - recentCapacity, now: time })
-        entry.baseIds = mergeDistinct([ids], capacity - recentCapacity)
-        entry.baseExpires = time + DISTRIBUTION_POLICY.weeklyMs
+        baseIds = mergeDistinct([ids], capacity - recentCapacity)
+        baseExpires = time + DISTRIBUTION_POLICY.weeklyMs
       }
       const rows = await loadMetadata({
-        language, type, ids: entry.baseIds, recentCapacity, capacity,
+        language, type, ids: baseIds, recentCapacity, capacity,
       })
       if (version !== generation) throw new Error('Distribution invalidated during refresh')
-      entry.rows = mergeDistinct([rows], capacity)
+      const committedRows = mergeDistinct([rows], capacity)
+      entry.baseIds = baseIds
+      entry.baseExpires = baseExpires
+      entry.rows = committedRows
       entry.expiresAt = now() + DISTRIBUTION_POLICY.metadataMs
       entry.retryAt = 0
-      return entry.rows
+      return committedRows
     })().catch(error => {
-      entry.retryAt = now() + DISTRIBUTION_POLICY.failureCooldownMs
+      if (version === generation) {
+        entry.retryAt = now() + DISTRIBUTION_POLICY.failureCooldownMs
+      }
       throw error
     }).finally(() => {
       if (entry.pending === pending) entry.pending = null
@@ -74,6 +90,25 @@ export function createDistributionPoolCache({ loadBase, loadMetadata, now = Date
     entry.pending = pending
     return pending
   }
+
+  async function read(language, type) {
+    if (!DISTRIBUTION_LANGUAGES.includes(language) || !DISTRIBUTION_TYPES.includes(type)) {
+      throw new TypeError('Invalid distribution scope')
+    }
+    for (let attempt = 0; attempt < MAX_INVALIDATION_RETRIES; attempt++) {
+      const version = generation
+      try {
+        const rows = await readOnce(language, type, version)
+        if (version === generation) return rows
+      } catch (error) {
+        if (version === generation) throw error
+        // A newer generation superseded the request. Join its pending
+        // refresh rather than returning stale rows or a temporary 503.
+      }
+    }
+    throw new Error('Distribution invalidated repeatedly during refresh')
+  }
+
   return { read, invalidate, inspect: () => ({
     scopes: scopes.size,
     candidates: [...scopes.values()].reduce((sum, entry) => sum + (entry.rows?.length || 0), 0),
