@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {orderIntent} from '../../orderIntent.mjs';
+import {createProtectiveSellRuntimeComposition as create} from './protectiveSellRuntimeComposition.mjs';
+const accountId='11111111-1111-4111-8111-111111111111';
+const intent=orderIntent({accountId,decisionId:'exit-1',symbol:'SOLUSDT',side:'SELL',quantity:'0.59'});
+const input={accountId,decisionId:'exit-1',entryId:'shd_'+'a'.repeat(32),exitId:intent.id,symbol:'SOLUSDT',quantity:'0.59',trigger:'STOP_LOSS',tradeId:'32',executedAt:'2026-01-02T00:00:00Z'};
+function fixture(){let claim=null,calls=0;return {opts:{enabled:()=>true,isolatedStaging:()=>true,readClaim:async()=>claim,rpc:async(name,args)=>{calls++;assert.equal(name,'binance_bot_authorize_protective_sell_dispatch');claim={order_id:args.p_exit,account_id:args.p_account};return {data:true};}},calls:()=>calls};}
+test('default off and wrong identity do not authorize',async()=>{const f=fixture();assert.equal((await create({...f.opts,enabled:()=>false}).stage(input)).executionAllowed,false);assert.equal((await create(f.opts).stage({...input,decisionId:'wrong'})).status,'INVALID_IDENTITY');assert.equal(f.calls(),0);});
+test('durable claim leads only to recovery; restart never authorizes again',async()=>{const f=fixture();const a=create(f.opts);assert.equal((await a.stage(input)).status,'RECOVERY_LOOKUP_REQUIRED');assert.equal((await a.stage(input)).status,'DISABLED_OR_HELD');const b=create(f.opts);assert.equal((await b.stage(input)).status,'HELD_REVIEW_REQUIRED');assert.equal((await b.recover(input)).executionAllowed,false);assert.equal(f.calls(),1);});
+test('concurrent requests authorize at most once',async()=>{const f=fixture();const a=create(f.opts);const r=await Promise.all([a.stage(input),a.stage(input)]);assert.equal(r.filter(x=>x.status==='RECOVERY_LOOKUP_REQUIRED').length,1);assert.equal(f.calls(),1);});
+test('unknown read and timeout remain held',async()=>{const f=fixture();const a=create({...f.opts,readClaim:async()=>undefined});assert.equal((await a.stage(input)).status,'HELD_REVIEW_REQUIRED');assert.equal(f.calls(),0);const b=create({...f.opts,rpc:async()=>{throw Error('timeout');}});assert.equal((await b.stage(input)).status,'HELD_REVIEW_REQUIRED');assert.equal((await b.stage(input)).status,'DISABLED_OR_HELD');});
+test('stop during read prevents authorization',async()=>{const f=fixture();let release;const a=create({...f.opts,readClaim:()=>new Promise(r=>release=r)});const pending=a.stage(input);a.revoke();release(null);assert.equal((await pending).status,'HELD_REVIEW_REQUIRED');assert.equal(f.calls(),0);});
