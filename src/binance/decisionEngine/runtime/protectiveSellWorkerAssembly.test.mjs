@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectiveSellWorkerAssembly} from './protectiveSellWorkerAssembly.mjs';
+test('default off preserves primary dispatch without database access',async()=>{const a=createProtectiveSellWorkerAssembly({client:{schema(){assert.fail()}},dispatch:async()=> 'COMPLETE',readCandidate(){assert.fail()}});assert.equal(await a.run(1),'COMPLETE');await a.close();assert.equal(await a.run(2),'DISABLED');});
+test('failed primary does not observe',async()=>{const a=createProtectiveSellWorkerAssembly({client:{schema(){assert.fail()}},dispatch:async()=> 'FAILED',readCandidate(){assert.fail()},enabled:()=>true,isolatedStaging:()=>true});assert.equal(await a.run(1),'FAILED');await a.close();});
