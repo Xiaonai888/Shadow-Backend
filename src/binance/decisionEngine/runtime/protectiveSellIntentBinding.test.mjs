@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {orderIntent} from '../../orderIntent.mjs';
+import {protectiveSellIntentBinding} from './protectiveSellIntentBinding.mjs';
+const accountId='11111111-1111-1111-1111-111111111111';
+const intent=orderIntent({accountId,decisionId:'exit-1',symbol:'BTCUSDT',side:'SELL',quantity:'0.1'});
+const proof={...intent,entryId:'shd_'+'a'.repeat(32),exitId:intent.id,trigger:'STOP_LOSS',tradeId:'1',executedAt:'2026-12-30T00:00:00Z'};
+test('bind exact reserved identity',()=>assert.deepEqual(protectiveSellIntentBinding(proof),intent));
+test('reject changed decision',()=>assert.equal(protectiveSellIntentBinding({...proof,decisionId:'exit-2'}),null));
+test('reject missing decision',()=>assert.equal(protectiveSellIntentBinding({...proof,decisionId:undefined}),null));
+test('reject changed exit',()=>assert.equal(protectiveSellIntentBinding({...proof,exitId:'shd_'+'b'.repeat(32)}),null));
