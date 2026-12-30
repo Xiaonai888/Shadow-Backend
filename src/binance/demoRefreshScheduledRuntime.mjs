@@ -20,10 +20,11 @@ const safeSignal=(value,status)=>{
 export function createDemoRefreshScheduledRuntime({
  runtime,env=process.env,clock=Date.now,setTimer,clearTimer,
  enabled=()=>false,protectiveHook=null,protectiveEnabled=()=>false,
- isolatedStaging=()=>false
+ isolatedStaging=()=>false,monitorTimeoutMs=5000
 }={}){
  if(typeof enabled!=='function'||typeof protectiveEnabled!=='function'||
     typeof isolatedStaging!=='function'||
+    !Number.isSafeInteger(monitorTimeoutMs)||monitorTimeoutMs<1||monitorTimeoutMs>60000||
     (protectiveHook!==null&&!['observe','revoke','drain','diagnostics'].every(
       k=>typeof protectiveHook?.[k]==='function')))
    throw Error('INVALID_PROTECTIVE_RUNTIME_DEPENDENCIES');
@@ -64,11 +65,25 @@ export function createDemoRefreshScheduledRuntime({
    }catch{return 'MONITOR_UNAVAILABLE';}
   })();
   observationPending=operation;
+  // Read-only monitoring must not hold the authenticated research tick hostage.
+  // Do not clear in-flight state on timeout: the same monitor must never overlap.
+  let timeoutHandle=null,timedOut=false;
+  const deadline=new Promise(resolve=>{
+    timeoutHandle=globalThis.setTimeout(()=>{timedOut=true;resolve('MONITOR_TIMEOUT');},monitorTimeoutMs);
+  });
   try{
-   lastProtective=await operation;
-   lastSignal=allowed()?candidateSignal:null;
+   const status=await Promise.race([operation,deadline]);
+   lastProtective=status;
+   lastSignal=!timedOut&&allowed()?candidateSignal:null;
    if(observed<Number.MAX_SAFE_INTEGER)observed++;
-  }finally{if(observationPending===operation)observationPending=null;}
+  }finally{
+   if(timeoutHandle!==null)globalThis.clearTimeout(timeoutHandle);
+   if(timedOut){
+    // Attach the completion handler before returning; late results never
+    // overwrite the timed-out status or re-enable a protective signal.
+    void operation.then(()=>{if(observationPending===operation)observationPending=null;});
+   }else if(observationPending===operation){observationPending=null;}
+  }
   return primary;
  }
  const scheduler=createDemoScheduledResearchRuntime({host,env,clock,setTimer,clearTimer});
