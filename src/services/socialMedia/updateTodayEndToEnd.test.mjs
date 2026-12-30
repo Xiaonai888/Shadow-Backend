@@ -14,6 +14,6 @@ for(const scenario of ['unchanged','revoked','changed','missing'])test(`selectio
  if(scenario==='missing')saved=null
  const loader=createUpdateTodayRuntimeLoader({db,loadPost:async()=>{legacy++;return 'legacy'},loadContent:async()=>scenario==='revoked'?null:scenario==='changed'?{...content,caption:'Changed'}:content,adaptPost:({content})=>{adapted++;return content.caption}})
  const result=await loader({job:{post_kind:'update',language:'km',shared_source_queue_id:id},items:[{story_id:storyId,episode_id:episodeId}],platform:'facebook'})
- assert.equal(result,scenario==='unchanged'?'Update':scenario==='missing'?'legacy':null)
- assert.equal(legacy,Number(scenario==='missing'));assert.equal(adapted,Number(scenario==='unchanged'))
+ assert.equal(result,scenario==='unchanged'?'Update':scenario==='changed'?'Changed':scenario==='missing'?'legacy':null)
+ assert.equal(legacy,Number(scenario==='missing'));assert.equal(adapted,Number(scenario==='unchanged'||scenario==='changed'))
 })
