@@ -54,3 +54,9 @@ jobs:
             src/binance/decisionEngine/runtime/protectiveExitPostPartial*.test.mjs \
             src/binance/demoProtectiveSellEntrypointBindings.test.mjs \
             src/binance/demoDatabaseWorkerEntrypointAssembly.protectiveSell.test.mjs
+      - name: Verify recovery assembly and monitor deadlines
+        run: |
+          set -euo pipefail
+          node --test src/binance/demoProtectiveSellRecoveryAssembly*.test.mjs \
+            src/binance/demoProtectiveMonitorDeadline*.test.mjs \
+            src/binance/demoRefreshScheduledRuntime.test.mjs
