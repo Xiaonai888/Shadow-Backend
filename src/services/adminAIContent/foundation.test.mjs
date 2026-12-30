@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {LANGUAGES,INITIAL_CATEGORIES,libraryScope,normalizeCategory} from './model.js';
+import {validateCategory,validateLibraryInput,validateLibraryQuery} from './validation.js';
+import {selectPreview} from './selection.js';
+const base={language:'km',categoryId:'LOVE_QUOTE',source:'MANUAL',title:'Title',caption:'Caption',body:'Body'};
+test('five languages and categories match UI contract',()=>{assert.deepEqual(LANGUAGES,['km','en','zh','ko','ja']);assert.equal(INITIAL_CATEGORIES.length,5)});
+test('validates category and rejects invalid slug',()=>{assert.deepEqual(normalizeCategory({id:'custom_quote',label:'Quotes'}),{id:'CUSTOM_QUOTE',label:'Quotes'});assert.throws(()=>validateCategory({id:'../x',label:'Bad'}))});
+test('validates manual content without media proof',()=>{assert.equal(validateLibraryInput(base).status,'DRAFT');assert.throws(()=>validateLibraryInput({...base,imageKey:'untrusted.jpg'}),{code:'AIC_MEDIA_PROOF_REQUIRED'})});
+test('requires text and valid language',()=>{assert.throws(()=>validateLibraryInput({...base,title:'',caption:'',body:''}),{code:'AIC_EMPTY_CONTENT'});assert.equal(libraryScope({language:'xx',categoryId:'LOVE_QUOTE',source:'AI'}),false)});
+test('bounded listing',()=>{assert.equal(validateLibraryQuery({limit:'50'}).limit,50);assert.throws(()=>validateLibraryQuery({limit:51}),{code:'AIC_INVALID_LIMIT'})});
+const rows=[{id:'a',language:'km',category_id:'LOVE_QUOTE',source:'AI',status:'READY',created_at:'2026-01-02'},{id:'m',language:'km',category_id:'LOVE_QUOTE',source:'MANUAL',status:'READY',created_at:'2026-01-01'},{id:'x',language:'en',category_id:'LOVE_QUOTE',source:'AI',status:'READY',created_at:'2026-01-01'}];
+test('strict AI and Manual do not cross sources',()=>{assert.equal(selectPreview({items:rows,language:'km',categoryId:'LOVE_QUOTE',mode:'AI'}).id,'a');assert.equal(selectPreview({items:rows,language:'km',categoryId:'LOVE_QUOTE',mode:'MANUAL'}).id,'m')});
+test('mix alternates and observes scope',()=>{assert.equal(selectPreview({items:rows,language:'km',categoryId:'LOVE_QUOTE',lastSource:'MANUAL'}).id,'a');assert.equal(selectPreview({items:rows,language:'km',categoryId:'LOVE_QUOTE',lastSource:'AI'}).id,'m')});
+test('no accidental fallback unless permitted',()=>{assert.equal(selectPreview({items:rows.filter(x=>x.source==='AI'),language:'km',categoryId:'LOVE_QUOTE'}),null);assert.equal(selectPreview({items:rows.filter(x=>x.source==='AI'),language:'km',categoryId:'LOVE_QUOTE',allowFallback:true}).id,'a')});
