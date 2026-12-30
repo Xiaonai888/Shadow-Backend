@@ -1,0 +1,13 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createHmac} from 'node:crypto';
+import {createUploadProofVerifier} from './uploadProofVerifier.js';import {createRetentionStore} from './retentionStore.js';import {createRetentionService} from './retentionService.js';
+const actor='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222',secret='ab'.repeat(32),now=()=>1000000;
+const media={actorId:actor,contentId:id,key:`admin-ai-content/${actor}/${id}.png`,bytes:100,mime:'image/png',etag:'abc',purpose:'admin-ai-content-finalized-v1',exp:1001000};
+const sign=p=>{const s=Buffer.from(JSON.stringify(p)).toString('base64url');return s+'.'+createHmac('sha256',Buffer.from(secret,'hex')).update(s).digest('hex')};
+const verify=(head=media)=>createUploadProofVerifier({secret,now,headObject:async()=>head});
+test('valid finalized proof',async()=>assert.equal((await verify()({actorId:actor,contentId:id,proof:sign(media)})).verified,true));
+test('expired proof denied',async()=>assert.rejects(verify()({actorId:actor,contentId:id,proof:sign({...media,exp:now()})})));
+test('tampered signature denied',async()=>assert.rejects(verify()({actorId:actor,contentId:id,proof:sign(media).split('.')[0]+'.'+'00'.repeat(32)})));
+test('wrong object metadata denied',async()=>assert.rejects(verify({...media,etag:'other'})({actorId:actor,contentId:id,proof:sign(media)})));
+test('retention off by default',async()=>assert.equal((await createRetentionService({store:{archiveExpired:()=>assert.fail()},env:{}}).tick()).skipped,true));
+test('bounded archive',async()=>{const store=createRetentionStore({rpc:async(n,p)=>{assert.equal(n,'shadow_aic_archive_expired_v1');assert.equal(p.p_limit,50);return {data:2}}});assert.equal((await createRetentionService({store,env:{ADMIN_AI_CONTENT_RETENTION_ENABLED:'true'}}).tick()).archived,2)});
+test('reject oversized batch',async()=>assert.rejects(createRetentionStore({rpc:()=>assert.fail()}).archiveExpired(101)));
