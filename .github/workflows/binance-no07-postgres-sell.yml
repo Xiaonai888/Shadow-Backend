@@ -5,28 +5,15 @@ on:
   push:
     branches: [main]
     paths:
-      - 'sql/075_verified_order_release.sql'
-      - 'sql/079_order_security_guards.sql'
-      - 'sql/101_demo_protective_state.sql'
-      - 'sql/113_protective_exit_recovery.sql'
-      - 'sql/114_protective_arm_state.sql'
-      - 'sql/118_atomic_protective_recovery.sql'
-      - 'sql/194_demo_terminal_partial_ledger_verifier_STAGING.sql'
-      - 'sql/195_demo_partial_atomic_buy_STAGING.sql'
-      - 'sql/196_demo_partial_atomic_sell_STAGING.sql'
-      - 'sql/198_demo_partial_sell_history_STAGING.sql'
-      - 'sql/199_demo_partial_sell_integration_STAGING.sql'
-      - 'tests/binance-no07-postgres-*.sql'
-      - 'tests/binance-no07-postgres-check.sh'
+      - 'sql/**'
+      - 'tests/binance-no07-*'
+      - 'src/binance/**'
       - '.github/workflows/binance-no07-postgres-sell.yml'
   pull_request:
     paths:
-      - 'sql/113_protective_exit_recovery.sql'
-      - 'sql/196_demo_partial_atomic_sell_STAGING.sql'
-      - 'sql/198_demo_partial_sell_history_STAGING.sql'
-      - 'sql/199_demo_partial_sell_integration_STAGING.sql'
-      - 'tests/binance-no07-postgres-*.sql'
-      - 'tests/binance-no07-postgres-check.sh'
+      - 'sql/**'
+      - 'tests/binance-no07-*'
+      - 'src/binance/**'
       - '.github/workflows/binance-no07-postgres-sell.yml'
 
 permissions:
@@ -35,7 +22,9 @@ permissions:
 jobs:
   sell-postgres:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      PG_BINDIR: /usr/lib/postgresql/16/bin
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated PostgreSQL 16
@@ -44,6 +33,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-16 postgresql-client-16
       - name: Verify protective full SELL and partial SELL atomic transactions
-        env:
-          PG_BINDIR: /usr/lib/postgresql/16/bin
         run: bash tests/binance-no07-postgres-check.sh
+      - name: Verify revision-bound rearm
+        run: bash tests/binance-no07-revision-bound-postgres-check.sh
+      - name: Verify durable SELL dispatch
+        run: bash tests/binance-no07-dispatch-postgres-check.sh
+  sell-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify SELL runtime and worker integration
+        run: |
+          set -euo pipefail
+          node --test src/binance/decisionEngine/runtime/protectiveSell*.test.mjs \
+            src/binance/decisionEngine/runtime/protectiveExitRevisionBound*.test.mjs \
+            src/binance/decisionEngine/runtime/protectiveExitPostPartial*.test.mjs \
+            src/binance/demoProtectiveSellEntrypointBindings.test.mjs \
+            src/binance/demoDatabaseWorkerEntrypointAssembly.protectiveSell.test.mjs
