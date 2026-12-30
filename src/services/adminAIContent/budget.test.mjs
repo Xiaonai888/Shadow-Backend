@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createGenerationBudget} from './budgetStore.js';import {dailyGenerationLimit,usageToken} from './budgetPolicy.js';
+const id='12345678-1234-1234-1234-123456789abc';const input={actor:id,requestId:id,language:'km',categoryId:'LOVE_QUOTE',model:'gpt-test',maxOutputTokens:1200};const env={ADMIN_AI_CONTENT_DAILY_GENERATION_LIMIT:'10'};
+test('explicit bounded limit',()=>{assert.equal(dailyGenerationLimit(env),10);for(const v of [undefined,'0','1001','1.5'])assert.throws(()=>dailyGenerationLimit({ADMIN_AI_CONTENT_DAILY_GENERATION_LIMIT:v}));});
+test('reservation forwards scope and limit',async()=>{const b=createGenerationBudget({env,db:{rpc:(n,a)=>{assert.equal(n,'shadow_aic_budget_reserve_v1');assert.equal(a.p_limit,10);assert.equal(a.p_language,'km');return {data:{allowed:true}}}}});assert.equal((await b.reserve(input)).allowed,true);});
+test('duplicate denial is preserved',async()=>{const b=createGenerationBudget({env,db:{rpc:()=>({data:{allowed:false}})}});assert.equal((await b.reserve(input)).allowed,false);});
+test('invalid scope never reaches database',async()=>{const b=createGenerationBudget({env,db:{rpc:()=>assert.fail()}});await assert.rejects(b.reserve({...input,language:'xx'}));});
+test('database error fails closed',async()=>{const b=createGenerationBudget({env,db:{rpc:()=>({error:{code:'XX'}})}});await assert.rejects(b.reserve(input));});
+test('finish records unknown usage as null',async()=>{const b=createGenerationBudget({env,db:{rpc:(n,a)=>{assert.equal(a.p_input,null);assert.equal(a.p_output,12);return {data:{ok:true}}}}});await b.finish({requestId:id,outcome:'ok',usage:{outputTokens:12}});assert.equal(usageToken(-1),null);});
+test('finish rejects unconfirmed write',async()=>{const b=createGenerationBudget({env,db:{rpc:()=>({data:{ok:false}})}});await assert.rejects(b.finish({requestId:id,outcome:'error'}));});
