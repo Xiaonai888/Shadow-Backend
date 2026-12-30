@@ -19,6 +19,12 @@ import { createDestinationEditStore } from './destinationEditStore.service.js'
 import { createDestinationEditWorker } from './destinationEditWorker.service.js'
 import { createSharedPromotionSelectionStore } from '../socialMedia/sharedPromotionSelectionStore.service.js'
 import { promotionDiagnostics } from '../socialMedia/promotionDiagnosticsInstance.service.js'
+import { createUpdateTodaySelectionRuntime } from '../socialMedia/updateTodaySelectionRuntime.service.js'
+import { createUpdateTodaySnapshotStore } from '../socialMedia/updateTodaySnapshotStore.service.js'
+import { createSocialPromotionPostLoader } from '../socialMedia/socialPromotionPostLoader.service.js'
+import { createSocialPromotionContentSource } from '../socialMedia/socialPromotionContentSource.service.js'
+import { createSmartContentSource } from '../smartContent/contentSource.service.js'
+import { sharedSocialPostContent } from '../smartContent/socialPostContentBridge.service.js'
 
 export function createPromotionIntegrationV2({db,queue,source,candidates,token,onError=()=>{},safeCoverUrl=null,reliabilityEnabled=false,recovery=null,slotAlert=null}){
   if(safeCoverUrl){
@@ -80,7 +86,17 @@ export function createPromotionIntegrationV2({db,queue,source,candidates,token,o
     destinationDue.set(language,next)
     return {next,problem}
   }}
-  const sharedSelectionBridge=promotionDiagnostics.selectionBridge({store:createSharedPromotionSelectionStore(db),enabled:()=>process.env.SHARED_PROMOTION_UPDATE_TODAY_ENABLED==='true',onError})
+  const selectionStore=createSharedPromotionSelectionStore(db)
+  let snapshotSelectionStore=null
+  const sharedStore={...selectionStore,async stage(job){
+    if(process.env.SHARED_PROMOTION_SNAPSHOT_ENABLED!=='true')return selectionStore.stage(job)
+    if(!snapshotSelectionStore){
+      const loadContent=createSocialPromotionPostLoader({freshSource:createSocialPromotionContentSource(db),sharedSource:createSmartContentSource(db),postContent:sharedSocialPostContent,statusSource,adaptPost:({content})=>content})
+      snapshotSelectionStore=createUpdateTodaySelectionRuntime({selectionStore,snapshotStore:createUpdateTodaySnapshotStore(db),loadContent,enabled:()=>process.env.SHARED_PROMOTION_SNAPSHOT_ENABLED==='true',onError})
+    }
+    return snapshotSelectionStore.stage(job)
+  }}
+  const sharedSelectionBridge=promotionDiagnostics.selectionBridge({store:sharedStore,enabled:()=>process.env.SHARED_PROMOTION_UPDATE_TODAY_ENABLED==='true',onError})
   const worker=createPromotionWorkerV2({queue:priority?.queue||queue,optionalQueue,updateQueue,validator,token,onError,stageDestinations,sharedSelectionBridge})
   const editWorker=createPromotionEditWorkerV2({queue:updateQueue,token,onError})
   const reliability=reliabilityEnabled?createPromotionReliabilityV2({db,onError,execute:createPromotionSlotExecutorV2({db,source:dataSource,storySource:source,queue:optionalQueue,messageBuilder,onError})}):null
