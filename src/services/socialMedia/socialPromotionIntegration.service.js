@@ -19,6 +19,7 @@ import { createSharedPromotionDispatcher } from './sharedPromotionDispatcher.ser
 import { createSharedPromotionPublisherStore } from './sharedPromotionPublisherStore.service.js'
 import { createSharedPromotionPublisher } from './sharedPromotionPublisher.service.js'
 import { promotionDiagnostics } from './promotionDiagnosticsInstance.service.js'
+import { createUpdateTodayRuntimeLoader } from './updateTodayRuntime.service.js'
 
 export function createSocialPromotionIntegration({db,decryptToken,prepareMedia,clock=Date.now,sharedEnabled=()=>false,onError=()=>{}}={}){
   if(!db?.rpc||typeof decryptToken!=='function'||typeof prepareMedia!=='function'||typeof clock!=='function')throw new TypeError('SOCIAL_INTEGRATION_DEPENDENCIES')
@@ -27,12 +28,16 @@ export function createSocialPromotionIntegration({db,decryptToken,prepareMedia,c
   const queue=createSocialPromotionQueue(db)
   const store=createSocialPromotionWorkerStore(db)
   const statusSource=createPromotionStatusSourceV2(db)
-  const loadPost=createSocialPromotionPostLoader({freshSource,sharedSource:source,postContent:sharedSocialPostContent,adaptPost:input=>input.platform==='threads'?adaptThreadsPromotionPost(input):adaptSocialPromotionPost(input),statusSource,clock})
+  const loaderOptions={freshSource,sharedSource:source,postContent:sharedSocialPostContent,statusSource,clock}
+  const adaptPost=input=>input.platform==='threads'?adaptThreadsPromotionPost(input):adaptSocialPromotionPost(input)
+  const loadPost=createSocialPromotionPostLoader({...loaderOptions,adaptPost})
+  const loadContent=createSocialPromotionPostLoader({...loaderOptions,adaptPost:({content})=>content})
+  const snapshotLoader=createUpdateTodayRuntimeLoader({db,loadPost,loadContent,adaptPost})
   const planner=createSocialPromotionPlanner({source,selection:sharedSelection,chooseCaption:chooseSharedCaption,queue,updateSource:freshSource,exceptions:createSocialPromotionExceptions(db)})
   const workerOptions={loadPost,decryptToken,prepareMedia,publishFacebook:publishFacebookPromotion,prepareInstagram:prepareInstagramPromotion,createInstagramCarousel,publishInstagramContainer,threadsPublisher:createThreadsPromotionPublisher()}
   const worker=createSocialPromotionWorker({store,...workerOptions})
   const dispatcher=createSharedPromotionDispatcher({store:promotionDiagnostics.dispatchStore(createSharedPromotionDispatchStore(db)),enabled:sharedEnabled,onError})
-  const publisher=createSharedPromotionPublisher({store:promotionDiagnostics.publisherStore(createSharedPromotionPublisherStore(db)),workerOptions,enabled:sharedEnabled,onError,diagnostics:promotionDiagnostics.runtime})
+  const publisher=createSharedPromotionPublisher({store:promotionDiagnostics.publisherStore(createSharedPromotionPublisherStore(db)),workerOptions:{...workerOptions,loadPost:input=>process.env.SHARED_PROMOTION_SNAPSHOT_ENABLED==='true'?snapshotLoader(input):loadPost(input)},enabled:sharedEnabled,onError,diagnostics:promotionDiagnostics.runtime})
   return {
     plan(options){return planner.plan({...options,now:clock()})},
     runWorker(){return worker.run()},
