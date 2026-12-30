@@ -1,0 +1,10 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {createMediaService} from './mediaService.js';import {verifiedMedia,mediaInput} from './mediaPolicy.js';import {createMediaStore} from './mediaStore.js';
+const actor='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222',input={id,expectedRevision:1,proof:'signed-proof-example'},media={actorId:actor,contentId:id,verified:true,key:`admin-ai-content/${actor}/${id}.png`,bytes:100,mime:'image/png'};
+test('reject arbitrary image key',()=>assert.throws(()=>mediaInput({...input,key:'bad'})));
+test('reject wrong owner',()=>assert.throws(()=>verifiedMedia({...media,actorId:id},actor,id)));
+test('reject wrong content',()=>assert.throws(()=>verifiedMedia({...media,contentId:actor},actor,id)));
+test('reject invalid size or MIME',()=>{assert.throws(()=>verifiedMedia({...media,bytes:0},actor,id));assert.throws(()=>verifiedMedia({...media,mime:'image/jpeg'},actor,id))});
+test('disabled by default',async()=>{const s=createMediaService({store:{attach:()=>assert.fail()},verifyUpload:()=>assert.fail(),env:{}});await assert.rejects(s.replace(actor,input),{code:'AIC_MEDIA_DISABLED'})});
+test('verified proof reaches store',async()=>{const s=createMediaService({store:{attach:async x=>{assert.equal(x.media.key,media.key);return {id}}},verifyUpload:async x=>{assert.equal(x.contentId,id);return media},env:{ADMIN_AI_CONTENT_MEDIA_ENABLED:'true'}});assert.equal((await s.replace(actor,input)).item.id,id)});
+test('stale RPC fails closed',async()=>{const s=createMediaStore({rpc:async()=>({data:{ok:false}})});await assert.rejects(s.attach({actor,id,revision:1,media}),{code:'AIC_MEDIA_CONFLICT'})});
