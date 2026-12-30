@@ -466,7 +466,7 @@ function buildResolutionRecord(
   }
 }
 
-async function findReusableIncident(fingerprint) {
+async function findReusableIncidentObservedImpl(fingerprint) {
   const { data, error } = await supabase
     .from('system_usage_incidents')
     .select('*')
@@ -508,7 +508,7 @@ async function findReusableIncident(fingerprint) {
     : null
 }
 
-async function openOrReopen(snapshot) {
+async function openOrReopenObservedImpl(snapshot) {
   const fingerprint =
     buildFingerprint(snapshot)
 
@@ -810,7 +810,7 @@ async function releaseProtection(
   }
 }
 
-async function updateOpenEvidence(
+async function updateOpenEvidenceObservedImpl(
   snapshot,
   protection,
   force = false
@@ -864,7 +864,7 @@ async function updateOpenEvidence(
   pendingOpenEvidence = false
 }
 
-async function updateInvestigating(snapshot) {
+async function updateInvestigatingObservedImpl(snapshot) {
   if (!activeIncidentId) return
 
   const incident =
@@ -975,7 +975,7 @@ async function verifyRecoveredIncident(snapshot) {
   activeAdvisor = null
 }
 
-async function syncTransition() {
+async function syncTransitionObservedImpl() {
   if (syncing) return
 
   const snapshot =
@@ -1107,7 +1107,7 @@ async function archiveIncidentRecord(
   return data
 }
 
-async function cleanupIncidentRetention() {
+async function cleanupIncidentRetentionObservedImpl() {
   try {
     const now =
       new Date().toISOString()
@@ -1178,7 +1178,7 @@ async function cleanupIncidentRetention() {
   }
 }
 
-export async function getSystemUsageIncident(
+async function getSystemUsageIncidentObservedImpl(
   incidentId
 ) {
   return loadIncidentById(
@@ -1186,7 +1186,7 @@ export async function getSystemUsageIncident(
   )
 }
 
-export async function applySystemUsageIncidentFix({
+async function applySystemUsageIncidentFixObservedImpl({
   incidentId,
   fixSummary,
   fixCommit,
@@ -1271,7 +1271,7 @@ export async function applySystemUsageIncidentFix({
   return data
 }
 
-export async function verifySystemUsageIncident({
+async function verifySystemUsageIncidentObservedImpl({
   incidentId,
 } = {}) {
   const incident =
@@ -1343,7 +1343,7 @@ export async function verifySystemUsageIncident({
   return data
 }
 
-export async function resolveSystemUsageIncident({
+async function resolveSystemUsageIncidentObservedImpl({
   incidentId,
   summary,
 } = {}) {
@@ -1413,7 +1413,7 @@ export async function resolveSystemUsageIncident({
   return data
 }
 
-export async function archiveSystemUsageIncident({
+async function archiveSystemUsageIncidentObservedImpl({
   incidentId,
 } = {}) {
   const incident =
@@ -1441,7 +1441,7 @@ export async function archiveSystemUsageIncident({
   )
 }
 
-export async function listSystemUsageIncidents(
+async function listSystemUsageIncidentsObservedImpl(
   options = 20
 ) {
   const source =
@@ -1666,4 +1666,120 @@ export function startSystemUsageIncidentService() {
 
   timer.unref?.()
   cleanupTimer.unref?.()
+}
+
+
+// Passive process-local cost observations. Inclusive elapsed time is measured
+// per operation, not counted as additional provider requests or billed usage.
+// Values are bounded and retained only for the lifetime of this process.
+const passiveCostStartedAt = Date.now()
+const passiveMonitoringCosts = new Map()
+const MAX_PASSIVE_COST_OPERATIONS = 24
+
+async function observePassiveMonitoringOperation(operation, callback) {
+  let stat = passiveMonitoringCosts.get(operation)
+  if (!stat) {
+    if (passiveMonitoringCosts.size >= MAX_PASSIVE_COST_OPERATIONS) return callback()
+    stat = { attempts: 0, successes: 0, errors: 0, in_flight: 0,
+      elapsed_ns: 0n, max_ns: 0n }
+    passiveMonitoringCosts.set(operation, stat)
+  }
+  stat.attempts += 1
+  stat.in_flight += 1
+  const started = process.hrtime.bigint()
+  try {
+    const result = await callback()
+    stat.successes += 1
+    return result
+  } catch (error) {
+    stat.errors += 1
+    throw error
+  } finally {
+    const elapsed = process.hrtime.bigint() - started
+    stat.elapsed_ns += elapsed
+    if (elapsed > stat.max_ns) stat.max_ns = elapsed
+    stat.in_flight -= 1
+  }
+}
+
+export function getSystemUsageIncidentSelfCost() {
+  return {
+    process_started_at: new Date(passiveCostStartedAt).toISOString(),
+    measurement: 'inclusive_operation_elapsed_time_process_local',
+    provider_requests_measured: false,
+    billed_cost_measured: false,
+    additional_network_requests: 0,
+    additional_timers: 0,
+    operations: Object.fromEntries([...passiveMonitoringCosts].map(([name, m]) => {
+      const total = Number(m.elapsed_ns) / 1e6
+      return [name, {
+        attempts: m.attempts,
+        successes: m.successes,
+        errors: m.errors,
+        in_flight: m.in_flight,
+        total_ms: total,
+        average_ms: m.attempts ? total / m.attempts : 0,
+        max_ms: Number(m.max_ns) / 1e6,
+      }]
+    })),
+  }
+}
+
+async function syncTransition(...args) {
+  return observePassiveMonitoringOperation('syncTransition', () => syncTransitionObservedImpl.apply(this, args))
+}
+
+
+async function cleanupIncidentRetention(...args) {
+  return observePassiveMonitoringOperation('cleanupIncidentRetention', () => cleanupIncidentRetentionObservedImpl.apply(this, args))
+}
+
+
+export async function getSystemUsageIncident(...args) {
+  return observePassiveMonitoringOperation('getSystemUsageIncident', () => getSystemUsageIncidentObservedImpl.apply(this, args))
+}
+
+
+export async function applySystemUsageIncidentFix(...args) {
+  return observePassiveMonitoringOperation('applySystemUsageIncidentFix', () => applySystemUsageIncidentFixObservedImpl.apply(this, args))
+}
+
+
+export async function verifySystemUsageIncident(...args) {
+  return observePassiveMonitoringOperation('verifySystemUsageIncident', () => verifySystemUsageIncidentObservedImpl.apply(this, args))
+}
+
+
+export async function resolveSystemUsageIncident(...args) {
+  return observePassiveMonitoringOperation('resolveSystemUsageIncident', () => resolveSystemUsageIncidentObservedImpl.apply(this, args))
+}
+
+
+export async function archiveSystemUsageIncident(...args) {
+  return observePassiveMonitoringOperation('archiveSystemUsageIncident', () => archiveSystemUsageIncidentObservedImpl.apply(this, args))
+}
+
+
+export async function listSystemUsageIncidents(...args) {
+  return observePassiveMonitoringOperation('listSystemUsageIncidents', () => listSystemUsageIncidentsObservedImpl.apply(this, args))
+}
+
+
+async function openOrReopen(...args) {
+  return observePassiveMonitoringOperation('openOrReopen', () => openOrReopenObservedImpl.apply(this, args))
+}
+
+
+async function updateOpenEvidence(...args) {
+  return observePassiveMonitoringOperation('updateOpenEvidence', () => updateOpenEvidenceObservedImpl.apply(this, args))
+}
+
+
+async function updateInvestigating(...args) {
+  return observePassiveMonitoringOperation('updateInvestigating', () => updateInvestigatingObservedImpl.apply(this, args))
+}
+
+
+async function findReusableIncident(...args) {
+  return observePassiveMonitoringOperation('findReusableIncident', () => findReusableIncidentObservedImpl.apply(this, args))
 }

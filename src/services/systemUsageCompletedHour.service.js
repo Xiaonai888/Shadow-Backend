@@ -76,7 +76,7 @@ export function buildCompletedUsageHour({ windowEnd, snapshots, buildRollups } =
   }
 }
 
-async function materializeHourOnly({ client, windowEnd, buildRollups } = {}) {
+async function materializeHourOnlyObservedImpl({ client, windowEnd, buildRollups } = {}) {
   if (!Number.isSafeInteger(windowEnd) || windowEnd <= HOUR_MS) throw new TypeError('Invalid completed hour end.')
   // No database work for the other three persistence ticks each hour.
   if (windowEnd % HOUR_MS !== 0) return { status: 'not_due' }
@@ -108,11 +108,77 @@ async function materializeHourOnly({ client, windowEnd, buildRollups } = {}) {
 // Keep the existing persistence entry point. A successful hourly attempt at
 // UTC midnight also closes the day and, when due, the month. No extra I/O
 // on ordinary hourly/quarter-hour ticks; never reopen the original archive.
-export async function materializeCompletedUsageHour(options = {}) {
+async function materializeCompletedUsageHourObservedImpl(options = {}) {
   const result = await materializeHourOnly(options)
   if (result.status !== 'not_due' && result.status !== 'incomplete' &&
       options.windowEnd % (24 * HOUR_MS) === 0) {
     await materializeCompletedUsagePeriods(options)
   }
   return result
+}
+
+
+// Passive process-local cost observations. Inclusive elapsed time is measured
+// per operation, not counted as additional provider requests or billed usage.
+// Values are bounded and retained only for the lifetime of this process.
+const passiveCostStartedAt = Date.now()
+const passiveMonitoringCosts = new Map()
+const MAX_PASSIVE_COST_OPERATIONS = 24
+
+async function observePassiveMonitoringOperation(operation, callback) {
+  let stat = passiveMonitoringCosts.get(operation)
+  if (!stat) {
+    if (passiveMonitoringCosts.size >= MAX_PASSIVE_COST_OPERATIONS) return callback()
+    stat = { attempts: 0, successes: 0, errors: 0, in_flight: 0,
+      elapsed_ns: 0n, max_ns: 0n }
+    passiveMonitoringCosts.set(operation, stat)
+  }
+  stat.attempts += 1
+  stat.in_flight += 1
+  const started = process.hrtime.bigint()
+  try {
+    const result = await callback()
+    stat.successes += 1
+    return result
+  } catch (error) {
+    stat.errors += 1
+    throw error
+  } finally {
+    const elapsed = process.hrtime.bigint() - started
+    stat.elapsed_ns += elapsed
+    if (elapsed > stat.max_ns) stat.max_ns = elapsed
+    stat.in_flight -= 1
+  }
+}
+
+export function getSystemUsageCompletedHourSelfCost() {
+  return {
+    process_started_at: new Date(passiveCostStartedAt).toISOString(),
+    measurement: 'inclusive_operation_elapsed_time_process_local',
+    provider_requests_measured: false,
+    billed_cost_measured: false,
+    additional_network_requests: 0,
+    additional_timers: 0,
+    operations: Object.fromEntries([...passiveMonitoringCosts].map(([name, m]) => {
+      const total = Number(m.elapsed_ns) / 1e6
+      return [name, {
+        attempts: m.attempts,
+        successes: m.successes,
+        errors: m.errors,
+        in_flight: m.in_flight,
+        total_ms: total,
+        average_ms: m.attempts ? total / m.attempts : 0,
+        max_ms: Number(m.max_ns) / 1e6,
+      }]
+    })),
+  }
+}
+
+export async function materializeCompletedUsageHour(...args) {
+  return observePassiveMonitoringOperation('materializeCompletedUsageHour', () => materializeCompletedUsageHourObservedImpl.apply(this, args))
+}
+
+
+async function materializeHourOnly(...args) {
+  return observePassiveMonitoringOperation('materializeHourOnly', () => materializeHourOnlyObservedImpl.apply(this, args))
 }

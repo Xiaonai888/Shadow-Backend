@@ -1285,7 +1285,7 @@ async function saveRenderHourly(rows) {
   return { saved: rows.length, status: 'ok' }
 }
 
-async function syncRenderProvider(now) {
+async function syncRenderProviderObservedImpl(now) {
   const apiKey = String(
     process.env.RENDER_API_KEY ||
       process.env.SYSTEM_RENDER_API_KEY ||
@@ -1855,7 +1855,7 @@ function cloudflareR2PricingReference() {
   }
 }
 
-async function syncCloudflareR2Provider(now) {
+async function syncCloudflareR2ProviderObservedImpl(now) {
   const {
     accountId,
     apiToken,
@@ -2018,7 +2018,7 @@ async function syncCloudflareR2Provider(now) {
   }
 }
 
-async function syncSupabaseProvider(now) {
+async function syncSupabaseProviderObservedImpl(now) {
   const token = String(
     process.env.SUPABASE_MANAGEMENT_TOKEN ||
       process.env.SYSTEM_SUPABASE_MANAGEMENT_TOKEN ||
@@ -2215,7 +2215,7 @@ async function syncProvidersIfDue(
   }
 }
 
-async function runRetentionIfDue(
+async function runRetentionIfDueObservedImpl(
   now = Date.now(),
   force = false
 ) {
@@ -2269,7 +2269,7 @@ function maybeCaptureResourceCostYesterday(now) {
     })
 }
 
-async function persistCompletedUsageGroupArchive(snapshot) {
+async function persistCompletedUsageGroupArchiveObservedImpl(snapshot) {
   const from = new Date(snapshot.windowStart).toISOString()
   const to = new Date(snapshot.windowEnd).toISOString()
   const key = `${from}:${to}`
@@ -2401,7 +2401,7 @@ async function recoverRecentSystemUsageArchivesSafely(now) {
 
 const tickProtectionHistory = createProtectionHistoryTick(protectionHistory)
 
-export async function persistSystemUsageSnapshot() {
+async function persistSystemUsageSnapshotObservedImpl() {
   if (writing) return
 
   writing = true
@@ -2930,7 +2930,7 @@ const sharedSystemUsageHistory = createSystemUsageHistoryCache({
   load: buildSystemUsageHistory,
 })
 
-export async function getSystemUsageHistory(options = {}) {
+async function getSystemUsageHistoryObservedImpl(options = {}) {
   return sharedSystemUsageHistory(options)
 }
 
@@ -3310,7 +3310,7 @@ export function getSystemUsageProviderState() {
   return cloneProviderState()
 }
 
-export async function refreshSystemUsageProviders({
+async function refreshSystemUsageProvidersObservedImpl({
   force = false,
 } = {}) {
   const now = Date.now()
@@ -3367,4 +3367,100 @@ export function startSystemUsagePersistence() {
   }, delay)
 
   startTimer.unref?.()
+}
+
+
+// Passive process-local cost observations. Inclusive elapsed time is measured
+// per operation, not counted as additional provider requests or billed usage.
+// Values are bounded and retained only for the lifetime of this process.
+const passiveCostStartedAt = Date.now()
+const passiveMonitoringCosts = new Map()
+const MAX_PASSIVE_COST_OPERATIONS = 24
+
+async function observePassiveMonitoringOperation(operation, callback) {
+  let stat = passiveMonitoringCosts.get(operation)
+  if (!stat) {
+    if (passiveMonitoringCosts.size >= MAX_PASSIVE_COST_OPERATIONS) return callback()
+    stat = { attempts: 0, successes: 0, errors: 0, in_flight: 0,
+      elapsed_ns: 0n, max_ns: 0n }
+    passiveMonitoringCosts.set(operation, stat)
+  }
+  stat.attempts += 1
+  stat.in_flight += 1
+  const started = process.hrtime.bigint()
+  try {
+    const result = await callback()
+    stat.successes += 1
+    return result
+  } catch (error) {
+    stat.errors += 1
+    throw error
+  } finally {
+    const elapsed = process.hrtime.bigint() - started
+    stat.elapsed_ns += elapsed
+    if (elapsed > stat.max_ns) stat.max_ns = elapsed
+    stat.in_flight -= 1
+  }
+}
+
+export function getSystemUsagePersistenceSelfCost() {
+  return {
+    process_started_at: new Date(passiveCostStartedAt).toISOString(),
+    measurement: 'inclusive_operation_elapsed_time_process_local',
+    provider_requests_measured: false,
+    billed_cost_measured: false,
+    additional_network_requests: 0,
+    additional_timers: 0,
+    operations: Object.fromEntries([...passiveMonitoringCosts].map(([name, m]) => {
+      const total = Number(m.elapsed_ns) / 1e6
+      return [name, {
+        attempts: m.attempts,
+        successes: m.successes,
+        errors: m.errors,
+        in_flight: m.in_flight,
+        total_ms: total,
+        average_ms: m.attempts ? total / m.attempts : 0,
+        max_ms: Number(m.max_ns) / 1e6,
+      }]
+    })),
+  }
+}
+
+export async function persistSystemUsageSnapshot(...args) {
+  return observePassiveMonitoringOperation('persistSystemUsageSnapshot', () => persistSystemUsageSnapshotObservedImpl.apply(this, args))
+}
+
+
+export async function getSystemUsageHistory(...args) {
+  return observePassiveMonitoringOperation('getSystemUsageHistory', () => getSystemUsageHistoryObservedImpl.apply(this, args))
+}
+
+
+export async function refreshSystemUsageProviders(...args) {
+  return observePassiveMonitoringOperation('refreshSystemUsageProviders', () => refreshSystemUsageProvidersObservedImpl.apply(this, args))
+}
+
+
+async function syncRenderProvider(...args) {
+  return observePassiveMonitoringOperation('syncRenderProvider', () => syncRenderProviderObservedImpl.apply(this, args))
+}
+
+
+async function syncCloudflareR2Provider(...args) {
+  return observePassiveMonitoringOperation('syncCloudflareR2Provider', () => syncCloudflareR2ProviderObservedImpl.apply(this, args))
+}
+
+
+async function syncSupabaseProvider(...args) {
+  return observePassiveMonitoringOperation('syncSupabaseProvider', () => syncSupabaseProviderObservedImpl.apply(this, args))
+}
+
+
+async function runRetentionIfDue(...args) {
+  return observePassiveMonitoringOperation('runRetentionIfDue', () => runRetentionIfDueObservedImpl.apply(this, args))
+}
+
+
+async function persistCompletedUsageGroupArchive(...args) {
+  return observePassiveMonitoringOperation('persistCompletedUsageGroupArchive', () => persistCompletedUsageGroupArchiveObservedImpl.apply(this, args))
 }

@@ -218,7 +218,7 @@ function serializeSummaryRows(map, totals) {
   return selected
 }
 
-async function loadEligibleRows({
+async function loadEligibleRowsObservedImpl({
   table,
   select,
   endColumn,
@@ -514,7 +514,7 @@ export function groupSourceRows(
     )
 }
 
-async function upsertRollups(rows) {
+async function upsertRollupsObservedImpl(rows) {
   if (!rows.length) {
     return 0
   }
@@ -549,7 +549,7 @@ async function upsertRollups(rows) {
   return rows.length
 }
 
-async function deleteEligibleRows({
+async function deleteEligibleRowsObservedImpl({
   table,
   endColumn,
   boundaryMs,
@@ -675,7 +675,7 @@ function retentionBoundaries(
   }
 }
 
-async function deleteExpiredMonthly(
+async function deleteExpiredMonthlyObservedImpl(
   boundaryMs
 ) {
   await deleteEligibleRows({
@@ -689,7 +689,7 @@ async function deleteExpiredMonthly(
   })
 }
 
-export async function runSystemUsageRetention(
+async function runSystemUsageRetentionObservedImpl(
   now = Date.now()
 ) {
   const boundaries =
@@ -797,7 +797,7 @@ function normalizeArchivedRows(
   }))
 }
 
-export async function loadArchivedUsageHistory({
+async function loadArchivedUsageHistoryObservedImpl({
   from,
   to,
   now = Date.now(),
@@ -944,4 +944,90 @@ export function getSystemUsageRetentionPolicy() {
     unresolved_incidents_delete:
       false,
   }
+}
+
+
+// Passive process-local cost observations. Inclusive elapsed time is measured
+// per operation, not counted as additional provider requests or billed usage.
+// Values are bounded and retained only for the lifetime of this process.
+const passiveCostStartedAt = Date.now()
+const passiveMonitoringCosts = new Map()
+const MAX_PASSIVE_COST_OPERATIONS = 24
+
+async function observePassiveMonitoringOperation(operation, callback) {
+  let stat = passiveMonitoringCosts.get(operation)
+  if (!stat) {
+    if (passiveMonitoringCosts.size >= MAX_PASSIVE_COST_OPERATIONS) return callback()
+    stat = { attempts: 0, successes: 0, errors: 0, in_flight: 0,
+      elapsed_ns: 0n, max_ns: 0n }
+    passiveMonitoringCosts.set(operation, stat)
+  }
+  stat.attempts += 1
+  stat.in_flight += 1
+  const started = process.hrtime.bigint()
+  try {
+    const result = await callback()
+    stat.successes += 1
+    return result
+  } catch (error) {
+    stat.errors += 1
+    throw error
+  } finally {
+    const elapsed = process.hrtime.bigint() - started
+    stat.elapsed_ns += elapsed
+    if (elapsed > stat.max_ns) stat.max_ns = elapsed
+    stat.in_flight -= 1
+  }
+}
+
+export function getSystemUsageRollupSelfCost() {
+  return {
+    process_started_at: new Date(passiveCostStartedAt).toISOString(),
+    measurement: 'inclusive_operation_elapsed_time_process_local',
+    provider_requests_measured: false,
+    billed_cost_measured: false,
+    additional_network_requests: 0,
+    additional_timers: 0,
+    operations: Object.fromEntries([...passiveMonitoringCosts].map(([name, m]) => {
+      const total = Number(m.elapsed_ns) / 1e6
+      return [name, {
+        attempts: m.attempts,
+        successes: m.successes,
+        errors: m.errors,
+        in_flight: m.in_flight,
+        total_ms: total,
+        average_ms: m.attempts ? total / m.attempts : 0,
+        max_ms: Number(m.max_ns) / 1e6,
+      }]
+    })),
+  }
+}
+
+export async function runSystemUsageRetention(...args) {
+  return observePassiveMonitoringOperation('runSystemUsageRetention', () => runSystemUsageRetentionObservedImpl.apply(this, args))
+}
+
+
+export async function loadArchivedUsageHistory(...args) {
+  return observePassiveMonitoringOperation('loadArchivedUsageHistory', () => loadArchivedUsageHistoryObservedImpl.apply(this, args))
+}
+
+
+async function upsertRollups(...args) {
+  return observePassiveMonitoringOperation('upsertRollups', () => upsertRollupsObservedImpl.apply(this, args))
+}
+
+
+async function deleteEligibleRows(...args) {
+  return observePassiveMonitoringOperation('deleteEligibleRows', () => deleteEligibleRowsObservedImpl.apply(this, args))
+}
+
+
+async function loadEligibleRows(...args) {
+  return observePassiveMonitoringOperation('loadEligibleRows', () => loadEligibleRowsObservedImpl.apply(this, args))
+}
+
+
+async function deleteExpiredMonthly(...args) {
+  return observePassiveMonitoringOperation('deleteExpiredMonthly', () => deleteExpiredMonthlyObservedImpl.apply(this, args))
 }
