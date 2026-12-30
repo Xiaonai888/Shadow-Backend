@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectiveSellDispatchAuthorization as create} from './protectiveSellDispatchAuthorization.mjs';
+const p={accountId:'11111111-1111-4111-8111-111111111111',entryId:'shd_'+'1'.repeat(32),exitId:'shd_'+'2'.repeat(32),symbol:'BTCUSDT',quantity:'1',trigger:'TAKE_PROFIT',tradeId:'31',executedAt:'2026-12-29T00:00:00Z'};
+test('revocation during RPC stays held',async()=>{let on=true;const a=create({enabled:()=>on,isolatedStaging:()=>true,rpc:async()=>{on=false;return {data:true};}});assert.deepEqual(await a.authorize(p),{status:'HELD_REVIEW_REQUIRED',executionAllowed:false});});
+test('missing SQL cannot fall back',async()=>{let n=0;const a=create({enabled:()=>true,isolatedStaging:()=>true,rpc:async()=>{n++;return {error:{code:'42883'}};}});assert.equal((await a.authorize(p)).status,'HELD_REVIEW_REQUIRED');assert.equal(n,1);});

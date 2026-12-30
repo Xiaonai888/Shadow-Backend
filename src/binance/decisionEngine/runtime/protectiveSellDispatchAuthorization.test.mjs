@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createProtectiveSellDispatchAuthorization as create} from './protectiveSellDispatchAuthorization.mjs';
+const p={accountId:'11111111-1111-4111-8111-111111111111',entryId:'shd_'+'1'.repeat(32),exitId:'shd_'+'2'.repeat(32),symbol:'BTCUSDT',quantity:'1',trigger:'STOP_LOSS',tradeId:'31',executedAt:'2026-12-29T00:00:00Z'};
+test('default closed',async()=>{const a=create({rpc:()=>assert.fail()});assert.equal((await a.authorize(p)).status,'DISABLED_OR_HELD');});
+test('one call even concurrently',async()=>{let n=0;const a=create({enabled:()=>true,isolatedStaging:()=>true,rpc:async(name,args)=>{n++;assert.equal(args.p_exit,p.exitId);return {data:true};}});const r=await Promise.all([a.authorize(p),a.authorize(p)]);assert.equal(n,1);assert.ok(r.every(x=>!x.executionAllowed));});
+test('timeout stays held',async()=>{let n=0;const a=create({enabled:()=>true,isolatedStaging:()=>true,rpc:async()=>{n++;throw Error('timeout');}});await a.authorize(p);await a.authorize(p);assert.equal(n,1);});
