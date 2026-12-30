@@ -4,6 +4,7 @@ import { readSharedMonitoringRender } from './sharedMonitoring/sharedMonitoringR
 import { readSharedMonitoringProviders } from './sharedMonitoring/sharedMonitoringProviders.service.js'
 import { readSharedMonitoringApplication } from './sharedMonitoring/sharedMonitoringApplication.service.js'
 import { getMemoryGuardSnapshot } from './memoryGuard.service.js'
+import { getMonitoringSelfCostReport } from './monitoringSelfCostReport.service.js'
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 86_400_000
@@ -260,6 +261,14 @@ export async function getResourceCostReport({
     value: applicationRows,
     enumerable: false,
   })
+
+  // Passive process-local diagnostic only. Never include this in billed usage
+  // or historical period totals, and never fail the original report if absent.
+  try {
+    report.monitoring_self_cost = await (dependencies.monitoringSelfCost || getMonitoringSelfCostReport)()
+  } catch {
+    report.monitoring_self_cost = null // Unknown, not zero.
+  }
 
   progress('summary_complete', 60)
   return report

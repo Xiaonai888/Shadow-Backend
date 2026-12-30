@@ -1,4 +1,5 @@
 import { getResourceCostUploadAuditHealth } from './resourceCostUploadAudit.service.js'
+import { getMonitoringSelfCostReport } from './monitoringSelfCostReport.service.js'
 
 const HOUR_MS = 3_600_000
 const MAX_METRIC_ROWS = 80
@@ -206,7 +207,7 @@ function classifyWarnings(sources, providers, uploads) {
   return warnings
 }
 
-export async function getResourceCostHealth({ client, providerState, uploadHealth, now = new Date() } = {}) {
+export async function getResourceCostHealth({ client, providerState, uploadHealth, now = new Date(), monitoringSelfCost = getMonitoringSelfCostReport } = {}) {
   const current = new Date(now).getTime()
   if (!Number.isFinite(current)) throw new TypeError('A valid time is required.')
   const database = client || (await import('../config/supabase.js')).supabase
@@ -214,6 +215,10 @@ export async function getResourceCostHealth({ client, providerState, uploadHealt
   const uploads = uploadHealth || getResourceCostUploadAuditHealth()
   const entries = await Promise.all(SOURCE_SPECS.map(async (spec) => [spec.key, await latestSource(database, spec, current)]))
   const sources = Object.fromEntries(entries)
+  // Read only current-process counters; no extra provider/DB requests.
+  // Diagnostic failures must not alter the established provider health status.
+  let selfCost = null
+  try { selfCost = await monitoringSelfCost() } catch { /* unavailable, not zero */ }
   const providers = {
     render: {
       ...providerInfo(state, 'render'),
@@ -233,6 +238,7 @@ export async function getResourceCostHealth({ client, providerState, uploadHealt
     verified_complete: false,
     sources,
     providers,
+    monitoring_self_cost: selfCost,
     environment_checks: environmentChecks(),
     upload_queue: {
       pending_attempts: uploads.pending_attempts ?? 0,
