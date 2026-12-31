@@ -21,6 +21,8 @@ export function createAdminAIContentRouter(resolveService){
  router.get('/categories',reads,handle(()=>service().categories()));
  router.post('/categories',writes,handle(req=>service().createCategory(req.body),201));
  router.patch('/categories/:id',writes,handle(req=>service().updateCategory(req.params.id,req.body)));
+ router.get('/settings/:language/:categoryId',reads,handle(req=>service().getSettings(req.params.language,req.params.categoryId)));
+ router.put('/settings/:language/:categoryId',writes,handle(req=>service().saveSettings(req.params.language,req.params.categoryId,req.body)));
  router.get('/library',reads,handle(req=>service().list(req.query)));
  router.get('/library/:id',reads,handle(req=>service().get(req.params.id)));
  router.post('/library',writes,handle(req=>service().create(req.body),201));
