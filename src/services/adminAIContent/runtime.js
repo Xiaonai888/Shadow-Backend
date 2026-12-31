@@ -1,3 +1,7 @@
+import {createDestinationStore} from './destinationStore.js';
+import {createReservationWorker} from './reservationWorker.js';
+import {createReservationScopeLoader} from './reservationScopeStore.js';
+import {createContentClaimStore} from './claimStore.js';
 import {createSettingsStore} from './settingsStore.js';
 import {createCategoryStore} from './categoryStore.js';
 import {createLibraryStore} from './libraryStore.js';
@@ -14,6 +18,8 @@ import {LibraryError} from './database.js';
 export function createContentRuntime({db,env=process.env,fetchImpl=globalThis.fetch,headObject,proofSecret}={}){
  if(typeof db?.from!=='function'||typeof db?.rpc!=='function')throw new TypeError('AIC_DATABASE_REQUIRED');
  const categories=createCategoryStore(db),library=createLibraryStore(db,categories),mutations=createMutationStore(db);
+ const destinations=createDestinationStore(db);
+ const reservation=createReservationWorker({loadScopes:createReservationScopeLoader(db),claim:createContentClaimStore(db),resolveDestination:destinations.resolve,env});
  const settings=createSettingsStore(db,categories);
  const api=createContentApi({categories,library,mutations});
  const generate=createGenerationService({categories,library,budget:createGenerationBudget({db,env}),env,fetchImpl});
@@ -21,5 +27,5 @@ export function createContentRuntime({db,env=process.env,fetchImpl=globalThis.fe
  const retention=createRetentionService({store:createRetentionStore(db),env});
  const enabled=()=>env.ADMIN_AI_CONTENT_ENABLED==='true';
  const guard=fn=>async(...args)=>{if(!enabled())throw new LibraryError('AIC_DISABLED');return fn(...args)};
- return Object.freeze({service:Object.freeze({...Object.fromEntries(Object.entries(api).map(([k,v])=>[k,guard(v)])),getSettings:guard(settings.get),saveSettings:guard(settings.save),generate:guard(generate),replaceMedia:guard(async(...args)=>{if(!media)throw new LibraryError('AIC_MEDIA_UNAVAILABLE');return media.replace(...args)})}),tick:async()=>enabled()?retention.tick():{skipped:true,archived:0}});
+ return Object.freeze({service:Object.freeze({...Object.fromEntries(Object.entries(api).map(([k,v])=>[k,guard(v)])),listDestinations:guard(async(l,c)=>{await categories.requireActive(c);return {items:await destinations.list(l,c)}}),getDestination:guard(async(l,c)=>{await categories.requireActive(c);return {item:await destinations.get(l,c)}}),saveDestination:guard(async(l,c,input)=>{await categories.requireActive(c);return {item:await destinations.save(l,c,input)}}),getSettings:guard(settings.get),saveSettings:guard(settings.save),generate:guard(generate),replaceMedia:guard(async(...args)=>{if(!media)throw new LibraryError('AIC_MEDIA_UNAVAILABLE');return media.replace(...args)})}),reservationTick:reservation.tick,tick:async()=>enabled()?retention.tick():{skipped:true,archived:0}});
 }

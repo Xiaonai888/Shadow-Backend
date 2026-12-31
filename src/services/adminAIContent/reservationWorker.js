@@ -1,7 +1,7 @@
 import {dueContentSlots} from './scheduleEngine.js';
 import {LANGUAGES,slugPattern} from './model.js';
-export function createReservationWorker({loadScopes,claim,env=process.env,clock=()=>new Date()}={}){
- if(typeof loadScopes!=='function'||typeof claim?.reserve!=='function')throw new TypeError('AIC_WORKER_DEPENDENCIES');
+export function createReservationWorker({loadScopes,claim,resolveDestination,env=process.env,clock=()=>new Date()}={}){
+ if(typeof resolveDestination!=='function'||typeof loadScopes!=='function'||typeof claim?.reserve!=='function')throw new TypeError('AIC_WORKER_DEPENDENCIES');
  let busy=false;
  const enabled=()=>env.ADMIN_AI_CONTENT_ENABLED==='true'&&env.ADMIN_AI_CONTENT_RESERVATION_WORKER_ENABLED==='true';
  return Object.freeze({async tick(){
@@ -16,6 +16,8 @@ export function createReservationWorker({loadScopes,claim,env=process.env,clock=
  if(!enabled()||result.attempted>=20)break;
  if(row?.auto_post_enabled!==true||!LANGUAGES.includes(row.language)||!slugPattern.test(row.category_id??''))continue;
  let slots;try{slots=dueContentSlots({schedule:row.schedule,now});}catch{result.failed++;continue;}
+ if(!slots.length)continue;
+ try{const destination=await resolveDestination(row.language,row.category_id);if(!destination?.id||destination.language!==row.language)throw Error();}catch{result.failed++;continue;}
  for(const slot of slots){if(!enabled()||result.attempted>=20)break;result.attempted++;try{if(await claim.reserve(row.language,row.category_id,slot))result.reserved++;}catch{result.failed++;}}
  }
  return result;
