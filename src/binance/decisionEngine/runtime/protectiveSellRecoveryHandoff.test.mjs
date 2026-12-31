@@ -9,7 +9,7 @@ const reservation={id,account_id:accountId,symbol:'SOLUSDT',side:'SELL',state:'R
 const on=()=>true;
 const setup=(over={})=>create({readClaim:async()=>claim,
  readReservation:async()=>reservation,
- recovery:{run:async scope=>{assert.deepEqual(scope,{accountId,reservationId:id});return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}},
+ recovery:{run:async scope=>{assert.deepEqual(scope,{accountId,reservationId:id,symbol:'SOLUSDT',side:'SELL'});return {status:'RECONCILIATION_REQUIRED',executionAllowed:false};}},
  enabled:on,isolatedStaging:on,...over});
 test('default off makes no database reads',async()=>{
  const h=setup({enabled:undefined,readClaim:()=>assert.fail()});

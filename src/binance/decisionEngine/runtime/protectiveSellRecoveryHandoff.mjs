@@ -34,7 +34,7 @@ export function createProtectiveSellRecoveryHandoff({
     if(!active())return result('DISABLED_OR_BUSY');
     // The central recovery independently reads its own pending row and scope.
     // No fallback to unscoped run, automatic retry or legacy BUY route.
-    const outcome=await recovery.run(scope);
+    const outcome=await recovery.run(Object.freeze({...scope,symbol,side:'SELL'}));
     if(!active()||outcome?.executionAllowed!==false||typeof outcome.status!=='string'||
        !/^[A-Z_]{1,48}$/.test(outcome.status))return result('RECONCILIATION_REQUIRED');
     return result(outcome.status);
