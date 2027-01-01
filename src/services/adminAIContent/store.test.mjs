@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {encodeCursor,decodeCursor} from './libraryCursor.js';import {execute,uuid} from './database.js';import {createLibraryStore} from './libraryStore.js';import {createCategoryStore} from './categoryStore.js';
+const id='12345678-1234-1234-1234-123456789abc', row={id,created_at:'2026-12-30T00:00:00.123456+00:00'};
+function mock(data){const calls=[];const q={then:(a,b)=>Promise.resolve({data}).then(a,b)};for(const k of ['select','eq','order','limit','or','insert','update','single','maybeSingle'])q[k]=(...args)=>{calls.push([k,...args]);return q};return {calls,from:()=>q}}
+test('cursor preserves microseconds',()=>assert.deepEqual(decodeCursor(encodeCursor(row)),{createdAt:row.created_at,id}));
+test('cursor rejects injection',()=>assert.throws(()=>decodeCursor(Buffer.from(JSON.stringify(['x,or()',id])).toString('base64url'))));
+test('database errors sanitized',async()=>await assert.rejects(execute(Promise.resolve({error:{code:'23505',message:'secret'}})),{code:'AIC_CONFLICT'}));
+test('uuid rejects invalid',()=>assert.throws(()=>uuid('bad')));
+test('list bounded and scoped',async()=>{const db=mock([row,row]);const s=createLibraryStore(db,{requireActive:async()=>{}});const r=await s.list({language:'km',source:'AI',limit:1});assert.equal(r.hasMore,true);assert.equal(r.items.length,1);assert.ok(db.calls.some(x=>x[0]==='eq'&&x[1]==='source'&&x[2]==='AI'));assert.ok(db.calls.some(x=>x[0]==='limit'&&x[1]===2))});
+test('create checks active category before insert',async()=>{const db=mock(row);const s=createLibraryStore(db,{requireActive:async()=>{throw Error('inactive')}});await assert.rejects(s.create({language:'km',categoryId:'LOVE_QUOTE',source:'MANUAL',title:'hello'},id));assert.equal(db.calls.length,0)});
+test('create is draft',async()=>{const db=mock(row);const s=createLibraryStore(db,{requireActive:async()=>{}});await s.create({language:'km',categoryId:'LOVE_QUOTE',source:'MANUAL',title:'hello'},id);assert.equal(db.calls.find(x=>x[0]==='insert')[1].status,'DRAFT')});
+test('built-in category cannot be disabled',async()=>{const db=mock(row);await assert.rejects(createCategoryStore(db).update('LOVE_QUOTE',{active:false},row.created_at));assert.equal(db.calls.length,0)});

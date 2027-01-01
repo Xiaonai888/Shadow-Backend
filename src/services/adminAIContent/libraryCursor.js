@@ -1,0 +1,3 @@
+import {LibraryError,uuid} from './database.js';
+export function encodeCursor(row){return Buffer.from(JSON.stringify([row.created_at,row.id])).toString('base64url')}
+export function decodeCursor(value){try{if(typeof value!=='string'||! /^[A-Za-z0-9_-]{1,160}$/.test(value))throw Error();const a=JSON.parse(Buffer.from(value,'base64url').toString());if(!Array.isArray(a)||a.length!==2||typeof a[0]!=='string'||! /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(a[0])||!Number.isFinite(Date.parse(a[0])))throw Error();return {createdAt:a[0],id:uuid(a[1])}}catch{throw new LibraryError('AIC_INVALID_CURSOR',400)}}
