@@ -7,6 +7,12 @@ const CONFIG = Object.freeze({
     highPriorityAfter: 30,
     nextAction: 'Inspect next due time and shared recovery before changing any social polling cadence.',
   }),
+  shared_promotion: Object.freeze({
+    name: 'Shared Promotion', attempt: 'shared_cycle', empty: 'shared_no_work_candidate',
+    productive: 'shared_productive', errors: ['shared_failure'], minimum: 10,
+    threshold: 85, highPriorityAfter: Infinity, candidateOnly: true,
+    nextAction: 'Inspect dispatch, link and claim recovery independently before skipping shared cycles. Candidate no-work outcomes are not confirmed empty RPCs.',
+  }),
   admin_media_jobs: Object.freeze({
     name: 'Admin Media Jobs', attempt: 'claim_attempt', empty: 'claim_empty', productive: 'claim_job',
     errors: ['claim_error', 'job_error', 'cleanup_error'], minimum: 10, threshold: 90,
@@ -45,7 +51,7 @@ function assessWorker(row) {
   } else if (qualifying && rate >= policy.threshold) {
     priority = completed >= policy.highPriorityAfter ? 'high' : 'medium'
     status = 'REVIEW_REQUIRED'
-    signal = 'FREQUENT_EMPTY_OPERATIONS'
+    signal = policy.candidateOnly ? 'REPEATED_NO_WORK_CANDIDATES' : 'FREQUENT_EMPTY_OPERATIONS'
     nextAction = policy.nextAction
   } else if (!qualifying) {
     priority = 'unknown'
@@ -60,18 +66,21 @@ function assessWorker(row) {
     signal,
     attempted_operations: attempts,
     completed_operations: completed,
-    empty_operations: completed ? empty : null,
+    empty_operations: policy.candidateOnly ? null : completed ? empty : null,
+    candidate_no_work_operations: policy.candidateOnly ? empty : null,
+    candidate_no_work_rate_percent: policy.candidateOnly ? rate : null,
     productive_operations: completed ? productive : null,
-    empty_rate_percent: rate,
+    empty_rate_percent: policy.candidateOnly ? null : rate,
     recorded_error_signals: failed,
     observed_worker_windows: windows,
     coverage_sufficient_for_rate_review: qualifying,
     // Illustrative suppressions of known empty outcomes, never confirmed DB savings.
-    scenarios: completed ? {
+    scenarios: completed && !policy.candidateOnly ? {
       reduce_empty_checks_by_25_percent: Math.floor(empty * .25),
       reduce_empty_checks_by_50_percent: Math.floor(empty * .50),
     } : null,
     savings_confirmed: false,
+    empty_calls_confirmed: !policy.candidateOnly,
     avoided_database_requests_confirmed: null,
     auto_sleep_allowed: false,
     recommended_action: nextAction,
@@ -109,10 +118,11 @@ export function buildWorkerOptimizationAssessment(runtime = {}, review = {}) {
       rpc_observation_scope: 'current_minute_aggregated_background_rpc_traffic',
       time_windows_not_equivalent: true,
       outcome_instrumentation_only_for: Object.keys(CONFIG),
+      shared_promotion_outcomes_are_candidates_not_rpc_level: true,
       missing_outcomes_mean_unknown: true,
       worker_window_count_is_not_continuous_uptime: true,
     },
-    limitations: 'Review signals and illustrative skipped-check scenarios are NOT measured provider request savings. Worker and RPC counters use different windows and must not be divided or added together. Safe recovery, due times, leases and missed-work risk need verification before optimizing. Missing observations are unknown, not healthy.',
+    limitations: 'Review signals and illustrative skipped-check scenarios are NOT measured provider request savings. Worker and RPC counters use different windows and must not be divided or added together. Shared promotion no-work cycles are not confirmed empty database operations; hidden recovery failures may be present. Safe recovery, due times, leases and missed-work risk need verification before optimizing. Missing observations are unknown, not healthy.',
     no_new_database_requests: true,
     no_new_scheduler: true,
     no_automatic_worker_changes: true,

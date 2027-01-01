@@ -20,6 +20,9 @@ import { createSharedPromotionPublisherStore } from './sharedPromotionPublisherS
 import { createSharedPromotionPublisher } from './sharedPromotionPublisher.service.js'
 import { promotionDiagnostics } from './promotionDiagnosticsInstance.service.js'
 import { createUpdateTodayRuntimeLoader } from './updateTodayRuntime.service.js'
+import {
+  observeSharedPromotionStart, observeSharedPromotionOutcome, observeSharedPromotionFailure,
+} from '../sharedPromotionRuntimeEvidence.service.js'
 
 export function createSocialPromotionIntegration({db,decryptToken,prepareMedia,clock=Date.now,sharedEnabled=()=>false,onError=()=>{}}={}){
   if(!db?.rpc||typeof decryptToken!=='function'||typeof prepareMedia!=='function'||typeof clock!=='function')throw new TypeError('SOCIAL_INTEGRATION_DEPENDENCIES')
@@ -41,7 +44,20 @@ export function createSocialPromotionIntegration({db,decryptToken,prepareMedia,c
   return {
     plan(options){return planner.plan({...options,now:clock()})},
     runWorker(){return worker.run()},
-    async runShared(){if(!sharedEnabled())return {state:'disabled'};const dispatch=await dispatcher.run();const publish=await publisher.run();return {dispatch,publish}},
+    async runShared(){
+      if(!sharedEnabled())return {state:'disabled'}
+      observeSharedPromotionStart()
+      try {
+        // Keep the original dispatch -> publish sequence, including durable recovery.
+        const dispatch=await dispatcher.run()
+        const publish=await publisher.run()
+        observeSharedPromotionOutcome({dispatch,publish})
+        return {dispatch,publish}
+      } catch(error) {
+        observeSharedPromotionFailure()
+        throw error
+      }
+    },
     clearCache(){source.clearCache()}
   }
 }

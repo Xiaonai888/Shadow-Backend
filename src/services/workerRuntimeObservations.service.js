@@ -2,13 +2,15 @@
 // Signals are deliberately allowlisted: no job IDs, users, tokens or arbitrary strings.
 const WINDOW_MS = 15 * 60_000
 const MAX_WINDOWS = 4
-const WORKERS = new Set(['social_promotion', 'admin_media_jobs'])
+const WORKERS = new Set(['social_promotion', 'admin_media_jobs', 'shared_promotion'])
 const SIGNALS = new Set([
   'tick', 'disabled', 'busy', 'poll', 'poll_empty', 'poll_has_work', 'poll_error',
   'plan_attempt', 'plan_queued', 'plan_error', 'worker_run', 'worker_error',
   'shared_run', 'shared_error', 'start', 'wake', 'stop',
   'claim_attempt', 'claim_empty', 'claim_job', 'claim_error',
   'settled', 'job_error', 'cleanup_error',
+  // Aggregate shared stage outcomes; not confirmations that individual RPCs are wasteful.
+  'shared_cycle', 'shared_no_work_candidate', 'shared_productive', 'shared_failure', 'shared_unknown',
 ])
 const count = v => Number.isSafeInteger(v) && v > 0 ? v : 0
 
@@ -59,6 +61,8 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
       // Number of buckets with observations for this worker (not continuous uptime).
       worker_observed_windows: covered.get(worker) || 0,
       confirmed_empty_operations: worker === 'admin_media_jobs' ? signals.claim_empty || 0 : worker === 'social_promotion' ? signals.poll_empty || 0 : null,
+      // Shared outcomes can mask internal errors and contain multiple RPCs.
+      potential_no_work_cycles: worker === 'shared_promotion' ? signals.shared_no_work_candidate || 0 : null,
       empty_operations_are_waste: false,
     }))
     return {
@@ -73,7 +77,7 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
       coverage: { process_local: true, max_windows: MAX_WINDOWS, allowlisted_workers: WORKERS.size,
         missing_worker_is_unknown: true, restarted_process_history_unavailable: true,
         worker_observed_windows_are_not_continuous_uptime: true },
-      limitations: 'Empty claims/polls are observed outcomes, not proof of waste. Counts are process-local, not provider-billed requests. No cross-instance aggregation or retained history.',
+      limitations: 'Shared no-work cycles are candidates, not confirmed empty RPCs. Empty claims/polls are observed outcomes, not proof of waste. Counts are process-local, not provider-billed requests. No cross-instance aggregation or retained history.',
       new_db_requests: 0,
       new_timers: 0,
     }
