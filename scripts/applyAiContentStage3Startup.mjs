@@ -47,8 +47,10 @@ export function patchServer(src){
 export function patchLedger(src){
   let doc;try{doc=JSON.parse(src)}catch{throw Error('AIC_LEDGER_JSON_INVALID')}
   if(doc?.schemaVersion!==1||doc.repository!=='Xiaonai888/Shadow-Backend'||!Array.isArray(doc.changes))throw Error('AIC_LEDGER_SCHEMA_MISMATCH');
-  if(doc.changes.some(e=>e.changeId===changeId))return src;
-  doc.changes.push(entry);
+  const paths=['src/services/adminAIContent/masterControl.js','src/services/adminAIContent/runtime.js','src/routes/adminAIContent.routes.js','src/services/adminAIContent/publishWorker.js','src/services/adminAIContent/publishStore.js','src/services/adminAIContent/publishHistory.js','sql/20270101_admin_ai_content_master_v1.sql','sql/20270101_admin_ai_content_reconcile_v1.sql','sql/20270101_admin_ai_content_error_history_v1.sql'];
+  const updated={...entry,paths:[...new Set([...entry.paths,...paths])],summary:entry.summary+' Includes master controls, manual reconciliation and allowlisted publish error history; no raw provider errors stored.'};
+  const index=doc.changes.findIndex(e=>e.changeId===changeId);
+  if(index>=0){if(JSON.stringify(doc.changes[index])===JSON.stringify(updated))return src;doc.changes[index]=updated;}else doc.changes.push(updated);
   return JSON.stringify(doc,null,2)+'\n';
 }
 // Walk only local relative imports; guarantees missing required modules prevent the
