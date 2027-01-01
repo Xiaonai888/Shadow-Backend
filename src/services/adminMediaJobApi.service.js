@@ -38,19 +38,46 @@ export function checkedQueuePage(result,ids){
   }
   return {enabled:result.background_enabled,jobs}
 }
-export function createAdminMediaScheduler({tick,idleMs=30000,schedule=setTimeout,cancel=clearTimeout,report=()=>{},diagnostic=()=>{}}){
-  if(typeof tick!=='function'||!Number.isFinite(idleMs)||idleMs<1000)throw new TypeError('Invalid worker scheduler')
-  let started=false,running=false,pending=false,timer=null
+// Opt-in bounded idle backoff. DEFAULT remains the legacy fixed cadence.
+// A successful claim drains immediately, wake runs immediately, and failures
+// retain the original retry interval. Multi-instance lease recovery still polls.
+// A tick returning null/undefined is skipped/unavailable, NOT a confirmed empty claim.
+export function createAdminMediaScheduler({
+  tick,idleMs=30000,maxIdleMs=idleMs,backoffAfter=3,
+  schedule=setTimeout,cancel=clearTimeout,report=()=>{},diagnostic=()=>{},
+}){
+  if(typeof tick!=='function'||!Number.isFinite(idleMs)||idleMs<1000||
+    !Number.isFinite(maxIdleMs)||maxIdleMs<idleMs||maxIdleMs>60*60*1000||
+    !Number.isSafeInteger(backoffAfter)||backoffAfter<2||
+    typeof schedule!=='function'||typeof cancel!=='function')throw new TypeError('Invalid worker scheduler')
+  let started=false,running=false,pending=false,timer=null,consecutiveEmpty=0
   const observe=event=>{try{diagnostic(event)}catch{}}
   function arm(delay){if(!started)return;if(timer!==null)cancel(timer);timer=schedule(run,delay);timer?.unref?.()}
   async function run(){
     timer=null;if(!started||running)return
-    running=true;pending=false;let worked=false
+    running=true;pending=false;let worked=false,skipped=false,failed=false
     observe('tick')
-    try{worked=await tick()===true;observe(worked?'worked':'idle')}catch{observe('error');try{report('ADMIN_MEDIA_TICK_FAILED')}catch{}}
-    finally{running=false;if(started)arm(worked||pending?0:idleMs)}
+    try{
+      const outcome=await tick()
+      worked=outcome===true
+      skipped=outcome!==true&&outcome!==false
+      if(worked||skipped)consecutiveEmpty=0
+      else consecutiveEmpty=Math.min(Number.MAX_SAFE_INTEGER,consecutiveEmpty+1)
+      observe(worked?'worked':'idle')
+    }catch{failed=true;consecutiveEmpty=0;observe('error');try{report('ADMIN_MEDIA_TICK_FAILED')}catch{}}
+    finally{
+      running=false
+      if(started){
+        const backoff=!worked&&!pending&&!failed&&!skipped&&
+          maxIdleMs>idleMs&&consecutiveEmpty>=backoffAfter
+        if(backoff)observe('backoff')
+        arm(worked||pending?0:backoff?maxIdleMs:idleMs)
+      }
+    }
   }
-  return Object.freeze({get started(){return started},start(){if(started)return;started=true;observe('start');arm(0)},
-    wake(){if(!started)return;observe('wake');if(running)pending=true;else arm(0)},
-    stop(){if(started)observe('stop');started=false;pending=false;if(timer!==null)cancel(timer);timer=null}})
+  return Object.freeze({get started(){return started},
+    start(){if(started)return;started=true;consecutiveEmpty=0;observe('start');arm(0)},
+    wake(){if(!started)return;consecutiveEmpty=0;observe('wake');if(running)pending=true;else arm(0)},
+    stop(){if(started)observe('stop');started=false;pending=false;consecutiveEmpty=0;if(timer!==null)cancel(timer);timer=null},
+  })
 }

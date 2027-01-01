@@ -14,10 +14,13 @@ async function rpc(name,args={}) {
   if(error)throw error
   return data
 }
+// These flags only distinguish a failed claim from a successful empty claim.
+// The underlying worker's public true/false contract remains unchanged.
+let jobClaimFailed=false,cleanupClaimFailed=false
 export const adminMediaJobWorker=createAdminMediaJobWorker({
-  async claim(){return observedAdminMediaCall('job.claim',async()=>{
+  async claim(){try{return await observedAdminMediaCall('job.claim',async()=>{
     const rows=await rpc('claim_admin_media_job_v2');if(!Array.isArray(rows))throw new Error('Invalid claim result');return rows[0]||null
-  })},
+  })}catch(error){jobClaimFailed=true;throw error}},
   prepare:prepareAdminMediaJobReceipt,
   async complete(job,path){
     return observedAdminMediaCall('job.settle',async()=>{
@@ -38,23 +41,27 @@ export const adminMediaJobWorker=createAdminMediaJobWorker({
 // continue to recover even when new submissions are paused at the DB gate.
 import { createAdminMediaScheduler } from './adminMediaJobApi.service.js'
 export const adminMediaJobScheduler=createAdminMediaScheduler({
-  tick:()=>{
-    // Do not consume job attempts while credentials or direct upload are disabled.
-    try{getAdminMediaConfig()}catch{countAdminMediaRequest('job.scheduler.config_disabled');return false}
+  tick:async()=>{
+    // Skipped and failed claims are not successful empty DB claims.
+    // Retain the original readiness/error-retry cadence.
+    try{getAdminMediaConfig()}catch{countAdminMediaRequest('job.scheduler.config_disabled');return null}
     if(String(process.env.MEDIA_DIRECT_UPLOAD_ENABLED||'').toLowerCase()!=='true'){
-      countAdminMediaRequest('job.scheduler.upload_disabled');return false
+      countAdminMediaRequest('job.scheduler.upload_disabled');return null
     }
-    return adminMediaJobWorker.tick()
-  },idleMs:120000,
+    jobClaimFailed=false
+    const result=await adminMediaJobWorker.tick()
+    return jobClaimFailed?null:result
+  },idleMs:120000,maxIdleMs:240000,backoffAfter:3,
+  // Max 4-minute recovery check per instance; accepted local enqueue still wakes immediately.
   diagnostic:event=>countAdminMediaRequest(`job.scheduler.${event}`),
   report:code=>console.warn('ADMIN_MEDIA_SCHEDULER',code),
 })
 // Cleanup is independent of payout settlement and never blocks the next payout.
 import { createAdminMediaCleanup } from './adminMediaCleanup.service.js'
 const cleanupRunner=createAdminMediaCleanup({
-  async claim(){return observedAdminMediaCall('cleanup.claim',async()=>{
+  async claim(){try{return await observedAdminMediaCall('cleanup.claim',async()=>{
     const rows=await rpc('claim_admin_media_cleanup_v4');if(!Array.isArray(rows))throw new Error('Invalid cleanup claim');return rows[0]||null
-  })},
+  })}catch(error){cleanupClaimFailed=true;throw error}},
   async remove(key){return observedAdminMediaCall('cleanup.remove',async()=>{
     const c=getAdminMediaConfig();const {DeleteObjectCommand}=await import('@aws-sdk/client-s3');await sendAdminMedia(c,new DeleteObjectCommand({Bucket:c.bucket,Key:key}))
   })},
@@ -62,10 +69,15 @@ const cleanupRunner=createAdminMediaCleanup({
   report:code=>{trackAdminMediaCleanupCode(code);console.warn(code)},
 })
 export const adminMediaCleanupScheduler=createAdminMediaScheduler({
-  tick:()=>{try{getAdminMediaConfig()}catch{countAdminMediaRequest('cleanup.scheduler.config_disabled');return false}return cleanupRunner.tick()},
-  // Back off only after an empty/failed cleanup tick. Successful claims still
-  // drain immediately; payout processing retains its original idle interval.
-  idleMs:5*60*1000,
+  tick:async()=>{
+    try{getAdminMediaConfig()}catch{countAdminMediaRequest('cleanup.scheduler.config_disabled');return null}
+    cleanupClaimFailed=false
+    const result=await cleanupRunner.tick()
+    return cleanupClaimFailed?null:result
+  },
+  // Cleanup is independently bounded to 10-minute idle recovery. Claimed work
+  // still drains immediately and errors retry at the original five minutes.
+  idleMs:5*60*1000,maxIdleMs:10*60*1000,backoffAfter:3,
   diagnostic:event=>countAdminMediaRequest(`cleanup.scheduler.${event}`),
   report:code=>console.warn('ADMIN_MEDIA_CLEANUP_SCHEDULER',code),
 })

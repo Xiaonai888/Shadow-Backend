@@ -5,11 +5,11 @@ import { createPromotionSchedulerDiagnostics } from './telegramPromotion/schedul
 const counters = createPromotionSchedulerDiagnostics()
 const allowed = new Set([
   'job.scheduler.start','job.scheduler.wake','job.scheduler.stop','job.scheduler.tick',
-  'job.scheduler.worked','job.scheduler.idle','job.scheduler.error',
+  'job.scheduler.worked','job.scheduler.idle','job.scheduler.error','job.scheduler.backoff',
   'job.scheduler.config_disabled','job.scheduler.upload_disabled',
   'cleanup.scheduler.start','cleanup.scheduler.wake','cleanup.scheduler.stop',
   'cleanup.scheduler.tick','cleanup.scheduler.worked','cleanup.scheduler.idle',
-  'cleanup.scheduler.error','cleanup.scheduler.config_disabled',
+  'cleanup.scheduler.error','cleanup.scheduler.backoff','cleanup.scheduler.config_disabled',
   'job.claim.call','job.claim.empty','job.claim.claimed','job.claim.error',
   'job.settle.call','job.settle.success','job.settle.uncertain','job.settle.error',
   'job.finish.call','job.finish.success','job.finish.error',
