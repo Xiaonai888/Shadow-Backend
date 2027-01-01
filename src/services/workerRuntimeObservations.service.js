@@ -40,6 +40,7 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
     prune(time)
     const start = Math.floor(time / WINDOW_MS) * WINDOW_MS - (MAX_WINDOWS - 1) * WINDOW_MS
     const totals = new Map()
+    const covered = new Map()
     let observedWindows = 0
     for (const [stamp, window] of windows) {
       if (stamp < start || stamp > time) continue
@@ -47,6 +48,7 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
       for (const [name, signals] of window) {
         let target = totals.get(name)
         if (!target) { target = Object.create(null); totals.set(name, target) }
+        covered.set(name, (covered.get(name) || 0) + 1)
         for (const [signal, value] of Object.entries(signals)) {
           target[signal] = Math.min(Number.MAX_SAFE_INTEGER, (target[signal] || 0) + value)
         }
@@ -54,6 +56,8 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
     }
     const workers = [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([worker, signals]) => ({
       worker, counts: { ...signals },
+      // Number of buckets with observations for this worker (not continuous uptime).
+      worker_observed_windows: covered.get(worker) || 0,
       confirmed_empty_operations: worker === 'admin_media_jobs' ? signals.claim_empty || 0 : worker === 'social_promotion' ? signals.poll_empty || 0 : null,
       empty_operations_are_waste: false,
     }))
@@ -67,7 +71,8 @@ export function createWorkerRuntimeObservations({ clock = Date.now } = {}) {
       observed_windows: observedWindows,
       workers,
       coverage: { process_local: true, max_windows: MAX_WINDOWS, allowlisted_workers: WORKERS.size,
-        missing_worker_is_unknown: true, restarted_process_history_unavailable: true },
+        missing_worker_is_unknown: true, restarted_process_history_unavailable: true,
+        worker_observed_windows_are_not_continuous_uptime: true },
       limitations: 'Empty claims/polls are observed outcomes, not proof of waste. Counts are process-local, not provider-billed requests. No cross-instance aggregation or retained history.',
       new_db_requests: 0,
       new_timers: 0,
