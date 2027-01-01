@@ -2,13 +2,14 @@ import { createHmac } from 'node:crypto'
 import { isIP } from 'node:net'
 
 export class MetaPublishingError extends Error {
-  constructor(code, { uncertain = false, status = null, metaCode = null } = {}) {
+ constructor(code, { uncertain = false, status = null, metaCode = null, metaSubcode = null } = {}) {
     super(code)
     this.name = 'MetaPublishingError'
     this.code = code
     this.uncertain = uncertain
     this.status = status
     this.metaCode = metaCode
+    this.metaSubcode = metaSubcode
   }
 }
 
@@ -65,7 +66,18 @@ export async function requestMetaGraph({ path, token, params = {}, method = 'GET
   if (!response.ok || data?.error) {
     const status = response.status
     const metaCode = Number.isSafeInteger(data?.error?.code) ? data.error.code : null
-    throw new MetaPublishingError('SOCIAL_META_REQUEST_FAILED', { status, metaCode, uncertain: method === 'POST' && (status >= 500 || status === 408 || status === 429 || !data?.error) })
+    const metaSubcode = Number.isSafeInteger(data?.error?.error_subcode)
+  ? data.error.error_subcode
+  : null
+
+throw new MetaPublishingError('SOCIAL_META_REQUEST_FAILED', {
+  status,
+  metaCode,
+  metaSubcode,
+  uncertain: method === 'POST' &&
+    (status >= 500 || status === 408 ||
+     status === 429 || !data?.error)
+})
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new MetaPublishingError('SOCIAL_META_RESPONSE_UNKNOWN', { uncertain: method === 'POST' })
   return data
