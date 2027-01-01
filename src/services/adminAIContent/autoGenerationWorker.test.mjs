@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createAutoGenerationWorker,generationRequestId} from './autoGenerationWorker.js';
+const env={ADMIN_AI_CONTENT_ENABLED:'true',ADMIN_AI_CONTENT_GENERATION_ENABLED:'true',ADMIN_AI_CONTENT_AUTO_GENERATION_WORKER_ENABLED:'true',ADMIN_AI_CONTENT_SYSTEM_ACTOR_ID:'11111111-1111-1111-1111-111111111111'};
+const row={language:'km',category_id:'LOVE_QUOTE',source_mode:'AI',auto_generate_enabled:true};
+const make=(over={})=>createAutoGenerationWorker({env:{...env},loadScopes:async()=>[row],hasStock:async()=>false,generate:async()=>{},clock:()=>new Date('2026-12-31T18:00:00Z'),...over});
+test('off does no reads',async()=>assert.equal((await make({env:{},loadScopes:()=>assert.fail()}).tick()).skipped,true));
+test('stock blocks generation',async()=>assert.equal((await make({hasStock:async()=>true,generate:()=>assert.fail()}).tick()).attempted,0));
+test('manual scope skipped',async()=>assert.equal((await make({loadScopes:async()=>[{...row,source_mode:'MANUAL'}]}).tick()).attempted,0));
+test('stable Cambodia day request',async()=>{let id;await make({generate:async(a,x)=>{id=x.requestId}}).tick();assert.equal(id,generationRequestId('km','LOVE_QUOTE','2027-01-01'));});
+test('bounded attempts',async()=>assert.equal((await make({loadScopes:async()=>Array(12).fill(row)}).tick()).attempted,5));
+test('failed stock check fails closed',async()=>assert.equal((await make({hasStock:async()=>{throw Error()},generate:()=>assert.fail()}).tick()).failed,1));
+test('concurrent tick skipped',async()=>{const w=make();const p=w.tick();assert.equal((await w.tick()).skipped,true);await p;});
