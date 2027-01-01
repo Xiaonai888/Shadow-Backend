@@ -18,6 +18,8 @@ export function createAdminAIContentRouter(resolveService){
  const writes=guard(10,req=>req.admin.admin_id);
  const generation=guard(3,req=>req.admin.admin_id);
  const handle=(fn,status=200)=>async(req,res)=>{try{return res.status(status).json({...await fn(req),ok:true})}catch(e){const err=publicError(e);if(err.status>=500&&err.code!=='AIC_NOT_READY')console.error('ADMIN_AI_CONTENT_API',err.code);return res.status(err.status).json({ok:false,code:err.code})}};
+ router.get('/master',reads,handle(()=>service().getMaster()));
+ router.put('/master',writes,handle(req=>service().saveMaster(req.body)));
  router.get('/categories',reads,handle(()=>service().categories()));
  router.post('/categories',writes,handle(req=>service().createCategory(req.body),201));
  router.patch('/categories/:id',writes,handle(req=>service().updateCategory(req.params.id,req.body)));
