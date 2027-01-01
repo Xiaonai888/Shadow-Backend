@@ -142,3 +142,17 @@ test('preflight detects recursively missing local imports',()=>{
   assert.deepEqual(missingLocalImports(root),['src/services/adminAIContent/not-installed.js']);
  }finally{rmSync(root,{recursive:true,force:true})}
 });
+
+
+test('installer reuses existing Meta token vault without creating new secrets',()=>{
+ const patched=patchServer(fixture);
+ assert.ok(patched.includes("import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'"));
+ assert.ok(patched.includes('createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})'));
+ assert.equal((patched.match(/decryptSocialToken/g)||[]).length,2);
+ assert.equal(patchServer(patched),patched);
+});
+
+test('installer rejects old partial startup missing token vault wire',()=>{
+ const patched=patchServer(fixture).replace(',decryptToken:decryptSocialToken','');
+ assert.throws(()=>patchServer(patched),/AIC_PARTIAL_INSTALLATION/);
+});

@@ -8,15 +8,18 @@ import {fileURLToPath} from 'node:url';
 const importAnchor="import { createAdminAutoPostBootstrap } from './src/services/adminAutoPost/bootstrap.service.js'";
 const mountAnchor="app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)";
 const startAnchor='  void adminAutoPostBootstrap.start()';
-const importLines=`import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'\nimport { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'\n`;
-const mountLines=`// Isolated AI Content Admin API; no new public route or media proxy.\nconst adminAIContentBootstrap = createContentBootstrap({db:lifecycleSupabase})\napp.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))\n`;
+const importLines=`import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'\nimport { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'\nimport { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'\n`;
+const mountLines=`// Isolated AI Content Admin API; reuse the existing encrypted token vault.\nconst adminAIContentBootstrap = createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})\napp.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))\n`;
 const startLines=`  // Default OFF: no AI Content timers or provider calls unless explicitly enabled.\n  void adminAIContentBootstrap.start().then(ok => {\n    if (process.env.ADMIN_AI_CONTENT_ENABLED === 'true' && !ok) console.error('AIC_STARTUP_NOT_READY')\n  }).catch(() => console.error('AIC_STARTUP_FAILED'))\n`;
 const changeId='SHADOW_AI_CONTENT_STAGE3_STARTUP_20270101';
 const entry=Object.freeze({
   changeId,featureId:'SHADOW_AI_CONTENT_AUTO_POST',kind:'feature',appImpact:'review',
-  summary:'Add an isolated Admin AI Content server mount with dynamic unavailable-service resolver and explicitly gated startup lifecycle. Stage 2 readiness remains mandatory; any Stage 3 worker additionally requires service-role-only Stage 3 readiness RPC. Timers default OFF. Publish worker cannot activate without an injected credential resolver. This is additive to existing Admin Auto Post; no existing public or reader routes change. Backend startup depends on the complete Stage 2 and Stage 3 module files being installed; deployment, Admin UI verification and live Facebook integration remain pending.',
+  summary:'Add an isolated Admin AI Content server mount with dynamic unavailable-service resolver and explicitly gated startup lifecycle. Stage 2 readiness remains mandatory; any Stage 3 worker additionally requires service-role-only Stage 3 readiness RPC. Timers default OFF. Publish worker reuses the existing AES-GCM Meta token vault and cannot activate without an injected credential resolver. Provider requests are re-gated immediately before sending. This is additive to existing Admin Auto Post; no existing public or reader routes change. Backend startup depends on the complete Stage 2 and Stage 3 module files being installed; deployment, Admin UI verification and live Facebook integration remain pending.',
   paths:[
     'src/services/adminAIContent/bootstrap.js',
+    'src/services/adminAIContent/facebookTextPublisher.js',
+    'src/services/adminAIContent/runtime.js',
+    'src/services/adminAIContent/publishWorker.test.mjs',
     'src/services/adminAIContent/readiness.js',
     'src/services/adminAIContent/startupIntegration.test.mjs',
     'scripts/applyAiContentStage3Startup.mjs',
@@ -31,7 +34,7 @@ function once(src,anchor,insert){
 }
 export function patchServer(src){
   if(typeof src!=='string'||!src.includes('const adminAutoPostBootstrap = createAdminAutoPostBootstrap(')||!src.includes("import { supabase as lifecycleSupabase } from './src/config/supabase.js'"))throw Error('AIC_SERVER_BASELINE_MISMATCH');
-  const markers=["import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'", "app.use('/api/admin/ai-content'", 'void adminAIContentBootstrap.start()'];
+  const markers=["import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'", "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'", "app.use('/api/admin/ai-content'", 'void adminAIContentBootstrap.start()', 'decryptToken:decryptSocialToken'];
   const present=markers.map(marker=>src.includes(marker));
   if(present.every(Boolean))return src;
   if(present.some(Boolean))throw Error('AIC_PARTIAL_INSTALLATION_REVIEW_REQUIRED');
@@ -75,6 +78,8 @@ export function planInstall(root){
   const serverFile=resolve(root,'server.js');
   const ledgerFile=resolve(root,'feature-sync/api-changes.json');
   const missing=missingLocalImports(root);
+  if(!existsSync(resolve(root,'src/services/socialMedia/tokenVault.service.js')))
+    missing.push('src/services/socialMedia/tokenVault.service.js');
   if(missing.length)return {ready:false,missing};
   const server=readFileSync(serverFile,'utf8'),ledger=readFileSync(ledgerFile,'utf8');
   const nextServer=patchServer(server),nextLedger=patchLedger(ledger);
