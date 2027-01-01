@@ -1,0 +1,105 @@
+// Additive, fail-closed Stage 3 startup installer. No import-time writes or network.
+// Run from Shadow-Backend root: node scripts/applyAiContentStage3Startup.mjs --check
+// and, only after checking the output: ... --apply
+import {readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {dirname,resolve,relative} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const importAnchor="import { createAdminAutoPostBootstrap } from './src/services/adminAutoPost/bootstrap.service.js'";
+const mountAnchor="app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)";
+const startAnchor='  void adminAutoPostBootstrap.start()';
+const importLines=`import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'\nimport { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'\n`;
+const mountLines=`// Isolated AI Content Admin API; no new public route or media proxy.\nconst adminAIContentBootstrap = createContentBootstrap({db:lifecycleSupabase})\napp.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))\n`;
+const startLines=`  // Default OFF: no AI Content timers or provider calls unless explicitly enabled.\n  void adminAIContentBootstrap.start().then(ok => {\n    if (process.env.ADMIN_AI_CONTENT_ENABLED === 'true' && !ok) console.error('AIC_STARTUP_NOT_READY')\n  }).catch(() => console.error('AIC_STARTUP_FAILED'))\n`;
+const changeId='SHADOW_AI_CONTENT_STAGE3_STARTUP_20270101';
+const entry=Object.freeze({
+  changeId,featureId:'SHADOW_AI_CONTENT_AUTO_POST',kind:'feature',appImpact:'review',
+  summary:'Add an isolated Admin AI Content server mount with dynamic unavailable-service resolver and explicitly gated startup lifecycle. Stage 2 readiness remains mandatory; any Stage 3 worker additionally requires service-role-only Stage 3 readiness RPC. Timers default OFF. Publish worker cannot activate without an injected credential resolver. This is additive to existing Admin Auto Post; no existing public or reader routes change. Backend startup depends on the complete Stage 2 and Stage 3 module files being installed; deployment, Admin UI verification and live Facebook integration remain pending.',
+  paths:[
+    'src/services/adminAIContent/bootstrap.js',
+    'src/services/adminAIContent/readiness.js',
+    'src/services/adminAIContent/startupIntegration.test.mjs',
+    'scripts/applyAiContentStage3Startup.mjs',
+    'sql/20270101_admin_ai_content_stage3_readiness_v1.sql',
+    'server.js','feature-sync/api-changes.json',
+  ],
+  tests:'Local offline Node tests and syntax checks; installer fixture tested. SQL not executed against Supabase. Live server boot, protected reader route regression, credentials and provider publishing not verified. All workers default OFF.',
+});
+function once(src,anchor,insert){
+  if(src.split(anchor).length!==2)throw Error('AIC_STARTUP_ANCHOR_MISMATCH: '+anchor);
+  return src.replace(anchor,insert+anchor);
+}
+export function patchServer(src){
+  if(typeof src!=='string'||!src.includes('const adminAutoPostBootstrap = createAdminAutoPostBootstrap(')||!src.includes("import { supabase as lifecycleSupabase } from './src/config/supabase.js'"))throw Error('AIC_SERVER_BASELINE_MISMATCH');
+  const markers=["import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'", "app.use('/api/admin/ai-content'", 'void adminAIContentBootstrap.start()'];
+  const present=markers.map(marker=>src.includes(marker));
+  if(present.every(Boolean))return src;
+  if(present.some(Boolean))throw Error('AIC_PARTIAL_INSTALLATION_REVIEW_REQUIRED');
+  let patched=once(src,importAnchor,importLines);
+  patched=once(patched,mountAnchor,mountLines);
+  patched=once(patched,startAnchor,startLines);
+  if(patched===src)throw Error('AIC_NO_CHANGE');
+  return patched;
+}
+export function patchLedger(src){
+  let doc;try{doc=JSON.parse(src)}catch{throw Error('AIC_LEDGER_JSON_INVALID')}
+  if(doc?.schemaVersion!==1||doc.repository!=='Xiaonai888/Shadow-Backend'||!Array.isArray(doc.changes))throw Error('AIC_LEDGER_SCHEMA_MISMATCH');
+  if(doc.changes.some(e=>e.changeId===changeId))return src;
+  doc.changes.push(entry);
+  return JSON.stringify(doc,null,2)+'\n';
+}
+// Walk only local relative imports; guarantees missing required modules prevent the
+// server edit. Does not download packages, install dependencies, or run code.
+export function missingLocalImports(root,starts=[
+  'src/services/adminAIContent/bootstrap.js','src/routes/adminAIContent.routes.js',
+]){
+  const queue=[...starts],seen=new Set(),missing=new Set();
+  while(queue.length){
+    const item=queue.shift();
+    if(seen.has(item))continue;
+    seen.add(item);
+    const full=resolve(root,item);
+    if(!existsSync(full)){missing.add(item);continue}
+    const content=readFileSync(full,'utf8');
+    for(const match of content.matchAll(/\bimport\s+(?:[\s\S]*?\s+from\s+)?['"](\.[^'"]+)['"]/g)){
+      const spec=match[1];
+      const dest=resolve(dirname(full),spec+(spec.endsWith('.js')||spec.endsWith('.mjs')||spec.endsWith('.cjs')?'':'.js'));
+      const name=relative(root,dest).replace(/\\/g,'/');
+      if(name.startsWith('../')||name.startsWith('/'))throw Error('AIC_IMPORT_OUTSIDE_REPO');
+      queue.push(name);
+    }
+  }
+  return [...missing].sort();
+}
+export function planInstall(root){
+  const serverFile=resolve(root,'server.js');
+  const ledgerFile=resolve(root,'feature-sync/api-changes.json');
+  const missing=missingLocalImports(root);
+  if(missing.length)return {ready:false,missing};
+  const server=readFileSync(serverFile,'utf8'),ledger=readFileSync(ledgerFile,'utf8');
+  const nextServer=patchServer(server),nextLedger=patchLedger(ledger);
+  return {ready:true,files:{serverFile,ledgerFile},before:{server,ledger},after:{server:nextServer,ledger:nextLedger},changed:{server:nextServer!==server,ledger:nextLedger!==ledger}};
+}
+export function applyInstall(plan){
+  if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
+  const {serverFile,ledgerFile}=plan.files;
+  if(readFileSync(serverFile,'utf8')!==plan.before.server||readFileSync(ledgerFile,'utf8')!==plan.before.ledger)throw Error('AIC_FILES_CHANGED_DURING_INSTALL');
+  try{
+    if(plan.changed.server)writeFileSync(serverFile,plan.after.server,'utf8');
+    if(plan.changed.ledger)writeFileSync(ledgerFile,plan.after.ledger,'utf8');
+  }catch(err){
+    // Best-effort rollback for a failed disk write; owner should still check git diff.
+    try{writeFileSync(serverFile,plan.before.server,'utf8')}catch{}
+    try{writeFileSync(ledgerFile,plan.before.ledger,'utf8')}catch{}
+    throw err;
+  }
+}
+async function main(){
+  const arg=process.argv[2];
+  if(!['--check','--apply'].includes(arg))throw Error('USAGE: --check OR --apply');
+  const plan=planInstall(process.cwd());
+  if(!plan.ready){console.error('AIC_MISSING_REQUIRED_FILES\n'+plan.missing.join('\n'));process.exitCode=2;return}
+  console.log(JSON.stringify({mode:arg,serverChange:plan.changed.server,ledgerChange:plan.changed.ledger,featureFlag:'ADMIN_AI_CONTENT_ENABLED',workersDefault:'OFF'}));
+  if(arg==='--apply'){applyInstall(plan);console.log('AIC_STAGE3_STARTUP_PATCH_APPLIED')}
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(e=>{console.error(e.message);process.exitCode=1});
