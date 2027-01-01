@@ -19,7 +19,7 @@ export function observeSharedPromotionOutcome({ dispatch, publish } = {}, observ
   // The dispatcher and publisher swallow some failures and continue recovery.
   // Treat an apparently empty cycle as a *candidate*, never a confirmed idle RPC.
   try {
-    if (dispatch?.state === 'failed' || publish?.state === 'failed') {
+    if (dispatch?.state === 'failed' || publish?.state === 'failed' || publish?.link_error === true) {
       mark('shared_failure', observe)
       return
     }

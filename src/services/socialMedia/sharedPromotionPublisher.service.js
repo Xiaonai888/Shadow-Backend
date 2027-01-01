@@ -10,19 +10,20 @@ export function createSharedPromotionPublisher({store,workerOptions,enabled=()=>
     if(!enabled())return {state:'disabled'}
     if(running)return {state:'busy'}
     running=true
-    let linked=0,skipped=0
+    let linked=0,skipped=0,linkError=false
     try{
       for(let i=0;i<5&&enabled();i++){
         let r
-        try{r=await store.linkNext()}catch{report('SOCIAL_SHARED_LINK_FAILED');break}
+        try{r=await store.linkNext()}catch{linkError=true;report('SOCIAL_SHARED_LINK_FAILED');break}
         if(r?.state==='idle')break
         if(r?.state==='linked')linked++
         else if(r?.state==='skipped')skipped++
-        else{report('SOCIAL_SHARED_LINK_RESPONSE_INVALID');break}
+        else{linkError=true;report('SOCIAL_SHARED_LINK_RESPONSE_INVALID');break}
       }
       if(!enabled())return {state:'disabled',linked,skipped}
+      // A link error must not suppress draining an already durable queued job.
       const result=await worker.run()
-      return {state:'ok',linked,skipped,worker:result}
+      return {state:'ok',linked,skipped,worker:result,...(linkError?{link_error:true}:{})}
     }catch{report('SOCIAL_SHARED_PUBLISHER_FAILED');return {state:'failed',linked,skipped}}
     finally{running=false}
   }}
