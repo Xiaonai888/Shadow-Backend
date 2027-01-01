@@ -1,0 +1,11 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {validateMutation} from './mutationValidation.js';import {createMutationStore} from './mutationStore.js';
+const id='12345678-1234-1234-1234-123456789abc',base={id,expectedRevision:1},edit={...base,title:' hi ',caption:'',body:''};
+test('edit trims text',()=>assert.equal(validateMutation('edit',edit).p_title,'hi'));
+test('scope cannot change',()=>assert.throws(()=>validateMutation('edit',{...edit,source:'AI'})));
+test('empty rejected',()=>assert.throws(()=>validateMutation('edit',{...edit,title:' '})));
+test('revision required',()=>assert.throws(()=>validateMutation('archive',{id})));
+test('archive cannot change media',()=>assert.throws(()=>validateMutation('archive',{...base,imageKey:'x'})));
+test('stale conflict',async()=>assert.rejects(createMutationStore({rpc:async()=>({data:{ok:false,code:'AIC_NOT_FOUND_OR_STALE'}})}).archive(base),{status:409}));
+test('archive response',async()=>assert.equal((await createMutationStore({rpc:async(name,args)=>{assert.equal(name,'shadow_aic_mutate_v1');assert.equal(args.p_revision,1);return {data:{ok:true,item:{id,revision:2,status:'ARCHIVED'}}}}}).archive(base)).status,'ARCHIVED'));
+test('invalid response fails closed',async()=>assert.rejects(createMutationStore({rpc:async()=>({data:{ok:true,item:{id,revision:1}}})}).edit(edit),{status:503}));
