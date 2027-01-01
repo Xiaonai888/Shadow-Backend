@@ -56,3 +56,42 @@ test('does not classify user API calls as background worker polls', () => {
   ]))
   assert.equal(result.findings.length, 0)
 })
+
+test('minute overflow is partial even when no grouped row was omitted', () => {
+  const input = usage([metric('expire_due_chat_messages', 20)])
+  input.minute.detail_coverage = { omitted_groups: 0, omitted_events: 4, overflow_events: 1 }
+  const result = buildWorkerOptimizationReview(input)
+  assert.equal(result.status, 'partial')
+  assert.equal(result.coverage.all_background_rpc_rows_known, false)
+  assert.equal(result.coverage.overflow_events, 1)
+})
+
+test('missing detail coverage stays partial rather than claiming a complete observation', () => {
+  const input = usage([])
+  delete input.minute.detail_coverage
+  const result = buildWorkerOptimizationReview(input)
+  assert.equal(result.status, 'partial')
+  assert.equal(result.coverage.detail_coverage_known, false)
+  assert.equal(result.total_matching_requests, 0)
+})
+
+test('out-of-range timestamp and inverted windows never throw or fabricate a valid window', () => {
+  for (const pair of [[1e20, 1e20 + 60000], [now + 60000, now], [NaN, now]]) {
+    const input = usage([metric('claim_admin_media_job_v2', 3)])
+    input.minute.started_at = pair[0]
+    input.minute.ended_at = pair[1]
+    assert.doesNotThrow(() => buildWorkerOptimizationReview(input))
+    const result = buildWorkerOptimizationReview(input)
+    assert.equal(result.status, 'unavailable')
+    assert.equal(result.window_start, null)
+  }
+})
+
+test('extra input rows are capped and explicitly flagged partial', () => {
+  const input = usage(Array.from({ length: 110 }, () => metric('claim_admin_media_job_v2', 1)))
+  const result = buildWorkerOptimizationReview(input)
+  assert.equal(result.status, 'partial')
+  assert.equal(result.coverage.listed_rows, 100)
+  assert.equal(result.coverage.truncated_input_rows, true)
+  assert.equal(result.total_matching_requests, 100)
+})

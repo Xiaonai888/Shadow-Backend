@@ -26,12 +26,29 @@ function rpcFromTarget(path) {
   return match && Object.hasOwn(RPCS, match[1]) ? match[1] : null
 }
 
+function minuteWindow(minute) {
+  const start = minute?.started_at
+  const end = minute?.ended_at
+  const seconds = minute?.interval_seconds
+  const valid = Number.isFinite(start) && Number.isFinite(end) &&
+    Number.isFinite(seconds) && seconds > 0 && end > start &&
+    Math.abs(start) <= 8.64e15 && Math.abs(end) <= 8.64e15
+  return valid ? { start: new Date(start).toISOString(), end: new Date(end).toISOString(), seconds } : null
+}
+
 export function buildWorkerOptimizationReview(usage = {}, { runtime = null } = {}) {
   const minute = usage?.minute
-  const rows = Array.isArray(minute?.rows) ? minute.rows.slice(0, MAX_ROWS) : []
-  const windowSeconds = Number(minute?.interval_seconds)
-  const complete = Number.isFinite(windowSeconds) && windowSeconds > 0 &&
-    Number.isFinite(minute?.started_at) && Number.isFinite(minute?.ended_at)
+  const sourceRows = Array.isArray(minute?.rows) ? minute.rows : []
+  const rows = sourceRows.slice(0, MAX_ROWS)
+  const window = minuteWindow(minute)
+  const detail = minute?.detail_coverage
+  // Any omitted groups/events or overflow means missing candidate RPC rows may exist.
+  // Absent detail coverage is also unknown, not a full minute of verified traffic.
+  const coverageKnown = detail !== null && typeof detail === 'object' &&
+    Number.isSafeInteger(detail.omitted_groups) && detail.omitted_groups >= 0
+  const incomplete = !coverageKnown || sourceRows.length > MAX_ROWS ||
+    safeCount(detail?.omitted_groups) > 0 || safeCount(detail?.omitted_events) > 0 ||
+    safeCount(detail?.overflow_events) > 0
   const runtimeRows = new Map(Array.isArray(runtime?.workers) ?
     runtime.workers.filter(item => ['social_promotion', 'admin_media_jobs'].includes(item?.worker)).map(item => [item.worker, item]) : [])
   const grouped = new Map()
@@ -76,22 +93,27 @@ export function buildWorkerOptimizationReview(usage = {}, { runtime = null } = {
   return {
     version: 1,
     mode: 'read_only_existing_metrics',
-    status: !complete ? 'unavailable' : minute?.detail_coverage?.omitted_groups > 0 ? 'partial' : 'observed',
-    window_seconds: complete ? windowSeconds : null,
-    window_start: complete ? new Date(minute.started_at).toISOString() : null,
-    window_end: complete ? new Date(minute.ended_at).toISOString() : null,
+    status: !window ? 'unavailable' : incomplete ? 'partial' : 'observed',
+    window_seconds: window?.seconds ?? null,
+    window_start: window?.start ?? null,
+    window_end: window?.end ?? null,
     total_matching_requests: findings.reduce((sum, item) => sum + item.requests, 0),
     findings,
     coverage: {
       source: 'existing_system_control_current_minute',
       listed_rows: rows.length,
       maximum_source_rows: MAX_ROWS,
-      omitted_groups: safeCount(minute?.detail_coverage?.omitted_groups),
+      omitted_groups: safeCount(detail?.omitted_groups),
+      omitted_events: safeCount(detail?.omitted_events),
+      overflow_events: safeCount(detail?.overflow_events),
+      detail_coverage_known: coverageKnown,
+      truncated_input_rows: sourceRows.length > MAX_ROWS,
+      all_background_rpc_rows_known: Boolean(window) && !incomplete,
       rpc_allowlist_size: Object.keys(RPCS).length,
       runtime_context_uses_different_time_window: true,
       scope: 'background Supabase POST RPC rows already retained in current minute summary',
     },
-    limitations: 'No proof of idle or waste from traffic alone. Runtime outcomes, if shown, cover a longer process-local window and cannot be divided by minute RPC counts. Capped rows may omit RPCs. Never infer zero usage from missing rows.',
+    limitations: 'No proof of idle or waste from traffic alone. Runtime outcomes, if shown, cover a longer process-local window and cannot be divided by minute RPC counts. Capped rows, missing coverage or overflow may omit RPCs. Never infer zero usage from missing rows.',
     auto_fix: false,
     new_database_requests: 0,
     new_scheduler_or_worker: false,
