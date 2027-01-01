@@ -27,6 +27,7 @@ export function createAdminAIContentRouter(resolveService){
  router.get('/destination/:language/:categoryId',reads,handle(req=>service().getDestination(req.params.language,req.params.categoryId)));
  router.put('/destination/:language/:categoryId',writes,handle(req=>service().saveDestination(req.params.language,req.params.categoryId,req.body)));
  router.get('/history/:language/:categoryId',reads,handle(req=>service().publishHistory(req.params.language,req.params.categoryId,req.query)));
+ router.post('/history/:id/reconcile',writes,handle(req=>service().reconcilePublish(req.params.id,req.body)));
  router.put('/automation/:language/:categoryId',writes,handle(req=>service().saveAutomation(req.params.language,req.params.categoryId,req.body)));
  router.get('/library',reads,handle(req=>service().list(req.query)));
  router.get('/library/:id',reads,handle(req=>service().get(req.params.id)));
