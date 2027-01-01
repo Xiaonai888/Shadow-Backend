@@ -76,7 +76,26 @@ export function createSocialPromotionWorker({store,loadPost,decryptToken,publish
         errorCode=safeCode(error)
         emit('failed',errorCode,error)
         postId=null
-        outcome=error?.uncertain===true||attempted?'needs_review':['SOCIAL_WORKER_CONTEXT_CHANGED','SOCIAL_WORKER_CONTENT_CHANGED'].includes(errorCode)?'cancelled':'failed'
+        const facebookAuthRejected =
+  stage === 'facebook_publish' &&
+  errorCode === 'SOCIAL_META_REQUEST_FAILED' &&
+  error?.metaCode === 190 &&
+  error?.uncertain !== true
+
+if (facebookAuthRejected) {
+  outcome = 'needs_review'
+} else if (error?.uncertain === true || attempted) {
+  outcome = 'needs_review'
+} else if (
+  [
+    'SOCIAL_WORKER_CONTEXT_CHANGED',
+    'SOCIAL_WORKER_CONTENT_CHANGED'
+  ].includes(errorCode)
+) {
+  outcome = 'cancelled'
+} else {
+  outcome = 'failed'
+}
       }
       await store.finish(job,outcome,{postId,errorCode})
       return {state:outcome,jobId:job.id,...(errorCode?{errorCode}:{})}
