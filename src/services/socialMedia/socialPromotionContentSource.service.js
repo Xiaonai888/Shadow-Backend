@@ -29,7 +29,12 @@ export function createSocialPromotionContentSource(db){
       const row=await call('social_promotion_fresh_candidate_v4',{p_story_id:story,p_episode_id:episode,p_topic:topic,p_preview:preview})
       if(row===null)return null
       if(row?.story?.id!==story||row?.episode?.id!==episode||row.episode.story_id!==story||!Number.isInteger(row.publishedEpisodeCount)||row.publishedEpisodeCount<5||typeof row.episode.is_free_published!=='boolean'||typeof row.episode.is_locked!=='boolean'||row.episode.is_free_published===row.episode.is_locked)throw new Error('SOCIAL_FRESH_SOURCE_RESPONSE')
-      if((!preview||!row.episode.is_free_published)&&(row.episode.content!=null||row.episode.is_free_published))throw new Error('SOCIAL_FRESH_PREVIEW_ISOLATION')
+      if (
+  (!preview || !row.episode.is_free_published) &&
+  row.episode.content != null
+) {
+  throw new Error('SOCIAL_FRESH_PREVIEW_ISOLATION')
+}
       return row
     }
   }
