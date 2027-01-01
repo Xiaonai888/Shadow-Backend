@@ -1,13 +1,14 @@
 import { createHmac } from 'node:crypto'
 
 export class FacebookGraphError extends Error {
-  constructor(code, { uncertain = false, status = null, metaCode = null } = {}) {
+  constructor(code, { uncertain = false, status = null, metaCode = null, metaSubcode = null } = {}) {
     super(code)
     this.name = 'FacebookGraphError'
     this.code = code
     this.uncertain = uncertain
     this.status = status
     this.metaCode = metaCode
+this.metaSubcode = metaSubcode
   }
 }
 
@@ -58,7 +59,16 @@ async function graphRequest({ path, token, params = {}, method = 'GET', fetchImp
     const status = response.status
     const metaCode = Number.isSafeInteger(data?.error?.code) ? data.error.code : null
     const uncertain = method === 'POST' && (status >= 500 || status === 408 || status === 429 || !data?.error)
-    throw new FacebookGraphError('SOCIAL_META_REQUEST_FAILED', { status, metaCode, uncertain })
+    const metaSubcode = Number.isSafeInteger(data?.error?.error_subcode)
+  ? data.error.error_subcode
+  : null
+
+throw new FacebookGraphError('SOCIAL_META_REQUEST_FAILED', {
+  status,
+  metaCode,
+  metaSubcode,
+  uncertain
+})
   }
   return data
 }
