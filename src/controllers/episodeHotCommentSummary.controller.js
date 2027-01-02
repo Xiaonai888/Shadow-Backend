@@ -3,6 +3,34 @@ import { markRequestDiagnostic } from '../services/trafficDiagnostic.service.js'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+// Coalesce only concurrent reads; do not serve cached comment counts.
+const inFlightSummaries = new Map()
+const MAX_IN_FLIGHT_SUMMARIES = 256
+
+function readHotSummary(episodeId) {
+  const existing = inFlightSummaries.get(episodeId)
+  if (existing) return existing
+
+  const request = (async () => {
+    const { data, error } = await supabase.rpc(
+      'get_episode_hot_comment_summary',
+      { p_episode_id: episodeId }
+    )
+    if (error) throw error
+    return data
+  })()
+
+  if (inFlightSummaries.size < MAX_IN_FLIGHT_SUMMARIES) {
+    inFlightSummaries.set(episodeId, request)
+    request.finally(() => {
+      if (inFlightSummaries.get(episodeId) === request) {
+        inFlightSummaries.delete(episodeId)
+      }
+    }).catch(() => {})
+  }
+  return request
+}
+
 export async function getEpisodeHotCommentSummary(req, res) {
   const episodeId = String(req.params.episodeId || '').trim()
 
@@ -12,25 +40,14 @@ export async function getEpisodeHotCommentSummary(req, res) {
       code: 'INVALID_EPISODE_ID',
       message: 'Valid episode ID is required',
     })
-  }  let stage = 'hot_summary_rpc'
+  }
 
+  let stage = 'hot_summary_rpc'
   try {
-    const { data, error } = await supabase.rpc(
-      'get_episode_hot_comment_summary',
-      { p_episode_id: episodeId }
-    )
-
-       if (error) throw error
-
-        stage = 'hot_summary_response'
-
-    if (
-      !data ||
-      typeof data.episode_found !== 'boolean'
-    ) {
-      const failure = new Error(
-        'Invalid hot comment summary RPC response'
-      )
+    const data = await readHotSummary(episodeId)
+    stage = 'hot_summary_response'
+    if (!data || typeof data.episode_found !== 'boolean') {
+      const failure = new Error('Invalid hot comment summary RPC response')
       failure.code = 'INVALID_HOT_SUMMARY_RESPONSE'
       throw failure
     }
@@ -43,7 +60,6 @@ export async function getEpisodeHotCommentSummary(req, res) {
       })
     }
     res.setHeader('Cache-Control', 'private, no-store')
-
     return res.status(200).json({
       ok: true,
       episode_id: episodeId,
@@ -51,9 +67,7 @@ export async function getEpisodeHotCommentSummary(req, res) {
       hot_comment: data.hot_comment || null,
     })
   } catch (error) {
-    const rootCode = String(
-      error?.code || error?.name || 'UNKNOWN'
-    )
+    const rootCode = String(error?.code || error?.name || 'UNKNOWN')
       .replace(/[^a-zA-Z0-9_]/g, '_')
       .slice(0, 60)
 
@@ -63,9 +77,7 @@ export async function getEpisodeHotCommentSummary(req, res) {
       error_code: rootCode,
       response_status: 500,
     })
-
     console.error('GET EPISODE HOT COMMENT SUMMARY ERROR:', error)
-
     return res.status(500).json({
       ok: false,
       code: 'EPISODE_HOT_COMMENT_SUMMARY_FAILED',

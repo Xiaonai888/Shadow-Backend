@@ -26,14 +26,38 @@ const limiter = rateLimit({
   },
 })
 
+// Share concurrent reads for the same authenticated reader AND device.
+// Never cache the result: offline permissions may change at any time.
+const effectiveReads = new Map()
+const MAX_EFFECTIVE_READS = 256
+
+function loadEffectiveControl(userId, deviceId) {
+  const key = JSON.stringify([userId, deviceId])
+  const existing = effectiveReads.get(key)
+  if (existing) return existing
+
+  const request = (async () => {
+    const { data, error } = await supabase.rpc('shadow_offline_reader_effective', {
+      p_user_id: userId,
+      p_device_id: deviceId,
+    })
+    if (error) throw error
+    return data
+  })()
+
+  if (effectiveReads.size < MAX_EFFECTIVE_READS) {
+    effectiveReads.set(key, request)
+    request.finally(() => {
+      if (effectiveReads.get(key) === request) effectiveReads.delete(key)
+    }).catch(() => {})
+  }
+  return request
+}
+
 router.get('/', requireUser, limiter, async (req, res) => {
   res.set('Cache-Control', 'private, no-store')
   try {
-    const { data, error } = await supabase.rpc('shadow_offline_reader_effective', {
-      p_user_id: req.user.user_id,
-      p_device_id: req.user.device_id,
-    })
-    if (error) throw error
+    const data = await loadEffectiveControl(req.user.user_id, req.user.device_id)
     return res.json({ ok: true, control: data })
   } catch (error) {
     const code = String(error?.code || 'UNKNOWN').slice(0, 40)

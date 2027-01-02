@@ -5,6 +5,8 @@ const AUTHOR_INCOME_SOURCE_TYPES = [
   'diamond_unlock',
   'diamond_gift',
 ]
+const pendingSummaries = new Map()
+const MAX_PENDING_SUMMARIES = 256
 
 function numberValue(value) {
   const number = Number(value || 0)
@@ -23,9 +25,8 @@ function getCambodiaBoundaries(date = new Date()) {
   }
 }
 
-// A single month query contains the today's subset. Never cache mutable
-// earnings, change earning-status filters or estimate a payout from diamonds.
-// With includeMonthUsd=false, keep the smaller today-only projection.
+// No durable caching of earnings or gifts: share only overlapping identical
+// queries, preserving fresh results after each completed request.
 async function readDiamondIncome({ authorId, todayStartIso, monthStartIso, includeMonthUsd, db }) {
   const query = db
     .from('author_earnings')
@@ -78,13 +79,28 @@ export async function getAuthorProfileSummary(
   { includeMonthUsd = true, db = supabase, now = () => new Date() } = {}
 ) {
   const { todayStartIso, monthStartIso } = getCambodiaBoundaries(now())
-  const [income, monthlyGifts] = await Promise.all([
-    readDiamondIncome({ authorId, todayStartIso, monthStartIso, includeMonthUsd, db }),
-    getMonthlyGiftCount(authorId, monthStartIso, db),
-  ])
-  return {
-    today_diamonds: income.todayDiamonds,
-    this_month_usd: income.thisMonthUsd,
-    monthly_gifts: monthlyGifts,
+  const key = db === supabase
+    ? JSON.stringify([authorId, includeMonthUsd, todayStartIso, monthStartIso])
+    : null
+  if (key && pendingSummaries.has(key)) return pendingSummaries.get(key)
+
+  const request = (async () => {
+    const [income, monthlyGifts] = await Promise.all([
+      readDiamondIncome({ authorId, todayStartIso, monthStartIso, includeMonthUsd, db }),
+      getMonthlyGiftCount(authorId, monthStartIso, db),
+    ])
+    return {
+      today_diamonds: income.todayDiamonds,
+      this_month_usd: income.thisMonthUsd,
+      monthly_gifts: monthlyGifts,
+    }
+  })()
+
+  if (key && pendingSummaries.size < MAX_PENDING_SUMMARIES) {
+    pendingSummaries.set(key, request)
+    request.finally(() => {
+      if (pendingSummaries.get(key) === request) pendingSummaries.delete(key)
+    }).catch(() => {})
   }
+  return request
 }
