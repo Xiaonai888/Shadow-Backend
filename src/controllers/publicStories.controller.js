@@ -2363,8 +2363,25 @@ export async function getPublicStoryRecommendations(
       })
     }
 
-    const ageAccess =
+        const ageAccess =
       await getReaderAgeAccess(req)
+
+    const { data: currentStory, error: currentStoryError } =
+      await supabase
+        .from('stories')
+        .select('story_language')
+        .eq('id', storyId)
+        .eq('status', 'published')
+        .is('deleted_at', null)
+        .maybeSingle()
+
+    if (currentStoryError) {
+      throw currentStoryError
+    }
+
+    const storyLanguage = String(
+      currentStory?.story_language || ''
+    ).trim()
 
     const buildBaseQuery = (limit) => {
   let query = supabase
@@ -2394,6 +2411,11 @@ query = applyAdultStoryVisibility(
       return query
     }
 
+    const buildSimilarQuery = (limit) => {
+      return buildBaseQuery(limit)
+        .eq('story_language', storyLanguage)
+    }
+
     const [
       authorResult,
       similarMainResult,
@@ -2415,8 +2437,11 @@ query = applyAdultStoryVisibility(
       genre
         ? applyStorySort(
             relationshipGroup
-              ? buildBaseQuery(6).contains('relationship_groups', [relationshipGroup])
-              : buildBaseQuery(6).ilike('main_genre', genre),
+      storyLanguage && genre
+        ? applyStorySort(
+            relationshipGroup
+              ? buildSimilarQuery(6).contains('relationship_groups', [relationshipGroup])
+              : buildSimilarQuery(6).ilike('main_genre', genre),
             'popular'
           )
         : Promise.resolve({
@@ -2424,9 +2449,9 @@ query = applyAdultStoryVisibility(
             error: null,
           }),
 
-      genre && !relationshipGroup
+      storyLanguage && genre && !relationshipGroup
         ? applyStorySort(
-            buildBaseQuery(6).contains(
+            buildSimilarQuery(6).contains(
               'tags',
               [genre]
             ),
@@ -2521,9 +2546,9 @@ query = applyAdultStoryVisibility(
 
     let topStories = []
 
-    if (eligibleSimilarIds.size < 3) {
+    if (storyLanguage && eligibleSimilarIds.size < 3) {
       const { data, error } = await applyStorySort(
-        buildBaseQuery(6),
+        buildSimilarQuery(6),
         'popular'
       )
 
@@ -2531,7 +2556,6 @@ query = applyAdultStoryVisibility(
 
       topStories = data || []
     }
-
     const recommendationMap =
       new Map()
 
