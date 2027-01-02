@@ -32,15 +32,43 @@ function once(src,anchor,insert){
   if(src.split(anchor).length!==2)throw Error('AIC_STARTUP_ANCHOR_MISMATCH: '+anchor);
   return src.replace(anchor,insert+anchor);
 }
+// Match the exact wiring contract, independent of pretty-printing and line breaks.
+// Reuse this validator for idempotence, final verification and ledger-only mode.
+const wiringRules=Object.freeze([
+  ['bootstrap import', /^import\s+\{\s*createContentBootstrap\s*\}\s+from\s+['"]\.\/src\/services\/adminAIContent\/bootstrap\.js['"]\s*;?\s*$/gm],
+  ['router import', /^import\s+\{\s*createAdminAIContentRouter\s*\}\s+from\s+['"]\.\/src\/routes\/adminAIContent\.routes\.js['"]\s*;?\s*$/gm],
+  ['token vault import', /^import\s+\{\s*decryptSocialToken\s*\}\s+from\s+['"]\.\/src\/services\/socialMedia\/tokenVault\.service\.js['"]\s*;?\s*$/gm],
+  ['bootstrap injection', /\bconst\s+adminAIContentBootstrap\s*=\s*createContentBootstrap\s*\(\s*\{\s*db\s*:\s*lifecycleSupabase\s*,\s*decryptToken\s*:\s*decryptSocialToken\s*,?\s*\}\s*\)/g],
+  ['API mount', /\bapp\s*\.\s*use\s*\(\s*['"]\/api\/admin\/ai-content['"]\s*,\s*createAdminAIContentRouter\s*\(\s*\(\s*\)\s*=>\s*adminAIContentBootstrap\s*\.\s*getService\s*\(\s*\)\s*\)\s*\)/g],
+  ['gated startup', /\bvoid\s+adminAIContentBootstrap\s*\.\s*start\s*\(\s*\)/g],
+  ['legacy mount', /\bapp\s*\.\s*use\s*\(\s*['"]\/api\/admin\/auto-post['"]\s*,\s*adminAutoPostBootstrap\s*\.\s*router\s*\)/g],
+  ['legacy startup', /\bvoid\s+adminAutoPostBootstrap\s*\.\s*start\s*\(\s*\)/g],
+]);
+export function inspectInstalledServer(src){
+  if(typeof src!=='string')return {complete:false,missing:['server text'],signals:false};
+  const missing=[];
+  for(const [name,pattern] of wiringRules){
+    const found=src.match(pattern)?.length??0;
+    if(found!==1)missing.push(name+(found>1?' duplicated':''));
+  }
+  // Signals prevent treating a partly installed or hand-edited mount as fresh.
+  const signals=/\b(?:createContentBootstrap|createAdminAIContentRouter|adminAIContentBootstrap|decryptSocialToken)\b|['"]\/api\/admin\/ai-content['"]/.test(src);
+  return {complete:missing.length===0,missing,signals};
+}
+function requireInstalledServer(server,code='AIC_FINAL_WIRING_INVALID'){
+  const result=inspectInstalledServer(server);
+  if(!result.complete)throw Error(code+': '+result.missing.join(', '));
+  return result;
+}
 export function patchServer(src){
   if(typeof src!=='string'||!src.includes('const adminAutoPostBootstrap = createAdminAutoPostBootstrap(')||!src.includes("import { supabase as lifecycleSupabase } from './src/config/supabase.js'"))throw Error('AIC_SERVER_BASELINE_MISMATCH');
-  const markers=["import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'", "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'", "app.use('/api/admin/ai-content'", 'void adminAIContentBootstrap.start()', 'decryptToken:decryptSocialToken'];
-  const present=markers.map(marker=>src.includes(marker));
-  if(present.every(Boolean))return src;
-  if(present.some(Boolean))throw Error('AIC_PARTIAL_INSTALLATION_REVIEW_REQUIRED');
+  const state=inspectInstalledServer(src);
+  if(state.complete)return src;
+  if(state.signals)throw Error('AIC_PARTIAL_INSTALLATION_REVIEW_REQUIRED: '+state.missing.join(', '));
   let patched=once(src,importAnchor,importLines);
   patched=once(patched,mountAnchor,mountLines);
   patched=once(patched,startAnchor,startLines);
+  requireInstalledServer(patched);
   if(patched===src)throw Error('AIC_NO_CHANGE');
   return patched;
 }
@@ -96,22 +124,9 @@ export function planInstall(root){
 }
 export function verifyInstall(plan){
   if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
-  const server=readFileSync(plan.files.serverFile,'utf8');
-  const ledger=readFileSync(plan.files.ledgerFile,'utf8');
-  const markers=[
-    "import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'",
-    "import { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'",
-    "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'",
-    "app.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))",
-    'createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})',
-    'void adminAIContentBootstrap.start()',
-  ];
-  for(const marker of markers){
-    if(server.split(marker).length!==2)throw Error('AIC_FINAL_WIRING_INVALID: '+marker);
-  }
-  if(server.split("app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)").length!==2)throw Error('AIC_LEGACY_ROUTE_NOT_PRESERVED');
-  const data=JSON.parse(ledger);
-  if(!Array.isArray(data.changes)||!data.changes.some(e=>e.changeId===changeId&&e.paths?.includes('server.js')))
+  requireInstalledServer(readFileSync(plan.files.serverFile,'utf8'));
+  const data=JSON.parse(readFileSync(plan.files.ledgerFile,'utf8'));
+  if(!Array.isArray(data.changes)||data.changes.filter(e=>e.changeId===changeId&&e.paths?.includes('server.js')).length!==1)
     throw Error('AIC_FEATURE_SYNC_DECLARATION_MISSING');
   return {verified:true,masterDefault:'OFF',route:'/api/admin/ai-content'};
 }
@@ -120,20 +135,12 @@ export function applyLedgerOnly(plan){
   if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
   if(plan.changed.server)throw Error('AIC_SERVER_MANUAL_EDIT_REQUIRED');
   if(readFileSync(plan.files.serverFile,'utf8')!==plan.before.server
-    ||readFileSync(plan.files.ledgerFile,'utf8')!==plan.before.ledger)
+     ||readFileSync(plan.files.ledgerFile,'utf8')!==plan.before.ledger)
     throw Error('AIC_FILES_CHANGED_DURING_INSTALL');
-  // Verify the server mount BEFORE touching the declaration ledger.
-  const markers=[
-    "import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'",
-    "import { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'",
-    "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'",
-    "app.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))",
-    'createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})',
-    'void adminAIContentBootstrap.start()',
-  ];
-  for(const marker of markers)
-    if(plan.before.server.split(marker).length!==2)
-      throw Error('AIC_SERVER_MANUAL_EDIT_REQUIRED: '+marker);
+  requireInstalledServer(plan.before.server,'AIC_SERVER_MANUAL_EDIT_REQUIRED');
+  const planned=JSON.parse(plan.after.ledger);
+  if(!Array.isArray(planned.changes)||planned.changes.filter(e=>e.changeId===changeId&&e.paths?.includes('server.js')).length!==1)
+    throw Error('AIC_FEATURE_SYNC_DECLARATION_MISSING');
   if(plan.changed.ledger)writeFileSync(plan.files.ledgerFile,plan.after.ledger,'utf8');
   return verifyInstall(plan);
 }
