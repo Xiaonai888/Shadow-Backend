@@ -2434,10 +2434,7 @@ query = applyAdultStoryVisibility(
             error: null,
           }),
 
-      genre
-        ? applyStorySort(
-            relationshipGroup
-      storyLanguage && genre
+            storyLanguage && genre
         ? applyStorySort(
             relationshipGroup
               ? buildSimilarQuery(6).contains('relationship_groups', [relationshipGroup])
