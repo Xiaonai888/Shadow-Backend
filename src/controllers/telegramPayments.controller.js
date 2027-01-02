@@ -58,7 +58,6 @@ function parseAbaDate(value) {
   const month = months[match[1].toLowerCase()]
   if (month === undefined) return null
 
-  const year = new Date().getUTCFullYear()
   const day = Number(match[2])
   let hour = Number(match[3])
   const minute = Number(match[4])
@@ -67,8 +66,37 @@ function parseAbaDate(value) {
   if (meridiem === 'PM' && hour !== 12) hour += 12
   if (meridiem === 'AM' && hour === 12) hour = 0
 
-  const offsetHours = Number(process.env.ABA_ALERT_TIMEZONE_OFFSET_HOURS || 7)
-  const utcMs = Date.UTC(year, month, day, hour - offsetHours, minute, 0)
+  const offsetHours = Number(
+    process.env.ABA_ALERT_TIMEZONE_OFFSET_HOURS || 7
+  )
+
+  const nowMs = Date.now()
+
+  const localYear = new Date(
+    nowMs + offsetHours * 60 * 60 * 1000
+  ).getUTCFullYear()
+
+  const candidates = [
+    localYear - 1,
+    localYear,
+    localYear + 1,
+  ].map((year) =>
+    Date.UTC(
+      year,
+      month,
+      day,
+      hour - offsetHours,
+      minute,
+      0
+    )
+  )
+
+  const utcMs = candidates.reduce((closest, candidate) =>
+    Math.abs(candidate - nowMs) <
+    Math.abs(closest - nowMs)
+      ? candidate
+      : closest
+  )
 
   return new Date(utcMs).toISOString()
 }
