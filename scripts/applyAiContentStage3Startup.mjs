@@ -115,6 +115,28 @@ export function verifyInstall(plan){
     throw Error('AIC_FEATURE_SYNC_DECLARATION_MISSING');
   return {verified:true,masterDefault:'OFF',route:'/api/admin/ai-content'};
 }
+// For owners who manually edit server.js, update ONLY the feature-sync ledger.
+export function applyLedgerOnly(plan){
+  if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
+  if(plan.changed.server)throw Error('AIC_SERVER_MANUAL_EDIT_REQUIRED');
+  if(readFileSync(plan.files.serverFile,'utf8')!==plan.before.server
+    ||readFileSync(plan.files.ledgerFile,'utf8')!==plan.before.ledger)
+    throw Error('AIC_FILES_CHANGED_DURING_INSTALL');
+  // Verify the server mount BEFORE touching the declaration ledger.
+  const markers=[
+    "import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'",
+    "import { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'",
+    "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'",
+    "app.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))",
+    'createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})',
+    'void adminAIContentBootstrap.start()',
+  ];
+  for(const marker of markers)
+    if(plan.before.server.split(marker).length!==2)
+      throw Error('AIC_SERVER_MANUAL_EDIT_REQUIRED: '+marker);
+  if(plan.changed.ledger)writeFileSync(plan.files.ledgerFile,plan.after.ledger,'utf8');
+  return verifyInstall(plan);
+}
 export function applyInstall(plan){
   if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
   const {serverFile,ledgerFile}=plan.files;
@@ -131,12 +153,13 @@ export function applyInstall(plan){
 }
 async function main(){
   const arg=process.argv[2];
-  if(!['--check','--apply','--verify'].includes(arg))throw Error('USAGE: --check, --apply OR --verify');
+  if(!['--check','--apply','--verify','--ledger-only'].includes(arg))throw Error('USAGE: --check, --apply, --verify OR --ledger-only');
   const root=process.cwd();
   const plan=planInstall(root);
   if(!plan.ready){console.error('AIC_MISSING_REQUIRED_FILES\n'+plan.missing.join('\n'));process.exitCode=2;return}
   console.log(JSON.stringify({mode:arg,serverChange:plan.changed.server,ledgerChange:plan.changed.ledger,featureFlag:'ADMIN_AI_CONTENT_ENABLED',workersDefault:'OFF'}));
   if(arg==='--apply'){applyInstall(plan);console.log('AIC_STAGE3_STARTUP_PATCH_APPLIED');console.log(JSON.stringify(verifyInstall(plan)))}
+  if(arg==='--ledger-only'){console.log('AIC_FEATURE_SYNC_LEDGER_UPDATED');console.log(JSON.stringify(applyLedgerOnly(plan)))}
   if(arg==='--verify'){console.log(JSON.stringify(verifyInstall(plan)))}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(e=>{console.error(e.message);process.exitCode=1});
