@@ -50,7 +50,12 @@ export function patchLedger(src){
   const paths=['src/services/adminAIContent/masterControl.js','src/services/adminAIContent/runtime.js','src/routes/adminAIContent.routes.js','src/services/adminAIContent/publishWorker.js','src/services/adminAIContent/publishStore.js','src/services/adminAIContent/publishHistory.js','sql/20270101_admin_ai_content_master_v1.sql','sql/20270101_admin_ai_content_reconcile_v1.sql','sql/20270101_admin_ai_content_error_history_v1.sql'];
   const updated={...entry,paths:[...new Set([...entry.paths,...paths])],summary:entry.summary+' Includes master controls, manual reconciliation and allowlisted publish error history; no raw provider errors stored.'};
   const index=doc.changes.findIndex(e=>e.changeId===changeId);
-  if(index>=0){if(JSON.stringify(doc.changes[index])===JSON.stringify(updated))return src;doc.changes[index]=updated;}else doc.changes.push(updated);
+  if(index>=0){
+    // Never rewrite historical declarations, even if they came from another stage.
+    // If the record already exists, the startup wiring is idempotent.
+    return src;
+  }
+  doc.changes.push(updated);
   return JSON.stringify(doc,null,2)+'\n';
 }
 // Walk only local relative imports; guarantees missing required modules prevent the
@@ -82,10 +87,33 @@ export function planInstall(root){
   const missing=missingLocalImports(root);
   if(!existsSync(resolve(root,'src/services/socialMedia/tokenVault.service.js')))
     missing.push('src/services/socialMedia/tokenVault.service.js');
-  if(missing.length)return {ready:false,missing};
+  if(!existsSync(serverFile))missing.push('server.js');
+  if(!existsSync(ledgerFile))missing.push('feature-sync/api-changes.json');
+  if(missing.length)return {ready:false,missing:[...new Set(missing)].sort()};
   const server=readFileSync(serverFile,'utf8'),ledger=readFileSync(ledgerFile,'utf8');
   const nextServer=patchServer(server),nextLedger=patchLedger(ledger);
   return {ready:true,files:{serverFile,ledgerFile},before:{server,ledger},after:{server:nextServer,ledger:nextLedger},changed:{server:nextServer!==server,ledger:nextLedger!==ledger}};
+}
+export function verifyInstall(plan){
+  if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
+  const server=readFileSync(plan.files.serverFile,'utf8');
+  const ledger=readFileSync(plan.files.ledgerFile,'utf8');
+  const markers=[
+    "import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'",
+    "import { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'",
+    "import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'",
+    "app.use('/api/admin/ai-content', createAdminAIContentRouter(() => adminAIContentBootstrap.getService()))",
+    'createContentBootstrap({db:lifecycleSupabase,decryptToken:decryptSocialToken})',
+    'void adminAIContentBootstrap.start()',
+  ];
+  for(const marker of markers){
+    if(server.split(marker).length!==2)throw Error('AIC_FINAL_WIRING_INVALID: '+marker);
+  }
+  if(server.split("app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)").length!==2)throw Error('AIC_LEGACY_ROUTE_NOT_PRESERVED');
+  const data=JSON.parse(ledger);
+  if(!Array.isArray(data.changes)||!data.changes.some(e=>e.changeId===changeId&&e.paths?.includes('server.js')))
+    throw Error('AIC_FEATURE_SYNC_DECLARATION_MISSING');
+  return {verified:true,masterDefault:'OFF',route:'/api/admin/ai-content'};
 }
 export function applyInstall(plan){
   if(!plan?.ready)throw Error('AIC_DEPENDENCIES_MISSING');
@@ -103,10 +131,12 @@ export function applyInstall(plan){
 }
 async function main(){
   const arg=process.argv[2];
-  if(!['--check','--apply'].includes(arg))throw Error('USAGE: --check OR --apply');
-  const plan=planInstall(process.cwd());
+  if(!['--check','--apply','--verify'].includes(arg))throw Error('USAGE: --check, --apply OR --verify');
+  const root=process.cwd();
+  const plan=planInstall(root);
   if(!plan.ready){console.error('AIC_MISSING_REQUIRED_FILES\n'+plan.missing.join('\n'));process.exitCode=2;return}
   console.log(JSON.stringify({mode:arg,serverChange:plan.changed.server,ledgerChange:plan.changed.ledger,featureFlag:'ADMIN_AI_CONTENT_ENABLED',workersDefault:'OFF'}));
-  if(arg==='--apply'){applyInstall(plan);console.log('AIC_STAGE3_STARTUP_PATCH_APPLIED')}
+  if(arg==='--apply'){applyInstall(plan);console.log('AIC_STAGE3_STARTUP_PATCH_APPLIED');console.log(JSON.stringify(verifyInstall(plan)))}
+  if(arg==='--verify'){console.log(JSON.stringify(verifyInstall(plan)))}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(e=>{console.error(e.message);process.exitCode=1});
