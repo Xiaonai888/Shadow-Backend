@@ -202,6 +202,10 @@ import { startSocialPromotionScheduler } from './src/services/socialMedia/runtim
 import { startAuthorAutoPostScheduler } from './src/services/socialMedia/authorAutoPostBootstrap.service.js'
 import { createAdminAutoPostBootstrap } from './src/services/adminAutoPost/bootstrap.service.js'
 import { createAdminAutoPostRuntime } from './src/services/adminAutoPost/runtime.service.js'
+
+import { createContentBootstrap } from './src/services/adminAIContent/bootstrap.js'
+import { createAdminAIContentRouter } from './src/routes/adminAIContent.routes.js'
+import { decryptSocialToken } from './src/services/socialMedia/tokenVault.service.js'
 import { createAdminAutoPostCleanupStorage } from './src/services/adminAutoPost/cleanupStorage.service.js'
 import { mountAuthorAutoPostRoutes } from './src/routes/authorAutoPostMount.routes.js'
 import adminTelegramEventsRoutes from './src/routes/adminTelegramEvents.routes.js'
@@ -1395,6 +1399,20 @@ const adminAutoPostBootstrap = createAdminAutoPostBootstrap({
 })
 
 app.use('/api/admin/auto-post', adminAutoPostBootstrap.router)
+
+// Shadow AI Content
+const adminAIContentBootstrap = createContentBootstrap({
+  db: lifecycleSupabase,
+  decryptToken: decryptSocialToken,
+})
+
+app.use(
+  '/api/admin/ai-content',
+  createAdminAIContentRouter(
+    () => adminAIContentBootstrap.getService()
+  )
+)
+
 app.use('/api/admin/social-oauth', adminSocialOAuthRoutes)
 app.use('/api/admin/suno-connection', adminSunoConnectionRoutes)
 app.use('/api/admin/social-connection-language', adminSocialConnectionLanguageRoutes)
@@ -1548,6 +1566,21 @@ app.listen(PORT, () => {
   startSocialPromotionScheduler()
   void startAuthorAutoPostScheduler()
   void adminAutoPostBootstrap.start()
+
+  // Shadow AI Content — default OFF
+  void adminAIContentBootstrap.start()
+    .then(ok => {
+      if (
+        process.env.ADMIN_AI_CONTENT_ENABLED === 'true' &&
+        !ok
+      ) {
+        console.error('AIC_STARTUP_NOT_READY')
+      }
+    })
+    .catch(() => {
+      console.error('AIC_STARTUP_FAILED')
+    })
+
   startThreadsTokenMaintenance()
   startTikTokTokenMaintenance()
   startTikTokPostingRuntime()
