@@ -25,17 +25,38 @@ const LATEST_STORY_COMMENT_TTL_MS = 8000
 const LATEST_STORY_COMMENT_CACHE_LIMIT = 300
 const latestStoryCommentCache = new Map()
 const latestStoryCommentPending = new Map()
+const latestStoryCommentVersions = new Map()
 let latestStoryCommentGeneration = 0
 
-function invalidateLatestStoryCommentCache() {
-  latestStoryCommentGeneration += 1
-  latestStoryCommentCache.clear()
+function invalidateLatestStoryCommentCache(storyId = '') {
+  const targetStoryId = String(storyId || '').trim()
+  if (!targetStoryId) {
+    latestStoryCommentGeneration += 1
+    latestStoryCommentCache.clear()
+    latestStoryCommentVersions.clear()
+    return
+  }
+
+  // A write to one story must not flush the cached latest comment for every story.
+  // Retain a version even if there is a concurrent read, preventing stale results
+  // from being stored after this story's cache was invalidated.
+  latestStoryCommentVersions.set(
+    targetStoryId,
+    (latestStoryCommentVersions.get(targetStoryId) || 0) + 1
+  )
+  for (const key of latestStoryCommentCache.keys()) {
+    if (key.endsWith(`:${targetStoryId}`)) latestStoryCommentCache.delete(key)
+  }
+  // Bound per-story metadata; a global invalidation is safe if the cap is reached.
+  if (latestStoryCommentVersions.size > LATEST_STORY_COMMENT_CACHE_LIMIT) {
+    invalidateLatestStoryCommentCache()
+  }
 }
 
 function invalidateLatestStoryCommentAfterWrite(req, res, next) {
   res.once('finish', () => {
     if (res.statusCode >= 200 && res.statusCode < 300) {
-      invalidateLatestStoryCommentCache()
+      invalidateLatestStoryCommentCache(req.params.storyId)
     }
   })
   next()
@@ -46,7 +67,8 @@ function coalesceLatestStoryComment(req, res, next) {
   if (!storyId) return next()
 
   const generation = latestStoryCommentGeneration
-  const key = `${generation}:${storyId}`
+  const storyVersion = latestStoryCommentVersions.get(storyId) || 0
+  const key = `${generation}:${storyVersion}:${storyId}`
   const cached = latestStoryCommentCache.get(key)
 
   if (cached && cached.expiresAt > Date.now()) {
@@ -89,7 +111,12 @@ function coalesceLatestStoryComment(req, res, next) {
   const originalJson = res.json.bind(res)
   res.json = (body) => {
     const status = Number(res.statusCode || 200)
-    if (status === 200 && body?.ok === true && generation === latestStoryCommentGeneration) {
+    if (
+      status === 200
+      && body?.ok === true
+      && generation === latestStoryCommentGeneration
+      && storyVersion === (latestStoryCommentVersions.get(storyId) || 0)
+    ) {
       if (latestStoryCommentCache.size >= LATEST_STORY_COMMENT_CACHE_LIMIT) {
         latestStoryCommentCache.delete(latestStoryCommentCache.keys().next().value)
       }
